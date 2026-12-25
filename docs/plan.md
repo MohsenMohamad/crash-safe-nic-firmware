@@ -16,10 +16,10 @@ results.
 | `host/` | Random host, reference model, replay and shrinking |
 | `tests/unit`, `tests/directed` | GoogleTest: single functions, witnesses |
 | `tests/cbmc` | Bounded checks |
-| `tests/guest`, `tests/selftest` | pytest: Linux guest, the test package itself |
+| `tests/guest`, `tests/selftest`, `tests/capability` | pytest: Linux guest, the test package itself, the installed tools |
 | `tools/nict` | Python test package |
 | `tools/guest` | Builds the guest image |
-| `ci/` | `run.sh`, the job list `jobs.txt`, container file |
+| `ci/` | `run.sh`, the job list `jobs.txt`, the container file and the scripts that build the image |
 | `tests/defects` | One patch file for each planted defect |
 | `tools/runner` | Ansible playbook |
 | `tools/versions.toml`, `.github/workflows` | Version list, CI workflows and action lockfile |

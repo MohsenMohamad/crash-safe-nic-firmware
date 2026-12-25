@@ -1,0 +1,104 @@
+# The only list of tool versions that programs read. docs/toolchain.md explains
+# each choice, and the lint job fails if the two differ.
+# Change it with the update procedure of docs/toolchain.md.
+
+[image]
+base = "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
+snapshot = "20261224T000000Z"
+
+# Names and versions as in the table of docs/toolchain.md. A capability test
+# runs `probe` in the image and expects `version` in its output.
+[tools]
+"GCC" = { version = "15.2.0", probe = "gcc-15 --version" }
+"Clang" = { version = "21.1.8", probe = "clang-21 --version" }
+"clang-tidy" = { version = "21.1.8", probe = "clang-tidy-21 --version" }
+"clang-format" = { version = "21.1.8", probe = "clang-format-21 --version" }
+"libstdc++" = { version = "15.2.0", probe = "dpkg-query -W libstdc++-15-dev" }
+"riscv64-unknown-elf-gcc" = { version = "14.2.0", probe = "riscv64-unknown-elf-gcc --version" }
+"CMake" = { version = "4.2.3", probe = "cmake --version" }
+"CTest" = { version = "4.2.3", probe = "ctest --version" }
+"Ninja" = { version = "1.13.2", probe = "ninja --version" }
+"GoogleTest" = { version = "1.17.0", probe = "pkg-config --modversion gtest" }
+"CBMC" = { version = "6.6.0", probe = "cbmc --version" }
+"cppcheck" = { version = "2.19.0", probe = "cppcheck --version" }
+"Unicorn" = { version = "2.1.4", probe = "python3 -c 'import unicorn; print(unicorn.__version__)'" }
+"QEMU" = { version = "10.2.1", probe = "qemu-system-x86_64 --version" }
+"Guest kernel" = { version = "6.8.0-163", probe = "dpkg-deb --field /opt/guest/linux-image.deb Package" }
+"Python" = { version = "3.14.4", probe = "python3 --version" }
+"pytest" = { version = "9.0.2", probe = "dpkg-query -W python3-pytest" }
+"xdist" = { version = "3.8.0", probe = "dpkg-query -W python3-pytest-xdist" }
+"timeout" = { version = "2.4.0", probe = "dpkg-query -W python3-pytest-timeout" }
+"Hypothesis" = { version = "6.151.5", probe = "python3 -c 'import hypothesis; print(hypothesis.__version__)'" }
+"mypy" = { version = "1.19.1", probe = "mypy --version" }
+"ruff" = { version = "0.17.8", probe = "ruff --version" }
+"ansible-core" = { version = "2.20.1", probe = "ansible --version" }
+"ansible-lint" = { version = "26.1.1", probe = "ansible-lint --version --offline" }
+"ShellCheck" = { version = "0.11.0", probe = "shellcheck --version" }
+"SQLite" = { version = "3.46.1", probe = "sqlite3 --version" }
+"zizmor" = { version = "1.33.1", probe = "zizmor --version" }
+"gh-actions-lock" = { version = "0.5.1", probe = "gh-actions-lock --version" }
+
+# Installed from the Ubuntu archive at the snapshot date. Packages that these
+# pull in are fixed by the snapshot alone.
+[apt]
+ansible-core = "2.20.1-1ubuntu0.1"
+ansible-lint = "26.1.1-2"
+busybox-static = "1:1.37.0-7ubuntu1"
+ca-certificates = "20261130ubuntu0.26.04.1"
+cbmc = "6.6.0-4ubuntu2"
+clang-21 = "1:21.1.8-6ubuntu1"
+clang-format-21 = "1:21.1.8-6ubuntu1"
+clang-tidy-21 = "1:21.1.8-6ubuntu1"
+cmake = "4.2.3-2ubuntu2"
+cpio = "2.15+dfsg-2.1ubuntu0.1"
+cppcheck = "2.19.0-3"
+ethtool = "1:6.19-1"
+"g++-15" = "15.2.0-16ubuntu1"
+gcc-15 = "15.2.0-16ubuntu1"
+gcc-riscv64-unknown-elf = "14.2.0+19"
+git = "1:2.53.0-1ubuntu1.2"
+iproute2 = "6.19.0-1ubuntu1.1"
+kmod = "34.2-2ubuntu2"
+libclang-rt-21-dev = "1:21.1.8-6ubuntu1"
+libgmock-dev = "1.17.0-1build1"
+libgtest-dev = "1.17.0-1build1"
+"libstdc++-15-dev" = "15.2.0-16ubuntu1"
+libunicorn-dev = "2.1.4-3"
+llvm-21 = "1:21.1.8-6ubuntu1"
+mypy = "1.19.1-5build1"
+ninja-build = "1.13.2-1"
+pkgconf = "2.5.1-4"
+"python3.14" = "3.14.4-1ubuntu0.2"
+python3-hypothesis = "6.151.5-1"
+python3-pip = "25.1.1+dfsg-1ubuntu2"
+python3-pytest = "9.0.2-4"
+python3-pytest-timeout = "2.4.0-2"
+python3-pytest-xdist = "3.8.0-4"
+python3-unicorn = "2.1.4-3"
+qemu-system-x86 = "1:10.2.1+ds-1ubuntu3.4"
+shellcheck = "0.11.0-2"
+sqlite3 = "3.46.1-9ubuntu0.5"
+
+# Not in the archive. Installed by hash.
+[pypi]
+ruff = { version = "0.17.8", sha256 = "c7bd5ecaa7d7546b337e0219be60a935b1bb9ef390fa337c7879b691bc022824" }
+zizmor = { version = "1.33.1", sha256 = "49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151" }
+
+[[files]]
+url = "https://github.com/github/gh-actions-lock/releases/download/v0.5.1/linux-amd64"
+sha256 = "94009f287cfcc046ff371824824c203a8a44c981ca2dac344052744897c29c3a"
+path = "/usr/local/bin/gh-actions-lock"
+mode = 0o755
+
+# The unmodified guest kernel, from the noble-updates pocket of the same snapshot.
+[[files]]
+url = "https://snapshot.ubuntu.com/ubuntu/20261224T000000Z/pool/main/l/linux-signed/linux-image-6.8.0-163-generic_6.8.0-163.163_amd64.deb"
+sha256 = "465838cf413229ec3fef3d7626d7029ec265c53bcb2cb3ce8ff347f967673292"
+path = "/opt/guest/linux-image.deb"
+mode = 0o644
+
+[[files]]
+url = "https://snapshot.ubuntu.com/ubuntu/20261224T000000Z/pool/main/l/linux/linux-modules-6.8.0-163-generic_6.8.0-163.163_amd64.deb"
+sha256 = "7eda16f101366c8601cea9b60f33ae8c629c13bd6336830f5ecb2809c6bb22ad"
+path = "/opt/guest/linux-modules.deb"
+mode = 0o644

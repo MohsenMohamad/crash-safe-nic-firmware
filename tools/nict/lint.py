@@ -1,0 +1,146 @@
+"""The lint job: format, Python, shell, workflows, document links, version table."""
+
+import re
+import subprocess
+import tomllib
+from collections.abc import Callable, Iterator, Sequence
+from pathlib import Path
+
+import yaml
+
+from nict import tables
+from nict.results import Result, State
+
+LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+HEADING = re.compile(r"^#+\s+(.*)$")
+CODE_FENCE = re.compile(r"^(```|~~~).*?^\1\s*$", re.MULTILINE | re.DOTALL)
+
+
+def tracked_files(*patterns: str) -> list[str]:
+    command = ["git", "-c", "safe.directory=*", "ls-files", "-z", "--cached", "--others"]
+    listing = subprocess.run(
+        [*command, "--exclude-standard", "--", *patterns],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return sorted(name for name in listing.stdout.split("\0") if name and Path(name).exists())
+
+
+def run_lint(_: Sequence[str]) -> list[Result]:
+    sources = tracked_files("*.c", "*.h", "*.cpp", "*.hpp")
+    scripts = tracked_files("*.sh")
+    python = ["ci", "tools", "tests"]
+    results = [
+        _tool("clang-format", ["clang-format-21", "--dry-run", "--Werror", *sources], sources),
+        _tool("ruff check", ["ruff", "check", "--no-cache", *python], python),
+        _tool("ruff format", ["ruff", "format", "--no-cache", "--check", *python], python),
+        _tool("mypy", ["mypy", "--cache-dir=/tmp/mypy", *python], python),
+        _tool("shellcheck", ["shellcheck", *scripts], scripts),
+        _tool("zizmor", ["zizmor", "--offline", "--no-progress", ".github"], [".github"]),
+        _tool("actions lockfile", ["gh-actions-lock", "--verify-local"], [".github"]),
+    ]
+    checks: dict[str, Callable[[], Iterator[str]]] = {
+        "document links": lambda: broken_links(Path(), tracked_files("*.md")),
+        "version table": lambda: version_differences(
+            Path("docs/toolchain.md").read_text(encoding="utf-8"),
+            Path("tools/versions.toml").read_text(encoding="utf-8"),
+        ),
+        "workflow jobs": lambda: workflow_problems(
+            Path(".github/workflows/ci.yml").read_text(encoding="utf-8"), tables.listed_jobs()
+        ),
+    }
+    for name, problems_of in checks.items():
+        problems = list(problems_of())
+        for problem in problems:
+            print(f"{name}: {problem}")
+        state = State.FAIL if problems else State.PASS
+        results.append(Result(test=name, state=state, reason=f"{len(problems)} problems"))
+    return results
+
+
+def _tool(name: str, command: Sequence[str], inputs: Sequence[str]) -> Result:
+    if not inputs:
+        return Result(test=name, state=State.ERROR, reason="no files to check")
+    code = subprocess.run(command, check=False).returncode
+    state = State.PASS if code == 0 else State.FAIL
+    return Result(test=name, state=state, reason=f"exit code {code}")
+
+
+def anchors(text: str) -> set[str]:
+    """The anchors that GitHub gives to the headings of a document."""
+    found: set[str] = set()
+    for line in CODE_FENCE.sub("", text).splitlines():
+        if match := HEADING.match(line):
+            title = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", match[1]).strip().lower()
+            slug = re.sub(r"[^\w\- ]", "", title).replace(" ", "-")
+            unique, number = slug, 0
+            while unique in found:
+                number += 1
+                unique = f"{slug}-{number}"
+            found.add(unique)
+    return found
+
+
+def broken_links(root: Path, documents: Sequence[str]) -> Iterator[str]:
+    """Checks links inside the repository. The job has no network for the others."""
+    for name in documents:
+        document = root / name
+        text = document.read_text(encoding="utf-8")
+        for target in LINK.findall(CODE_FENCE.sub("", text)):
+            if re.match(r"[a-z]+:", target):
+                continue
+            path, _, anchor = target.partition("#")
+            linked = document.parent / path if path else document
+            if not linked.exists():
+                yield f"{name}: {target}: no such file"
+            elif anchor and anchor not in anchors(linked.read_text(encoding="utf-8")):
+                yield f"{name}: {target}: no such heading"
+
+
+def version_differences(document: str, versions_toml: str) -> Iterator[str]:
+    """Compares the table of docs/toolchain.md with tools/versions.toml."""
+    listed: dict[str, str] = {}
+    for names, versions, *_ in tables.markdown_rows(document, ("Tool", "Version", "Purpose")):
+        tools = names.split(", ")
+        # "6.8.0-163 from Ubuntu 24.04" names the version first.
+        numbers = [version.split()[0] for version in versions.split(", ")]
+        if len(numbers) == 1:
+            numbers *= len(tools)
+        if len(numbers) != len(tools):
+            yield f"{names}: {len(tools)} tools, but {len(numbers)} versions"
+            continue
+        listed |= dict(zip(tools, numbers, strict=True))
+    pins = tomllib.loads(versions_toml)
+    pinned = {name: tool["version"] for name, tool in pins["tools"].items()}
+    for name in sorted(listed.keys() | pinned.keys()):
+        if listed.get(name) != pinned.get(name):
+            yield f"{name}: table {listed.get(name)}, versions.toml {pinned.get(name)}"
+    for name, package in pins["pypi"].items():
+        if package["version"] != pinned.get(name):
+            yield f"{name}: installed {package['version']}, listed {pinned.get(name)}"
+    if f"`{pins['image']['snapshot']}`" not in document:
+        yield f"the document does not name the snapshot {pins['image']['snapshot']}"
+
+
+def workflow_problems(workflow: str, jobs: Sequence[str]) -> Iterator[str]:
+    """Every listed job runs through ci/run.sh, and `gate` waits for all of them."""
+    parsed = yaml.safe_load(workflow)
+    defined = parsed["jobs"]
+    for job in [*jobs, "gate"]:
+        if job not in defined:
+            yield f"{job}: not in the workflow"
+            continue
+        commands = [step.get("run", "").strip() for step in defined[job]["steps"]]
+        if not {f"ci/run.sh {job}", 'ci/run.sh "$GITHUB_JOB"'} & set(commands):
+            yield f"{job}: no step is exactly `ci/run.sh {job}`"
+        steps = [defined[job], *defined[job]["steps"]]
+        if any(step.get("continue-on-error") for step in steps):
+            yield f"{job}: continue-on-error hides a failure"
+        if job != "gate" and "if" in defined[job]:
+            yield f"{job}: a condition can skip it"
+    gate = defined.get("gate", {})
+    if missing := set(jobs) - set(gate.get("needs", [])):
+        yield f"gate: does not wait for {', '.join(sorted(missing))}"
+    if gate.get("if") != "always()":
+        yield "gate: must run always"

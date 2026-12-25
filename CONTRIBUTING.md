@@ -9,7 +9,7 @@ The [specification](docs/spec/README.md) decides what is correct. The
 2. Name the rule IDs that it touches, such as `CTL-13`.
 3. If the specification is wrong, change it in the same pull request and add a line to the [decisions](docs/decisions.md).
 4. Commit expected results before the firmware code that must meet them.
-5. Run `ci/run.sh` with the affected jobs. This command arrives with stage 0.
+5. Run `ci/run.sh` with the affected jobs. It needs only Docker, and it builds the pinned image on first use.
 
 ## Roles
 

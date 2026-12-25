@@ -15,3 +15,5 @@ end. A decision that replaces an old one names it.
 | 8 | 2026-12-25 | RV32 is linked from stage 1 on, and Linux meets the real firmware at the end of stage 3 | Both risks were first met in stages 7 and 5 | Keep the late order |
 | 9 | 2026-12-25 | Firmware, model and tests of a stage are written in separate roles | One author can put the same mistake into all parts | One author with outside partners only |
 | 10 | 2026-12-25 | libFuzzer is used | CBMC is bounded, and the random host is not guided by coverage | CBMC and random tests only |
+| 11 | 2026-12-25 | `-Wimplicit-fallthrough` is set for all C compilers | Clang accepts an unmarked fall-through with `-Wall -Wextra`. The capability test of the C subset showed it | Rely on GCC alone |
+| 12 | 2026-12-25 | ruff, zizmor and gh-actions-lock are pinned by hash in `tools/versions.toml` | One list of versions, as the toolchain requires | A separate requirements file, which could differ |
