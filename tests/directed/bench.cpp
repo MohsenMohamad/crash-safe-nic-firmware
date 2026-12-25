@@ -102,6 +102,12 @@ Bench::Bench(const nic::PowerOn& options, nic::Profile profile)
     : suite_{profile, options},
       machine_{(without_checks_off(suite_), nic::make_machine(profile, options, *this, *this))} {}
 
+Bench::~Bench() {
+    if (!finished_) {
+        finish({});
+    }
+}
+
 void Bench::observe(const nic::Observation& entry) noexcept {
     suite_.observe(entry);
     if (keep_entries_) {
@@ -207,6 +213,7 @@ void Bench::keep_pending(const std::vector<std::uint32_t>& events) {
 }
 
 void Bench::finish(std::initializer_list<CheckId> needed) {
+    finished_ = true;
     machine_->close();
     report(suite_, tally_, needed);
 }
@@ -216,6 +223,12 @@ DeviceBench::DeviceBench(std::uint32_t time_us)
       suite_{nic::Profile::primary, options_, nic::checks::Cpu::test},
       device_{
           (without_checks_off(suite_), nic::make_device(nic::Profile::primary, options_, *this))} {}
+
+DeviceBench::~DeviceBench() {
+    if (!finished_) {
+        finish({});
+    }
+}
 
 void DeviceBench::observe(const nic::Observation& entry) noexcept {
     suite_.observe(entry);
@@ -236,9 +249,10 @@ void DeviceBench::write(std::uint32_t offset, std::uint32_t value) {
     tally_.add(address, value, true);
 }
 
-void DeviceBench::finish() {
+void DeviceBench::finish(std::initializer_list<CheckId> needed) {
+    finished_ = true;
     device_->close();
-    report(suite_, tally_, {CheckId::harness, CheckId::registers});
+    report(suite_, tally_, needed);
 }
 
 bool clears(const nic::Access& access, std::uint32_t event) {

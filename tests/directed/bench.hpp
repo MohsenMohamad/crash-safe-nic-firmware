@@ -45,10 +45,17 @@ void no_verdict(std::string_view reason);
 /// them. Only the qualification of the planted defects sets it.
 std::vector<nic::checks::CheckId> checks_off();
 
-/// The firmware on the device model, with every check.
+/// The firmware on the device model, with every check. A test that leaves before
+/// `finish`, as after a failed ASSERT, still closes the record and reports every
+/// violation. Otherwise the verdict of the checks would be lost.
 class Bench final : public nic::Observer, public nic::Scheduler {
   public:
     explicit Bench(const nic::PowerOn& options = {}, nic::Profile profile = nic::Profile::primary);
+    Bench(const Bench&) = delete;
+    Bench& operator=(const Bench&) = delete;
+    Bench(Bench&&) = delete;
+    Bench& operator=(Bench&&) = delete;
+    ~Bench() override;
 
     // Called before and after each access.
     std::function<void(const nic::Access&)> on_before;
@@ -93,14 +100,20 @@ class Bench final : public nic::Observer, public nic::Scheduler {
     nic::checks::Tally tally_;
     std::vector<nic::Observation> entries_;
     bool keep_entries_ = false;
+    bool finished_ = false;
     std::unique_ptr<nic::Machine> machine_;
 };
 
-/// The device alone. The test plays the CPU.
+/// The device alone. The test plays the CPU. It ends like a `Bench`.
 class DeviceBench final : public nic::Observer {
   public:
     /// `time_us` is the first value of TIME_US.
     explicit DeviceBench(std::uint32_t time_us);
+    DeviceBench(const DeviceBench&) = delete;
+    DeviceBench& operator=(const DeviceBench&) = delete;
+    DeviceBench(DeviceBench&&) = delete;
+    DeviceBench& operator=(DeviceBench&&) = delete;
+    ~DeviceBench() override;
 
     void observe(const nic::Observation& entry) noexcept override;
 
@@ -108,13 +121,15 @@ class DeviceBench final : public nic::Observer {
     void write(std::uint32_t offset, std::uint32_t value);
     [[nodiscard]] nic::Device& device() { return *device_; }
     [[nodiscard]] bool timer_fired() const { return timer_fired_; }
-    void finish();
+    void finish(std::initializer_list<nic::checks::CheckId> needed = {
+                    nic::checks::CheckId::harness, nic::checks::CheckId::registers});
 
   private:
     nic::PowerOn options_;
     nic::checks::Suite suite_;
     nic::checks::Tally tally_;
     bool timer_fired_ = false;
+    bool finished_ = false;
     std::unique_ptr<nic::Device> device_;
 };
 
