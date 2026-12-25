@@ -6,7 +6,7 @@ import shutil
 
 import pytest
 
-from nict import directed, jobs, tables
+from nict import directed, jobs, tables, trace
 from nict.results import InfrastructureError, Result, State, exit_code, read_junit
 
 ROWS = ["W-LOP-01", "W-RAC-12", "GATE-01"]
@@ -113,10 +113,11 @@ def test_the_jobs_of_ci_need_every_row_of_a_closed_stage(project, monkeypatch):
     directory = project(CANDIDATE.replace("{tests}", '"W_LOP_01.SevenEvents"'))
     shutil.copytree(jobs.ROOT / "docs/verification", directory / "docs/verification")
     monkeypatch.chdir(directory)
+    closed = trace.LAST_CLOSED_STAGE
     for preset in ("gcc", "clang", "sanitize"):
         results = jobs.build_and_test(preset, [])
         missing = {r.test for r in results if r.reason == "row without a test"}
-        assert missing == set(directed.rows(1, core_only=False)) - {"W-LOP-01"}
+        assert missing == set(directed.rows(closed, core_only=False)) - {"W-LOP-01"}
         assert exit_code(results) == 2
 
 
