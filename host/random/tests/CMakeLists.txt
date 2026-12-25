@@ -10,7 +10,7 @@ include(GoogleTest)
 
 add_executable(random_host_tests
     bins_test.cpp campaign_test.cpp command_line_test.cpp commands_test.cpp frames_test.cpp
-    generator_test.cpp player_test.cpp random_test.cpp replay_test.cpp shrink_test.cpp
-    workers_test.cpp)
+    fuzz_test.cpp generator_test.cpp player_test.cpp random_test.cpp replay_test.cpp
+    shrink_test.cpp workers_test.cpp)
 target_link_libraries(random_host_tests PRIVATE random_stand_in GTest::gtest_main)
 gtest_discover_tests(random_host_tests)

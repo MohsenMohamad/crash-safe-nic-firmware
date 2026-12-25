@@ -54,6 +54,7 @@ nothing in that run and the result is FAIL.
 | [player.hpp](player.hpp) | Runs an episode on a judged card and applies the schedule |
 | [replay.hpp](replay.hpp), [shrink.hpp](shrink.hpp) | Replay files, and smaller episodes with the same failure |
 | [campaign.hpp](campaign.hpp), [workers.hpp](workers.hpp) | A whole seed, and one process for each |
+| [fuzz.hpp](fuzz.hpp) | Command sequences for libFuzzer |
 
 - **One process for each seed.** The firmware has one state structure, and a crash or an
   endless loop then ends one seed only. Seed 17 runs in two processes, whose records must
@@ -96,6 +97,19 @@ damage. It does not protect against a person, so all values are checked too.
 The same commit gives the same operations and hashes with every compiler. Only `build`
 differs. A file of another commit is refused, because its record cannot be promised.
 After a crash, the file ends with the operation in which it happened.
+
+## Fuzzing
+
+`fuzz_commands` judges any input as a sequence of commands. Without libFuzzer it runs the
+inputs of files. With it, only this target can be linked:
+
+```sh
+cmake --preset clang -B build/fuzz -D RANDOM_FUZZER=ON
+ninja -C build/fuzz fuzz_commands
+build/fuzz/host/random/fuzz_commands -max_len=512 build/corpus
+```
+
+At a failure it prints a replay file for `random_host` and ends.
 
 ## Tests
 
