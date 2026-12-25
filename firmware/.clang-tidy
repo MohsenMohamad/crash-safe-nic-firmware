@@ -1,0 +1,6 @@
+# docs/standards.md, "Adopted rules for C", gives the reason for each check that
+# the firmware leaves out.
+InheritParentConfig: true
+Checks: >
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -modernize-use-nullptr
