@@ -22,7 +22,7 @@ static uint32_t half(uint32_t place) {
 
 static uint32_t word(uint32_t place) { return half(place) | (half(place + 2) << 16); }
 
-/* The bit of the feature that a command needs, or NO_COMMAND. */
+/* The bit of the feature that a command needs beside CTRL_VQ, or NO_COMMAND. */
 static uint32_t feature_of(uint32_t code) {
     switch (code) {
         case 0x0000: /* PROMISC */
@@ -83,6 +83,9 @@ static bool is_legal(uint32_t length, bool truncated, uint64_t features, uint32_
     const uint32_t code = ((uint32_t)command[0] << 8) | command[1];
     const uint32_t feature = feature_of(code);
     if (feature == NO_COMMAND || (features >> feature & 1) == 0) {
+        return false;
+    }
+    if ((features >> 17 & 1) == 0) { /* CTRL_VQ, which all commands need */
         return false;
     }
     if (truncated) {

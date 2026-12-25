@@ -15,6 +15,7 @@ enum fault : uint32_t {
     MASK_IN_16_BITS,
     ENTRY_CUT_TO_8_BITS,
     TRUNCATED_WITHOUT_FEATURE,
+    CONTROL_QUEUE_NOT_CHECKED,
     STALE_SECOND_COUNT,
     READS_BEHIND_COPY,
     ONE_ROUND_TOO_MANY,
@@ -34,6 +35,7 @@ enum fault : uint32_t {
 #endif
 
 enum : uint32_t { COPY = 312, KEY = 40, LONGEST_TABLE = 128, STATUS_OK = 0, STATUS_ERR = 1 };
+enum : uint32_t { CTRL_VQ = 17 };
 
 static uint32_t half_at(const uint8_t* bytes, uint32_t place) {
     return bytes[place] | ((uint32_t)bytes[place + 1] << 8);
@@ -134,6 +136,9 @@ uint32_t ctrl_validate(const uint8_t* command, uint32_t length, bool truncated, 
         return STATUS_OK;
     }
     if (bit > 63 || (features >> bit & 1) == 0) {
+        return STATUS_ERR;
+    }
+    if (FAULT != CONTROL_QUEUE_NOT_CHECKED && (features >> CTRL_VQ & 1) == 0) {
         return STATUS_ERR;
     }
     if (truncated) {
