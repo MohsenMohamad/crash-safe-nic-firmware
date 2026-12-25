@@ -611,7 +611,8 @@ void Hardware::set_host_enable(std::uint32_t queue, bool enabled) {
 }
 
 void Hardware::set_driver_ok(std::uint64_t negotiated_features) {
-    if ((state_.host_state & kResetReq) != 0) {
+    // FEAT_DRIVER changes only when DRIVER_OK rises.
+    if ((state_.host_state & (kResetReq | kDriverOk)) != 0) {
         fault();
         return;
     }
@@ -625,11 +626,9 @@ void Hardware::set_driver_ok(std::uint64_t negotiated_features) {
         state_.features_negotiated[1] = high;
         record_register(Observed::level, REG_FEAT_DRIVER_HIGH, high);
     }
-    if ((state_.host_state & kDriverOk) == 0) {
-        state_.host_state |= kDriverOk;
-        record_register(Observed::level, REG_HOST_STATE, state_.host_state);
-        level_changed(EVENT_HOST);
-    }
+    state_.host_state |= kDriverOk;
+    record_register(Observed::level, REG_HOST_STATE, state_.host_state);
+    level_changed(EVENT_HOST);
 }
 
 void Hardware::request_reset() {

@@ -216,16 +216,14 @@ TEST_P(Packets, LinkFeaturesAndBankCountAtTheStart) {
 
 // Decision 41: FEAT_DRIVER keeps its value while DRIVER_OK is clear.
 TEST_P(Packets, FeaturesStayOverAResetRequest) {
-    power_on();
-    device_->set_driver_ok(~kCtrlVlan);
-    static_cast<void>(device_->receive(ethernet(0x88B5, Frame(40), 5), kStart, 0));
-    device_->run_until(kStart + 10);
-    EXPECT_EQ(events().back(), end(kStart, 0, 0));
-    device_->set_driver_ok(kCtrlVlan);
-    device_->request_reset();
-    static_cast<void>(device_->receive(ethernet(0x88B5, Frame(40), 5), kStart + 10, 0));
-    device_->run_until(kStart + 20);
-    EXPECT_EQ(events().back(), end(kStart + 10, 1, kVlan));
+    for (const bool negotiated : {true, false}) {
+        power_on();
+        device_->set_driver_ok(negotiated ? kCtrlVlan : ~kCtrlVlan);
+        device_->request_reset();
+        static_cast<void>(device_->receive(ethernet(0x88B5, Frame(40), 5), kStart, 0));
+        device_->run_until(kStart + 10);
+        EXPECT_EQ(events().back(), end(kStart, 0, negotiated ? kVlan : 0));
+    }
 }
 
 // The frame arrives at the time of the COMMIT access and follows it.

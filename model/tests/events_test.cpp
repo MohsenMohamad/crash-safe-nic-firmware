@@ -95,6 +95,22 @@ TEST_F(Events, DriverOkAndReset) {
     EXPECT_EQ(peek(REG_FEAT_DRIVER_LOW), 6);
 }
 
+// FEAT_DRIVER changes only when DRIVER_OK rises, so a second call is impossible, also with
+// the same features.
+TEST_F(Events, DriverOkRisesOnce) {
+    device_->set_driver_ok(0x500000006);
+    device_->write(at(REG_EV_PENDING), 0xFF);
+    static_cast<void>(recording_.take());
+    for (const std::uint64_t features : {0x500000006UL, 0x500000007UL, 0x600000006UL, 0UL}) {
+        device_->set_driver_ok(features);
+        EXPECT_EQ(recording_.take(), Entries{fault(device_->now_ns())}) << features;
+        EXPECT_EQ(peek(REG_FEAT_DRIVER_LOW), 6);
+        EXPECT_EQ(peek(REG_FEAT_DRIVER_HIGH), 5);
+        EXPECT_EQ(peek(REG_HOST_STATE), 2);
+        EXPECT_EQ(peek(REG_EV_PENDING), 0);
+    }
+}
+
 TEST_F(Events, Command) {
     device_->post_command(bytes(28));
     EXPECT_EQ(recording_.take(),
