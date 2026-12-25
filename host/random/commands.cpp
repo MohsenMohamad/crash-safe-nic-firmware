@@ -30,6 +30,11 @@ constexpr std::uint32_t kMostAddresses = 681;
 constexpr std::uint32_t kLargestVlan = 4095;
 constexpr std::uint32_t kKeyBytes = 40;
 constexpr std::uint32_t kHashTypes = 6;
+constexpr std::uint32_t kRssLimits = 10;
+
+/// How a value or a length is wrong: the number of a limit, or kAnywhere.
+constexpr std::uint32_t kAnywhere = ~std::uint32_t{0};
+using Wrong = std::optional<std::uint32_t>;
 
 /// Class, command and the feature bit, from the tables of commands and features.
 struct Code {
@@ -131,7 +136,10 @@ struct RssFields {
 
 RssFields rss_fields(Random& random, const Limits& limits) {
     RssFields fields;
-    fields.types = static_cast<std::uint32_t>(random.below(1U << kHashTypes));
+    // All of them more often, because that is the largest legal value.
+    constexpr std::uint32_t kAllTypes = (1U << kHashTypes) - 1;
+    fields.types =
+        random.percent(10) ? kAllTypes : static_cast<std::uint32_t>(random.below(kAllTypes + 1));
     fields.entries = 1U << random.below(8);
     fields.unclassified = static_cast<std::uint32_t>(random.below(limits.pairs));
     for (std::uint32_t i = 0; i < fields.entries; ++i) {
@@ -146,20 +154,58 @@ RssFields rss_fields(Random& random, const Limits& limits) {
     return fields;
 }
 
-void break_rss(Random& random, RssFields& fields, const Limits& limits) {
-    const auto too_large = [&] {
-        return static_cast<std::uint32_t>(
-            random.percent(50) ? limits.pairs : random.between(limits.pairs, 0xFFFF));
+/// Breaks one rule exactly at its limit. There are kRssLimits of them.
+void break_rss_at(Random& random, RssFields& fields, const Limits& limits, std::uint32_t limit) {
+    const auto set_size = [&](std::uint32_t entries) {
+        // The table has the size that the mask says.
+        fields.entries = entries;
+        fields.table.assign(entries, 0);
     };
-    switch (random.below(10)) {
+    switch (limit) {
         case 0:
-            fields.types |= 0x40U << random.below(26);
+            fields.types |= 1U << kHashTypes;
             break;
         case 1:
-            // No power of two, or one above 128. The table has the size that the mask says.
-            fields.entries = random.percent(30)
-                                 ? 256
-                                 : static_cast<std::uint32_t>((random.between(1, 200) * 2) + 1);
+            set_size(3);
+            break;
+        case 2:
+            set_size(129);
+            break;
+        case 3:
+            set_size(256);
+            break;
+        case 4:
+            fields.unclassified = limits.pairs;
+            break;
+        case 5:
+            fields.table.at(random.below(fields.table.size())) = limits.pairs;
+            break;
+        case 6:
+            fields.largest_tx = 0;
+            break;
+        case 7:
+            fields.largest_tx = limits.pairs + 1;
+            break;
+        case 8:
+            // The length byte and the bytes agree with each other.
+            fields.key.resize(kKeyBytes - 1);
+            break;
+        default:
+            fields.key.resize(kKeyBytes + 1);
+            break;
+    }
+}
+
+void break_rss_anywhere(Random& random, RssFields& fields, const Limits& limits) {
+    const auto too_large = [&] {
+        return static_cast<std::uint32_t>(random.between(limits.pairs + 1, 0xFFFF));
+    };
+    switch (random.below(6)) {
+        case 0:
+            fields.types |= 1U << random.between(kHashTypes, 31);
+            break;
+        case 1:
+            fields.entries = static_cast<std::uint32_t>((random.between(1, 200) * 2) + 1);
             fields.table.assign(fields.entries, 0);
             break;
         case 2:
@@ -169,21 +215,21 @@ void break_rss(Random& random, RssFields& fields, const Limits& limits) {
             fields.table.at(random.below(fields.table.size())) = too_large();
             break;
         case 4:
-            fields.largest_tx = random.percent(50) ? 0 : too_large() + 1;
+            fields.largest_tx = too_large();
             break;
         default:
-            // The length byte and the bytes agree with each other, but it is not 40. Half
-            // of the draws, because nothing but this one rule refuses such a command.
             fields.key.resize(random.percent(50) ? random.below(kKeyBytes)
                                                  : random.between(kKeyBytes + 1, 255));
             break;
     }
 }
 
-void put_rss(Random& random, ByteString& bytes, const Limits& limits, bool wrong) {
+void put_rss(Random& random, ByteString& bytes, const Limits& limits, Wrong wrong) {
     RssFields fields = rss_fields(random, limits);
-    if (wrong) {
-        break_rss(random, fields, limits);
+    if (wrong == kAnywhere) {
+        break_rss_anywhere(random, fields, limits);
+    } else if (wrong) {
+        break_rss_at(random, fields, limits, *wrong);
     }
     put(bytes, fields.types, 4);
     put(bytes, fields.entries - 1, 2);
@@ -211,35 +257,35 @@ void put_vlan(Random& random, ByteString& bytes, Kind kind, const Settings& sett
     put(bytes, vlan_identifier(random), 2);
 }
 
-/// From one above the largest number to the largest that two bytes hold.
-void put_wrong_vlan(Random& random, ByteString& bytes) {
-    put(bytes, random.percent(50) ? kLargestVlan + 1 : random.between(kLargestVlan + 1, 0xFFFF), 2);
+void put_pairs(Random& random, ByteString& bytes, const Limits& limits, Wrong wrong) {
+    std::uint64_t pairs = random.between(1, limits.pairs);
+    if (wrong == kAnywhere) {
+        pairs = random.between(limits.pairs + 1, 0xFFFF);
+    } else if (wrong) {
+        pairs = *wrong == 0 ? 0 : limits.pairs + 1;
+    }
+    put(bytes, pairs, 2);
 }
 
-void put_pairs(Random& random, ByteString& bytes, const Limits& limits, bool wrong) {
-    if (!wrong) {
-        put(bytes, random.between(1, limits.pairs), 2);
-        return;
+/// 2 is the limit of a switch, and larger numbers are wrong as well.
+void put_switch(Random& random, ByteString& bytes, std::uint32_t on_percent, Wrong wrong) {
+    std::uint64_t value = random.percent(on_percent) ? 1 : 0;
+    if (wrong) {
+        value = *wrong == kAnywhere ? random.between(2, 255) : 2;
     }
-    const std::uint64_t above = random.between(limits.pairs + 1, 0xFFFF);
-    const std::array<std::uint64_t, 3> values = {0, limits.pairs + 1, above};
-    put(bytes, random.pick(values), 2);
+    put(bytes, value, 1);
 }
 
 /// `wrong` asks for a value that no command allows, with the right length.
 void put_data(Random& random, ByteString& bytes, Kind kind, const Settings& settings,
-              const Limits& limits, std::optional<ListSizes> sizes, bool wrong) {
+              const Limits& limits, std::optional<ListSizes> sizes, Wrong wrong) {
     switch (kind) {
         case Kind::promisc:
             // Promiscuous mode hides the filters, so it is mostly off.
-            if (wrong) {
-                put(bytes, random.between(2, 255), 1);
-            } else {
-                put(bytes, random.percent(20) ? 1 : 0, 1);
-            }
+            put_switch(random, bytes, 20, wrong);
             break;
         case Kind::allmulti:
-            put(bytes, wrong ? random.between(2, 255) : random.below(2), 1);
+            put_switch(random, bytes, 50, wrong);
             break;
         case Kind::mac_table_set:
             put_mac_table(random, bytes, limits, sizes);
@@ -252,7 +298,10 @@ void put_data(Random& random, ByteString& bytes, Kind kind, const Settings& sett
         case Kind::vlan_add:
         case Kind::vlan_del:
             if (wrong) {
-                put_wrong_vlan(random, bytes);
+                put(bytes,
+                    *wrong == kAnywhere ? random.between(kLargestVlan + 1, 0xFFFF)
+                                        : kLargestVlan + 1,
+                    2);
             } else {
                 put_vlan(random, bytes, kind, settings);
             }
@@ -296,35 +345,41 @@ void put_code(Random& random, ByteString& bytes, Kind kind) {
     bytes.push_back(code->number);
 }
 
-/// Cut anywhere behind the two codes, or too long. The length is wrong then for sure: the
-/// right one follows from the first bytes alone, and those that are left do not change. A
-/// longer MAC_TABLE_SET stays inside the window, because behind it every one is legal
-/// (CTL-13).
-void change_length(Random& random, ByteString& bytes, Kind kind) {
-    const std::uint64_t way = random.below(10);
-    if (way < 5 && bytes.size() > 2) {
-        bytes.resize(random.percent(40) ? bytes.size() - 1 : random.between(2, bytes.size() - 1));
+/// One byte short or long, or cut anywhere behind the two codes, or much too long. The
+/// length is wrong then for sure: the right one follows from the first bytes alone, and
+/// those that are left do not change. A longer MAC_TABLE_SET stays inside the window,
+/// because behind it every one is legal (CTL-13).
+void change_length(Random& random, ByteString& bytes, Kind kind, std::uint32_t wrong) {
+    if (wrong == 0) {
+        bytes.pop_back();
+    } else if (wrong == 1) {
+        put_random(random, bytes, 1);
+    } else if (random.percent(60)) {
+        bytes.resize(random.between(2, bytes.size() - 1));
     } else if (kind == Kind::mac_table_set) {
-        const std::uint64_t most = std::min<std::uint64_t>(16, kWindow - bytes.size());
-        put_random(random, bytes, random.percent(50) ? 1 : random.between(1, most));
-    } else if (way < 9) {
-        put_random(random, bytes, random.percent(50) ? 1 : random.between(1, 16));
+        put_random(random, bytes,
+                   random.between(1, std::min<std::uint64_t>(16, kWindow - bytes.size())));
+    } else if (random.percent(75)) {
+        put_random(random, bytes, random.between(1, 16));
     } else {
-        put_random(random, bytes, kWindow + random.between(1, 64) - bytes.size());
+        // Up to the window or one byte more, or behind it.
+        const std::uint64_t size =
+            kWindow + (random.percent(50) ? random.below(2) : random.between(2, 64));
+        put_random(random, bytes, size - bytes.size());
     }
 }
 
 /// 6 * 2^31 is a multiple of 2^32. No other change of one count keeps the length right.
-void wrap_counts(Random& random, ByteString& bytes) {
+/// The first count, the second, or both.
+void wrap_counts(ByteString& bytes, std::uint32_t wrong) {
     constexpr std::size_t kTop = 3;
-    const std::uint64_t which = random.between(1, 3);
     // Behind the codes, the first count and its list. No count is above 681 here.
     const std::size_t unicast = bytes.at(2) + (std::size_t{bytes.at(3)} << 8U);
     const std::size_t second = 6 + (6 * unicast);
-    if ((which & 1U) != 0) {
+    if (wrong != 1) {
         bytes.at(2 + kTop) |= 0x80U;
     }
-    if ((which & 2U) != 0) {
+    if (wrong != 0) {
         bytes.at(second + kTop) |= 0x80U;
     }
 }
@@ -348,19 +403,48 @@ std::vector<CommandChoice> command_choices(std::uint64_t features) {
     return choices;
 }
 
+std::uint32_t limit_count(const CommandChoice& choice) {
+    if (choice.fault == Fault::wrong_length) {
+        return 2;
+    }
+    if (choice.fault == Fault::wrapping_count) {
+        return 3;
+    }
+    if (choice.fault != Fault::wrong_value) {
+        return 1;
+    }
+    if (choice.kind == Kind::rss_config) {
+        return kRssLimits;
+    }
+    return choice.kind == Kind::vq_pairs_set ? 2 : 1;
+}
+
 ByteString command_bytes(Random& random, const CommandChoice& choice, const Settings& settings,
                          const Limits& limits, std::optional<ListSizes> sizes) {
+    std::uint32_t wrong = kAnywhere;
+    if (choice.limit) {
+        wrong = *choice.limit;
+    } else if (choice.fault == Fault::wrapping_count || random.percent(50)) {
+        wrong = static_cast<std::uint32_t>(random.below(limit_count(choice)));
+    }
+    const bool any_table = choice.kind == Kind::mac_table_set && !choice.fault && !sizes;
+    if (any_table && random.percent(5)) {
+        // Exactly the window.
+        const std::uint32_t unicast = list_size(random, limits.unicast);
+        sizes = {.unicast = unicast, .multicast = kMostAddresses - unicast};
+    }
     ByteString bytes;
     put_code(random, bytes, choice.kind);
     put_data(random, bytes, choice.kind, settings, limits, sizes,
-             choice.fault == Fault::wrong_value);
+             choice.fault == Fault::wrong_value ? Wrong{wrong} : std::nullopt);
     if (choice.fault == Fault::wrong_length) {
-        change_length(random, bytes, choice.kind);
+        change_length(random, bytes, choice.kind, wrong);
     } else if (choice.fault == Fault::wrapping_count) {
-        wrap_counts(random, bytes);
-    } else if (choice.kind == Kind::mac_table_set && !sizes && random.percent(4)) {
-        // Longer than the window, whatever it holds.
-        put_random(random, bytes, kWindow + random.between(1, 2'000) - bytes.size());
+        wrap_counts(bytes, wrong);
+    } else if (any_table && !sizes && random.percent(8)) {
+        // One byte longer than the window or much longer, whatever it holds.
+        put_random(random, bytes,
+                   kWindow + (random.percent(50) ? 1 : random.between(2, 2'000)) - bytes.size());
     }
     return bytes;
 }

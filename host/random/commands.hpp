@@ -1,5 +1,6 @@
 #pragma once
 
+#include <compare>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -17,8 +18,14 @@ namespace nic::random {
 struct CommandChoice {
     reference::Kind kind = reference::Kind::promisc;
     std::optional<reference::Fault> fault;
-    bool operator==(const CommandChoice&) const = default;
+    /// Breaks the rule exactly at this limit, a number below `limit_count`. Without it,
+    /// the limit or how far the command is beyond it is drawn.
+    std::optional<std::uint32_t> limit = std::nullopt;
+    auto operator<=>(const CommandChoice&) const = default;
 };
+/// How many limits the fault of a choice has. Examples are one byte short and one byte
+/// long, or the first number that is too large.
+[[nodiscard]] std::uint32_t limit_count(const CommandChoice& choice);
 
 /// Every choice that these features allow. A command whose feature is missing has that
 /// fault, so no other one can be its only one.

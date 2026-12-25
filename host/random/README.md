@@ -71,6 +71,9 @@ the card.
   built. If the reference model sees it differently, the command is sent all the same and
   the checks report it. The settings that the model expects only guide what is likely, and
   some frames do not look at them.
+- **Each limit has its turn.** A list has every way to break one rule alone and just barely:
+  one byte short or long, the first number that is too large, one count that wraps. Nine of
+  ten planned illegal commands take the one that the seed has used least.
 - **Decisions belong to operations.** An operation acts between two passes, or before or
   after the access with a number that counts from its start. So a decision stays the same
   if another operation is removed.

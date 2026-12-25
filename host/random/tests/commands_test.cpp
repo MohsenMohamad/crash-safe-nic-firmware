@@ -55,8 +55,13 @@ TEST_P(Commands, HaveExactlyTheFaultThatWasChosen) {
         }
         ASSERT_TRUE(checks::may_negotiate(features));
         for (const CommandChoice& choice : command_choices(features)) {
-            for (int draw = 0; draw < 20; ++draw) {
-                const auto bytes = command_bytes(random, choice, settings(), limits());
+            const std::uint32_t limit_draws = choice.fault ? 3 * limit_count(choice) : 0;
+            for (std::uint32_t draw = 0; draw < 20 + limit_draws; ++draw) {
+                CommandChoice drawn = choice;
+                if (draw < limit_draws) {
+                    drawn.limit = draw % limit_count(choice);
+                }
+                const auto bytes = command_bytes(random, drawn, settings(), limits());
                 const auto verdict = reference::judge(bytes, features, limits());
                 ASSERT_EQ(verdict.kind, choice.kind);
                 ASSERT_EQ(verdict.faults, faults_of(choice));

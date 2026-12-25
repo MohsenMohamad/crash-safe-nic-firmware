@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -71,6 +72,7 @@ class Generator {
     };
     std::uint32_t feature_to_leave_out();
     [[nodiscard]] Kind kind(const checks::Suite& state);
+    CommandChoice next_limit();
     [[nodiscard]] ByteString command(const checks::Suite& state);
     [[nodiscard]] SendFrame frame(const checks::Suite& state);
     [[nodiscard]] SetLink link(bool is_up);
@@ -85,6 +87,9 @@ class Generator {
     /// The commands of this episode, by its features and the families of the seed.
     std::vector<CommandChoice> legal_;
     std::vector<CommandChoice> illegal_;
+    /// Every illegal one at each of its limits, and how often the seed has drawn it.
+    std::vector<CommandChoice> limits_;
+    std::map<CommandChoice, std::uint32_t> drawn_;
     std::uint64_t length_ = 0;
     /// The features whose turn to be left out has not come yet.
     std::vector<std::uint32_t> to_leave_out_;

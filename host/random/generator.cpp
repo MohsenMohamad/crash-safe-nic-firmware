@@ -92,16 +92,6 @@ bool table_nearly_full(const reference::Settings& settings, const reference::Lim
            nearly_full(settings.multicast.size(), limits.multicast);
 }
 
-/// A missing feature shows in some episodes only. A wrong value of RSS_CONFIG stands for
-/// six rules, and one of another command for a single rule.
-std::uint32_t illegal_weight(const CommandChoice& choice) {
-    using reference::Fault;
-    const bool more =
-        choice.fault == Fault::missing_feature ||
-        (choice.kind == reference::Kind::rss_config && choice.fault == Fault::wrong_value);
-    return more ? 8 : 1;
-}
-
 bool is_rss_config(const ByteString& bytes) {
     return bytes.size() > 2 && bytes[0] == 4 && bytes[1] == 1;
 }
@@ -179,9 +169,13 @@ Beginning Generator::begin() {
     }
     legal_.clear();
     illegal_.clear();
+    limits_.clear();
     for (const CommandChoice& choice : command_choices(beginning.features)) {
         if (traits_.has(family_of(choice.kind))) {
             (choice.fault ? illegal_ : legal_).push_back(choice);
+            for (std::uint32_t limit = 0; choice.fault && limit < limit_count(choice); ++limit) {
+                limits_.push_back({.kind = choice.kind, .fault = choice.fault, .limit = limit});
+            }
         }
     }
     const std::uint64_t size = random_.below(10);
@@ -217,12 +211,12 @@ Generator::Kind Generator::kind(const checks::Suite& state) {
     };
     const bool commands = !legal_.empty() || (!illegal_.empty() && traits_.illegal_percent != 0);
     const std::array<Random::Weighted<Kind>, 8> kinds = {{
-        {.item = Kind::command, .weight = commands ? 260U : 0U},
+        {.item = Kind::command, .weight = commands ? 300U : 0U},
         {.item = Kind::frame, .weight = weight(Family::frames, 650)},
         // Every frame is dropped while the link is down, so it is up for most of the time.
         {.item = Kind::link, .weight = weight(Family::link, link_up ? 16 : 28)},
         // What it shows changes at one access of a command.
-        {.item = Kind::config, .weight = weight(Family::config, waiting ? 120 : 30)},
+        {.item = Kind::config, .weight = weight(Family::config, waiting ? 240 : 30)},
         {.item = Kind::raise, .weight = weight(Family::raised_events, 40)},
         {.item = Kind::lose, .weight = weight(Family::lost_events, 15)},
         {.item = Kind::hold, .weight = weight(Family::old_generation, held ? 100 : 15)},
@@ -261,20 +255,44 @@ Action Generator::action(Kind kind, const checks::Suite& state) {
     std::unreachable();
 }
 
+/// One of those that this seed has drawn least often. So a seed with few illegal commands
+/// still comes to nearly every limit.
+CommandChoice Generator::next_limit() {
+    std::uint32_t least = ~std::uint32_t{0};
+    std::vector<CommandChoice> rarest;
+    for (const CommandChoice& choice : limits_) {
+        const std::uint32_t count = drawn_[choice];
+        if (count < least) {
+            least = count;
+            rarest.clear();
+        }
+        if (count == least) {
+            rarest.push_back(choice);
+        }
+    }
+    // Missing features first, because many episodes do not allow them.
+    const auto others = std::ranges::stable_partition(rarest, [](const CommandChoice& choice) {
+        return choice.fault == reference::Fault::missing_feature;
+    });
+    if (others.begin() != rarest.begin()) {
+        rarest.erase(others.begin(), others.end());
+    }
+    const CommandChoice choice = random_.pick(std::span<const CommandChoice>{rarest});
+    ++drawn_[choice];
+    return choice;
+}
+
 ByteString Generator::command(const checks::Suite& state) {
     const reference::Settings& settings = state.timeline().host.model().settings();
     const reference::Limits& limits = state.timeline().device.limits();
     const bool illegal = legal_.empty() || random_.percent(traits_.illegal_percent);
     if (illegal && !illegal_.empty()) {
-        if (random_.percent(10)) {
+        if (random_.percent(5)) {
             return wild_command(random_);
         }
-        std::vector<Random::Weighted<CommandChoice>> choices;
-        for (const CommandChoice& choice : illegal_) {
-            choices.push_back({.item = choice, .weight = illegal_weight(choice)});
-        }
-        const auto choice =
-            random_.weighted(std::span<const Random::Weighted<CommandChoice>>{choices});
+        const CommandChoice choice = random_.percent(90)
+                                         ? next_limit()
+                                         : random_.pick(std::span<const CommandChoice>{illegal_});
         return command_bytes(random_, choice, settings, limits);
     }
     std::vector<Random::Weighted<CommandChoice>> choices;
@@ -312,7 +330,7 @@ SendFrame Generator::frame(const checks::Suite& state) {
     const auto& command = state.timeline().host.command();
     const bool beside_rss = command && is_rss_config(command->bytes);
     const std::array<Random::Weighted<Aim>, 5> aims = {{
-        {.item = Aim::length, .weight = 15},
+        {.item = Aim::length, .weight = 18},
         {.item = Aim::mode, .weight = filters ? 25U : 0U},
         {.item = Aim::vlan, .weight = filters && vlans ? 45U : 0U},
         {.item = Aim::accept, .weight = beside_rss ? 200U : 32U},
