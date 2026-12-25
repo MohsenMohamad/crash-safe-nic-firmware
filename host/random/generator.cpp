@@ -146,6 +146,26 @@ std::uint32_t Generator::feature_to_leave_out() {
     return feature;
 }
 
+/// The commands that these features and the families of the seed allow.
+void Generator::collect_commands(std::uint64_t features) {
+    legal_.clear();
+    illegal_.clear();
+    limits_.clear();
+    for (const CommandChoice& choice : command_choices(features)) {
+        if (!traits_.has(family_of(choice.kind))) {
+            continue;
+        }
+        if (!choice.fault) {
+            legal_.push_back(choice);
+            continue;
+        }
+        illegal_.push_back(choice);
+        for (std::uint32_t limit = 0; limit < limit_count(choice); ++limit) {
+            limits_.push_back({.kind = choice.kind, .fault = choice.fault, .limit = limit});
+        }
+    }
+}
+
 Beginning Generator::begin() {
     Beginning beginning{.features = kNeeded};
     const bool all = random_.percent(20);
@@ -167,17 +187,7 @@ Beginning Generator::begin() {
         beginning.tbl_gen = (which & 2U) != 0 ? near_end(random_) : beginning.tbl_gen;
         beginning.cc_seq = (which & 4U) != 0 ? near_end(random_) : beginning.cc_seq;
     }
-    legal_.clear();
-    illegal_.clear();
-    limits_.clear();
-    for (const CommandChoice& choice : command_choices(beginning.features)) {
-        if (traits_.has(family_of(choice.kind))) {
-            (choice.fault ? illegal_ : legal_).push_back(choice);
-            for (std::uint32_t limit = 0; choice.fault && limit < limit_count(choice); ++limit) {
-                limits_.push_back({.kind = choice.kind, .fault = choice.fault, .limit = limit});
-            }
-        }
-    }
+    collect_commands(beginning.features);
     const std::uint64_t size = random_.below(10);
     if (size == 0) {
         length_ = random_.between(1, 20);

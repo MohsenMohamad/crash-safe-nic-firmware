@@ -71,6 +71,7 @@ class Generator {
         wait,
     };
     std::uint32_t feature_to_leave_out();
+    void collect_commands(std::uint64_t features);
     [[nodiscard]] Kind kind(const checks::Suite& state);
     CommandChoice next_limit();
     [[nodiscard]] ByteString command(const checks::Suite& state);
