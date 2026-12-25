@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -9,6 +9,7 @@
 #include "host/checks/journal.hpp"
 #include "host/checks/spec.hpp"
 #include "interface/registers.h"
+#include "stimuli.hpp"
 
 // W-RAC-12: the level changes around the clear.
 namespace directed {
@@ -32,9 +33,12 @@ class W_RAC_12 : public Row, public testing::WithParamInterface<std::uint32_t> {
         bench.raise(event);
         bool cleared = false;
         bool changed = false;
+        bool seen = false;
         const auto change = [&] {
             changed = true;
             bench.change(event);
+            // Not after the drain, because a later stage empties the slot before.
+            seen = bench.value(change_of(event).address) == change_of(event).value;
         };
         bench.on_before = [&](const nic::Access& access) {
             if (when == When::before_the_clear && !changed && clears(access, event)) {
@@ -49,27 +53,45 @@ class W_RAC_12 : public Row, public testing::WithParamInterface<std::uint32_t> {
             cleared = cleared || clear;
         };
         bench.drain();
-        trigger(changed && bench.value(level_of(event).changed) == level_of(event).changed_value,
-                "the level changed in run 9");
+        trigger(seen, "the level changed in run 9");
     }
 
     /// The new level as this pass read it last.
     [[nodiscard]] static std::optional<std::uint32_t> last_level(const PassRecord& pass) {
         std::optional<std::uint32_t> value;
         for (const auto& access : pass.accesses) {
-            if (!access.write && access.address == level_of(GetParam()).changed) {
+            if (!access.write && access.address == change_of(GetParam()).address) {
                 value = access.value;
             }
         }
         return value;
     }
 
+    /// Whether the pass answers the command or the request, as later stages do.
+    [[nodiscard]] static bool answers(const PassRecord& pass) {
+        return !pass.written(spec::reg(REG_CC_DONE)).empty() ||
+               !pass.written(spec::reg(REG_MB_DONE)).empty();
+    }
+
+    /// The runs from 9 on serve the event, `count` of them. An answer in the last one
+    /// changes the level again, so one more run may find the slot empty.
+    static void expect_runs(const Bench& bench, std::size_t count) {
+        const std::vector<std::uint32_t> events = bench.start().events(9, 100);
+        const bool one_more = events.size() == count + 1 && answers(bench.run(8 + count));
+        EXPECT_EQ(events, std::vector(count + (one_more ? 1 : 0), GetParam()));
+    }
+
     /// Run 10 has the bit again and changes nothing.
-    static void expect_harmless(const PassRecord& pass) {
+    static void expect_harmless(const Bench& bench) {
         const std::uint32_t event = GetParam();
+        const PassRecord pass = bench.run(10);
         EXPECT_EQ(pass.event, event);
         EXPECT_EQ(pass.pending, spec::bit(event));
-        EXPECT_EQ(last_level(pass), level_of(event).changed_value);
+        if (answers(bench.run(9))) {
+            EXPECT_EQ(last_level(pass).value_or(1) & 1U, 0U) << "the slot is still full";
+        } else {
+            EXPECT_EQ(last_level(pass), change_of(event).value);
+        }
         for (const auto& access : pass.accesses) {
             const bool trace = access.address >= 0x40030FF8 && access.address < 0x40031800;
             const bool expected = clears(as_access(access), event) ||
@@ -91,9 +113,9 @@ TEST_P(W_RAC_12, ChangeBetweenClearAndRead) {
     Bench bench;
     bench.clear_start();
     run_with_change(bench, When::after_the_clear);
-    EXPECT_EQ(bench.start().events(9, 100), (std::vector{GetParam(), GetParam()}));
-    EXPECT_EQ(last_level(bench.run(9)), level_of(GetParam()).changed_value);
-    expect_harmless(bench.run(10));
+    expect_runs(bench, 2);
+    EXPECT_EQ(last_level(bench.run(9)), change_of(GetParam()).value);
+    expect_harmless(bench);
     bench.finish();
 }
 
@@ -101,8 +123,8 @@ TEST_P(W_RAC_12, NeighborBeforeTheClear) {
     Bench bench;
     bench.clear_start();
     run_with_change(bench, When::before_the_clear);
-    EXPECT_EQ(bench.start().events(9, 100), std::vector{GetParam()});
-    EXPECT_EQ(last_level(bench.run(9)), level_of(GetParam()).changed_value);
+    expect_runs(bench, 1);
+    EXPECT_EQ(last_level(bench.run(9)), change_of(GetParam()).value);
     bench.finish();
 }
 
@@ -110,8 +132,10 @@ TEST_P(W_RAC_12, NeighborOneAccessLater) {
     Bench bench;
     bench.clear_start();
     run_with_change(bench, When::one_access_later);
-    EXPECT_EQ(bench.start().events(9, 100), (std::vector{GetParam(), GetParam()}));
-    EXPECT_EQ(last_level(bench.run(10)), level_of(GetParam()).changed_value);
+    expect_runs(bench, 2);
+    if (!answers(bench.run(9))) {
+        EXPECT_EQ(last_level(bench.run(10)), change_of(GetParam()).value);
+    }
     bench.finish();
 }
 
@@ -122,7 +146,7 @@ TEST_P(W_RAC_12, NeighborJudgedAfterTheClearStart) {
     bench.clear_start();
     bench.suite().judge(true);
     run_with_change(bench, When::after_the_clear);
-    EXPECT_EQ(bench.start().events(9, 100), (std::vector{GetParam(), GetParam()}));
+    expect_runs(bench, 2);
     bench.finish();
 }
 

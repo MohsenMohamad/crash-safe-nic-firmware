@@ -121,14 +121,9 @@ class DeviceBench final : public nic::Observer {
 /// Whether this access is the clear that serves the event.
 [[nodiscard]] bool clears(const nic::Access& access, std::uint32_t event);
 
-/// The registers that hold the level of an event, all queues for QUEUE. `Bench::change`
-/// changes one of them to `changed_value`.
-struct Level {
-    std::vector<std::uint32_t> addresses;
-    std::uint32_t changed = 0;
-    std::uint32_t changed_value = 0;
-};
-[[nodiscard]] Level level_of(std::uint32_t event);
+/// The registers that hold the level of an event, all queues for QUEUE. `change_of`
+/// names the one that `Bench::change` changes.
+[[nodiscard]] std::vector<std::uint32_t> levels_of(std::uint32_t event);
 
 /// The seven events that have a level, for parameters.
 inline constexpr std::array<std::uint32_t, 7> kWithLevel = {

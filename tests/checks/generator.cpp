@@ -229,7 +229,7 @@ void Generator::change(std::uint32_t event) {
             changed(event, {{spec::reg(REG_TBL_OLDEST), levels_.oldest}});
             break;
         case EVENT_MBOX:
-            levels_.mailbox = 0x00040001;
+            levels_.mailbox = 0x00140001;
             changed(event, {{spec::reg(REG_MB_STATE), levels_.mailbox}});
             break;
         case EVENT_LINK:

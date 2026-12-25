@@ -23,6 +23,7 @@
 #include "interface/observation.hpp"
 #include "interface/registers.h"
 #include "interface/testbench.hpp"
+#include "stimuli.hpp"
 
 namespace directed {
 
@@ -167,15 +168,12 @@ void Bench::raise(std::uint32_t event) {
 }
 
 void Bench::change(std::uint32_t event) {
-    static constexpr std::array<std::uint8_t, 2> kUnknownCommand = {0xFF, 0xFF};
-    static constexpr std::array<std::uint8_t, 4> kNoRequest = {0, 0, 0, 0};
     switch (event) {
         case EVENT_FATAL:
-            machine_->set_misuse(1);
+            machine_->set_misuse(kMisuse);
             break;
         case EVENT_HOST:
-            machine_->set_driver_ok((std::uint64_t{spec::kFeaturesHigh} << 32U) |
-                                    spec::kFeaturesLow);
+            machine_->set_driver_ok(kAllFeatures);
             break;
         case EVENT_QUEUE:
             machine_->set_host_enable(0, true);
@@ -187,7 +185,7 @@ void Bench::change(std::uint32_t event) {
             machine_->hold_old_generation(true);
             break;
         case EVENT_MBOX:
-            machine_->post_request(kNoRequest);
+            machine_->post_request(kDamagedRequest);
             break;
         case EVENT_LINK:
             machine_->set_link(false, 0);
@@ -251,41 +249,28 @@ bool clears(const nic::Access& access, std::uint32_t event) {
            (access.value & spec::bit(event)) != 0;
 }
 
-Level level_of(std::uint32_t event) {
+std::vector<std::uint32_t> levels_of(std::uint32_t event) {
     switch (event) {
         case EVENT_FATAL:
-            return {.addresses = {spec::reg(REG_ERR_STICKY)},
-                    .changed = spec::reg(REG_ERR_STICKY),
-                    .changed_value = 1};
+            return {spec::reg(REG_ERR_STICKY)};
         case EVENT_HOST:
-            return {.addresses = {spec::reg(REG_HOST_STATE)},
-                    .changed = spec::reg(REG_HOST_STATE),
-                    .changed_value = 2};
+            return {spec::reg(REG_HOST_STATE)};
         case EVENT_QUEUE: {
-            Level level{
-                .addresses = {}, .changed = spec::queue_reg(0, REG_Q_HOST), .changed_value = 1};
+            std::vector<std::uint32_t> addresses;
             for (std::uint32_t queue = 0; queue < 9; ++queue) {
-                level.addresses.push_back(spec::queue_reg(queue, REG_Q_STATE));
-                level.addresses.push_back(spec::queue_reg(queue, REG_Q_HOST));
+                addresses.push_back(spec::queue_reg(queue, REG_Q_STATE));
+                addresses.push_back(spec::queue_reg(queue, REG_Q_HOST));
             }
-            return level;
+            return addresses;
         }
         case EVENT_CTRL:
-            return {.addresses = {spec::reg(REG_CC_STATE), spec::reg(REG_CC_SEQ)},
-                    .changed = spec::reg(REG_CC_STATE),
-                    .changed_value = 0x00020001};
+            return {spec::reg(REG_CC_STATE), spec::reg(REG_CC_SEQ)};
         case EVENT_TABLE:
-            return {.addresses = {spec::reg(REG_TBL_OLDEST), spec::reg(REG_TBL_GEN)},
-                    .changed = spec::reg(REG_TBL_OLDEST),
-                    .changed_value = 0xFFFFFFFF};
+            return {spec::reg(REG_TBL_OLDEST), spec::reg(REG_TBL_GEN)};
         case EVENT_MBOX:
-            return {.addresses = {spec::reg(REG_MB_STATE)},
-                    .changed = spec::reg(REG_MB_STATE),
-                    .changed_value = 0x00040001};
+            return {spec::reg(REG_MB_STATE)};
         case EVENT_LINK:
-            return {.addresses = {spec::reg(REG_LINK_STATE), spec::reg(REG_LINK_RATE)},
-                    .changed = spec::reg(REG_LINK_STATE),
-                    .changed_value = 0};
+            return {spec::reg(REG_LINK_STATE), spec::reg(REG_LINK_RATE)};
         default:
             return {};
     }
