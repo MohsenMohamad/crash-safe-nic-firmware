@@ -17,19 +17,26 @@ triage. Numbers here are limits, not results.
 | Protocol constants on the test side come from Linux UAPI headers | Firmware has its own constants |
 | A missing result is not a pass | [Result states](../automation.md#results) are defined there only |
 
-The work of a stage is split into four roles. Each role works in its own session,
+The work of a stage is split into five roles. Each role works in its own session,
 from the specification and the public interfaces.
 
 | Role | Writes | Does not read during the stage |
 | --- | --- | --- |
 | Contract | Specification changes and rulings, `interface/` | |
-| Verification | Witnesses, reference model, random host, rows of the planted defects, L0 checks | Firmware, device model |
+| Verification | Witnesses, reference model, continuous checks, coverage bins, bounded checks, rows of the planted defects, L0 checks | Firmware, device model, random host |
+| Random host | Generator, schedule, replay, shrinking, fuzzing harness | Firmware, device model, defects |
 | Implementation | Firmware. In a separate session, the device model and the adapter | Tests, reference model, defects, and the other half of the implementation |
 | Qualification | Turns each frozen defect row into a patch of the merged source, runs the frozen checks, reports failures | |
 
 The [handoffs](../handoff/README.md) name the files of each role. Implementation may
 keep tests of its own in `firmware/tests` and `model/tests`. They give no credit
 in `trace.csv`.
+
+Nobody decides whether their own work is right:
+
+- The random host only acts. The reference model and the checks of Verification judge each step, and count the bins and the minimum activity. The author of the random host may read them and changes none.
+- The reference model is judged by hand-written cases that Verification takes from the witnesses, by published hash vectors and by planted defects of its own (R-01 to R-08).
+- A bounded check needs a function of the firmware. `interface/firmware_units.h` declares these functions with their meaning. Verification writes harness, rule table and device stub from the declarations, and sees them fail on small faulty samples of its own. Qualification is the first to run them on the firmware.
 
 A failure goes back to the implementation as a report without test code: rule
 ID, stimulus, expected result and actual result.
@@ -48,7 +55,7 @@ The observer sits in the device model.
 | --- | --- |
 | Firmware side | Every device access: order, time, address, value, build |
 | Host side | Guest memory writes, used elements and indices, notifications, configuration space, vhost messages |
-| Packets | Bytes, arrival, generation held, queue, outcome |
+| Packets | Bytes, arrival, generation held, queue, outcome. The test that sends a frame keeps its bytes |
 | Management side | Request and reply bytes, event ring writes |
 | Control | Restarts, injected faults, clock steps, order of same-time events |
 
@@ -175,12 +182,17 @@ ERROR.
 
 | Target | Assumptions and bound | Property | Not shown |
 | --- | --- | --- | --- |
-| Command validator | All commands of 0 to 312 bytes, any feature set | Verdict equals an independent rule table. No invalid access or wrap | That the table matches the specification. Longer commands |
-| MAC length check | Any two counts, any length up to 4,096 bytes | OK exactly for 8 + 6(nu + nm), without a wrap | Copy of the entries |
-| Settings edit, one target per command kind except MAC_TABLE_SET | A valid command and any old bank | Only the fields of this command change. Writes stay inside the window | MAC_TABLE_SET edits. The random host and the sanitizers cover them |
+| Command validator | All commands of 2 to 312 bytes, any truncated command, any feature set | Verdict equals an independent rule table. No invalid access or wrap | That the table matches the specification. Complete commands of 313 to 4,096 bytes |
+| MAC length check | Any two counts, any data length up to 4,094 bytes | OK exactly for 8 + 6(nu + nm), without a wrap | Copy of the entries |
+| Settings edit, one target per command kind except MAC_TABLE_SET | A valid command and any old bank | The fields of this command get its values, all others keep theirs. Accesses stay inside the listed words | MAC_TABLE_SET edits. The random host and the sanitizers cover them |
 | Record selection | Any content of both slots. Constant checksum | RET-01, and RET-03 for `valid`, `version` and `length` | Rejection by checksum |
 | Record commit | Stopped after any number of writes. Constant checksum | The old or the new record is loaded, from the write order alone | Stops between instructions, several commits |
 | Mailbox handler, one target per opcode | Any 256 bytes and any stored `seq` and `crc`. Arbitrary checksum result, stubbed policy check | The first failing check decides. The `seq` rules hold | Policy arithmetic, checksum, timing |
+
+No loop of the first three targets needs more than 312 rounds, so an unwinding limit
+of 313 with unwinding assertions is complete. The stub of the device for the settings
+edit holds one word at an address that is left open, and any value for the others.
+With the complete bank as an array the target does not end within its limit.
 
 Reconciler table, event selection and timer comparison are unit tests. The first
 two enumerate all inputs, the third its boundary values. Bounded checking of the
@@ -198,7 +210,7 @@ Substitutes:
 | Operations | Control commands, RX and TX bursts, ring damage, enable, disable, stop, resume, reset, link change, mailbox requests, faults, restarts, clock steps |
 | Illegal share | Per seed 0, 10 or 30%. Classes: length, range, count near 2^32, unknown code, missing feature, wrong state, damaged ring |
 | Families | Each seed switches off a random subset |
-| State-aware weights | Table at capacity −1 or full: ×4 add and delete. Command waiting: ×4 reset, restart and stop. Queue STOPPING or ABORTING: ×4 enable and traffic. RSS on: ×4 pair change |
+| State-aware weights | Table at capacity −1 or full: ×4 MAC_TABLE_SET one entry shorter or longer. Command waiting: ×4 reset, restart and stop. Queue STOPPING or ABORTING: ×4 enable and traffic. RSS on: ×4 pair change |
 | Interleaving | At each device access the scheduler may apply any due or early event. Decisions belong to an operation ID |
 | Extremes | 10% of seeds start with TIME_US, ring index, TBL_GEN or `seq` within 16 of a wrap |
 
@@ -210,7 +222,14 @@ Substitutes:
 
 The qualification set needs at least 1,000 accepted and 1,000 rejected control
 commands, 200 resets, 200 forced stops, 1,000 restarts, 100 notifications sent
-at HALTED and 10,000 frames for each drop reason. Below a minimum it fails.
+at HALTED and 10,000 frames for each drop reason. Below a minimum it fails. A stage
+applies the minimums of what exists in it. In stage 2 these are the commands and the
+drop reasons LENGTH, LINK, MODE and VLAN.
+
+In stage 2 the operations are control commands, frames, link changes, sets of
+negotiated features, configuration reads, raised and lost events except a lost TIMER,
+a held old generation and clock steps. A seed consists of episodes. Each begins with a
+power-on and its own feature set, and ends with the shutdown below.
 
 A replay file holds format version, engine commit, build ID, profile, concrete
 operations, schedule decisions and a final state hash. Seed 17 runs twice in
@@ -234,9 +253,9 @@ Unspecified behavior maps to safety checks only and is counted separately.
 
 | ID | Checks |
 | --- | --- |
-| CHK-ACK | One completion per command with the predicted status, never before COMMIT or while TBL_OLDEST differs from TBL_GEN |
-| CHK-BANK | Active settings equal one legal set |
-| CHK-CLASS | Outcome of each frame, recomputed from its bytes and generation |
+| CHK-ACK | One completion per command with the predicted status. With OK never before COMMIT or while TBL_OLDEST differs from TBL_GEN |
+| CHK-BANK | At each CC_DONE, after CHK-ACK: active settings equal the one legal set, and TBL_GEN rose by 1 for OK and by 0 for ERR |
+| CHK-CLASS | Outcome of each frame, recomputed from its bytes, link, features and the content of the bank that it held |
 | CHK-RING | Validation result, return order, element before index, lengths, header, order functions of VHU-07 |
 | CHK-CHAIN | Each fetched chain ends once |
 | CHK-DMA | Writes only for live chains inside guest memory. None after stop, reset or FORCE |
@@ -271,7 +290,7 @@ L3 witness.
 
 | ID | Cross | Excluded and why |
 | --- | --- | --- |
-| X-01 | Command × {OK, wrong length, wrong value, wrapping count, missing feature}. One bin each for an unknown class and an unknown command | Wrong value of MAC_TABLE_SET, COAL_TX_SET and COAL_RX_SET: every value is legal. Wrapping count: only MAC_TABLE_SET has 32-bit counts. Missing feature of VQ_PAIRS_SET: no queue starts without MQ (HIF-03). Damaged rings are in X-08 |
+| X-01 | Command × {OK, wrong length, wrong value, wrapping count, missing feature}. One bin each for an unknown class and an unknown command | Wrong value of MAC_TABLE_SET, COAL_TX_SET and COAL_RX_SET: every value is legal. Wrapping count: only MAC_TABLE_SET has 32-bit counts. Missing feature of VQ_PAIRS_SET: no queue starts without MQ (HIF-03). Damaged rings are in X-08. 39 bins remain |
 | X-02 | Command × {idle, old generation held, reset raised, restart, control queue stopping} | None |
 | X-03 | Table fill {0, 1, capacity −1, capacity, capacity +1} × {unicast, multicast} | None |
 | X-04 | Queue state × {stop, enable, reset, DMA completion, DMA stuck, restart} × {RX, TX, control} | DMA events in DISABLED and HALTED: nothing is in flight |
@@ -285,6 +304,22 @@ L3 witness.
 | X-12 | Event served × {priority pass, rotating pass} × next higher event pending | FATAL has no higher event |
 | X-13 | Mailbox check 1 to 8 × {new, repeated, wrong `seq`} | Checks 1 to 5 do not use `seq` for the result. One bin each |
 | X-14 | Steering {RSS on, off with 1 to `P` pairs} × {TCP, UDP, other IP, no IP, tagged, fragment} | None |
+
+For X-01 a command counts in a bin other than OK only if the named fault is its only
+one. *Wrapping count* is a MAC_TABLE_SET whose length is right modulo 2^32 and wrong
+without the wrap. *Wrong value* of RSS_CONFIG includes a wrong key length with
+matching bytes.
+
+| Command | OK | Wrong length | Wrong value | Wrapping count | Missing feature |
+| --- | --- | --- | --- | --- | --- |
+| PROMISC, ALLMULTI, MAC_ADDR_SET, VLAN_ADD, VLAN_DEL, RSS_CONFIG | 6 | 6 | 6 | | 6 |
+| MAC_TABLE_SET | 1 | 1 | | 1 | 1 |
+| VQ_PAIRS_SET | 1 | 1 | 1 | | |
+| COAL_TX_SET, COAL_RX_SET | 2 | 2 | | | 2 |
+
+These are 10 + 10 + 7 + 1 + 9 = 37 bins, and 2 for the unknown codes. For X-03 the
+fill is the count in a MAC_TABLE_SET that returns OK. In the small profile 1 is also
+capacity − 1, and one command counts in both bins.
 
 Line and branch coverage is reported separately. Each uncovered branch gets a
 disposition. No percentage closes the plan.
