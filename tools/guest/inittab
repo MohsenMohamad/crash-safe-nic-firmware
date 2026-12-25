@@ -1,0 +1,2 @@
+::sysinit:/etc/start.sh
+ttyS1::respawn:/agent

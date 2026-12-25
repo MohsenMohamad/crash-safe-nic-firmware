@@ -27,6 +27,7 @@ disallow_untyped_calls = false
 disallow_incomplete_defs = false
 
 [tool.ruff]
+src = ["tools"]
 line-length = 100
 target-version = "py314"
 

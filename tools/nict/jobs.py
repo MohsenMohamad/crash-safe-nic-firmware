@@ -132,7 +132,7 @@ JOBS = {
     ),
     "capability": Job(
         run=lambda selection: run_pytest(
-            "capability", ["tests/capability", "-n", "auto", *selection]
+            "capability", ["tests/capability", "-n", "auto", "--dist", "loadfile", *selection]
         ),
         # Each capability test names its own tool. A missing one is caught there.
         tools=(),
