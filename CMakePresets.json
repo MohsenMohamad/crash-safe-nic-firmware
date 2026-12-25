@@ -26,9 +26,15 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "clang-21",
         "CMAKE_CXX_COMPILER": "clang++-21",
-        "CMAKE_C_CLANG_TIDY": "clang-tidy-21",
-        "CMAKE_CXX_CLANG_TIDY": "clang-tidy-21",
         "DIRECTED_TESTS": "ON"
+      }
+    },
+    {
+      "name": "tidy",
+      "inherits": "clang",
+      "cacheVariables": {
+        "CMAKE_C_CLANG_TIDY": "clang-tidy-21",
+        "CMAKE_CXX_CLANG_TIDY": "clang-tidy-21"
       }
     },
     {
@@ -47,6 +53,7 @@
   "buildPresets": [
     { "name": "gcc", "configurePreset": "gcc" },
     { "name": "clang", "configurePreset": "clang" },
+    { "name": "tidy", "configurePreset": "tidy" },
     { "name": "sanitize", "configurePreset": "sanitize" },
     { "name": "candidate", "configurePreset": "candidate" }
   ],

@@ -30,7 +30,7 @@ with D for a directive, and of CERT C. A check runs in this place:
 | Tool | Runs in |
 | --- | --- |
 | GCC | Job `gcc`, with the [flags](toolchain.md#compiler-flags) of the firmware. `-Wanalyzer` in job `static` |
-| clang-tidy | Job `clang` |
+| clang-tidy | Jobs `tidy-<n>` |
 | cppcheck | Job `static`. Its names carry the year 2012, and the rules in this list have the same number in both editions |
 | static | Job `static`, by the ID of the check |
 
