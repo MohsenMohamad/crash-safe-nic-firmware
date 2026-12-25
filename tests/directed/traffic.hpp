@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <ostream>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -88,6 +90,22 @@ inline constexpr std::uint8_t kOther = 1;
 [[nodiscard]] Bytes tagged(Bytes frame, std::uint16_t control);
 /// Destination, source, then these bytes.
 [[nodiscard]] Bytes raw_frame(const Address& destination, const Bytes& rest);
+/// F3 with an IPv4 header of 24 bytes, 64 bytes.
+[[nodiscard]] Bytes with_options(Bytes frame);
+/// F6 with a hop-by-hop header before TCP, 82 bytes.
+[[nodiscard]] Bytes with_hop_by_hop(Bytes frame);
+
+/// W-CTL-37: a frame and its pair with *Wide*, all hash types and VLAN 5. 3 stands for
+/// the ports, 2 for the addresses, 1 for no type.
+struct HeaderCase {
+    std::string name;
+    Bytes frame;
+    std::uint32_t pair = 0;
+
+    friend void PrintTo(const HeaderCase& each, std::ostream* out) { *out << each.name; }
+};
+[[nodiscard]] std::vector<HeaderCase> header_cases();
+
 /// 60 bytes with a type that has no hash.
 [[nodiscard]] Bytes plain_frame(const Address& destination);
 

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -15,16 +16,20 @@
 
 #include "host/checks/check.hpp"
 #include "host/checks/journal.hpp"
+#include "host/checks/judged.hpp"
 #include "host/checks/pass_view.hpp"
-#include "host/checks/record_check.hpp"
 #include "host/checks/suite.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
 #include "interface/testbench.hpp"
 
-/// The rows of docs/verification/stage-1.md. A test suite is named after its row, and
-/// the name of a neighbor begins with Neighbor.
+/// The rows of docs/verification/stage-1.md and stage-2.md. A test suite is named after
+/// its row, and the name of a neighbor begins with Neighbor.
 namespace directed {
+
+/// The lowest stage that the linked firmware and device model have. Its rules hold for
+/// the rows and the checks. Each executable defines it.
+[[nodiscard]] std::uint32_t built_stage();
 
 /// A test fails if its trigger never happened. The runner of the planted defects
 /// reads the line that `trigger` prints.
@@ -45,10 +50,16 @@ void no_verdict(std::string_view reason);
 /// them. Only the qualification of the planted defects sets it.
 std::vector<nic::checks::CheckId> checks_off();
 
+/// Called before and after each access.
+struct Hooks {
+    std::function<void(const nic::Access&)> on_before;
+    std::function<void(const nic::Access&)> on_after;
+};
+
 /// The firmware on the device model, with every check. A test that leaves before
 /// `finish`, as after a failed ASSERT, still closes the record and reports every
 /// violation. Otherwise the verdict of the checks would be lost.
-class Bench final : public nic::Observer, public nic::Scheduler {
+class Bench final : public Hooks, public nic::Observer, public nic::Scheduler {
   public:
     explicit Bench(const nic::PowerOn& options = {}, nic::Profile profile = nic::Profile::primary);
     Bench(const Bench&) = delete;
@@ -57,18 +68,16 @@ class Bench final : public nic::Observer, public nic::Scheduler {
     Bench& operator=(Bench&&) = delete;
     ~Bench() override;
 
-    // Called before and after each access.
-    std::function<void(const nic::Access&)> on_before;
-    std::function<void(const nic::Access&)> on_after;
-
     void observe(const nic::Observation& entry) noexcept override;
     void before(const nic::Access& access, nic::Stimulus& stimulus) noexcept override;
     void after(const nic::Access& access, nic::Stimulus& stimulus) noexcept override;
 
-    [[nodiscard]] nic::Machine& machine() { return *machine_; }
-    [[nodiscard]] nic::checks::Suite& suite() { return suite_; }
-    [[nodiscard]] const nic::checks::PassView& cpu() const { return suite_.timeline().cpu; }
-    [[nodiscard]] const nic::checks::Journal& journal() const { return suite_.journal(); }
+    [[nodiscard]] nic::checks::JudgedMachine& machine() { return *machine_; }
+    [[nodiscard]] const nic::checks::JudgedMachine& machine() const { return *machine_; }
+    [[nodiscard]] nic::checks::Suite& suite() { return machine_->suite(); }
+    [[nodiscard]] const nic::checks::Suite& suite() const { return machine_->suite(); }
+    [[nodiscard]] const nic::checks::PassView& cpu() const { return suite().timeline().cpu; }
+    [[nodiscard]] const nic::checks::Journal& journal() const { return suite().journal(); }
     [[nodiscard]] const nic::checks::StartRecord& start(std::size_t index = 0) const;
     /// The run with this number of the first start. Fails the test if there is none.
     [[nodiscard]] nic::checks::PassRecord run(std::uint64_t number, std::size_t start = 0) const;
@@ -77,6 +86,11 @@ class Bench final : public nic::Observer, public nic::Scheduler {
     /// All entries, from a call to `keep_entries` on.
     [[nodiscard]] const std::vector<nic::Observation>& entries() const { return entries_; }
     void keep_entries() { keep_entries_ = true; }
+    /// The values written to CC_DONE, and the times of the COMMITs.
+    [[nodiscard]] const std::vector<std::uint32_t>& answers() const { return answers_; }
+    [[nodiscard]] const std::vector<std::uint64_t>& commits() const { return commits_; }
+    /// The pair or the drop of a frame, by its number. Nothing before its end.
+    [[nodiscard]] std::optional<std::uint32_t> outcome(std::uint64_t frame) const;
 
     /// Start sequence, runs 1 to 8, and the wait.
     void clear_start();
@@ -96,12 +110,13 @@ class Bench final : public nic::Observer, public nic::Scheduler {
                     nic::checks::CheckId::restart});
 
   private:
-    nic::checks::Suite suite_;
-    nic::checks::Tally tally_;
     std::vector<nic::Observation> entries_;
     bool keep_entries_ = false;
+    std::vector<std::uint32_t> answers_;
+    std::vector<std::uint64_t> commits_;
+    std::map<std::uint64_t, std::uint32_t> outcomes_;
     bool finished_ = false;
-    std::unique_ptr<nic::Machine> machine_;
+    std::unique_ptr<nic::checks::JudgedMachine> machine_;
 };
 
 /// The device alone. The test plays the CPU. It ends like a `Bench`.
@@ -109,6 +124,7 @@ class DeviceBench final : public nic::Observer {
   public:
     /// `time_us` is the first value of TIME_US.
     explicit DeviceBench(std::uint32_t time_us);
+    explicit DeviceBench(const nic::PowerOn& options);
     DeviceBench(const DeviceBench&) = delete;
     DeviceBench& operator=(const DeviceBench&) = delete;
     DeviceBench(DeviceBench&&) = delete;
@@ -119,18 +135,19 @@ class DeviceBench final : public nic::Observer {
 
     std::uint32_t read(std::uint32_t offset);
     void write(std::uint32_t offset, std::uint32_t value);
-    [[nodiscard]] nic::Device& device() { return *device_; }
+    [[nodiscard]] nic::checks::JudgedDevice& device() { return *device_; }
+    [[nodiscard]] nic::checks::Suite& suite() { return device_->suite(); }
     [[nodiscard]] bool timer_fired() const { return timer_fired_; }
+    /// The pair or the drop of a frame, by its number. Nothing before its end.
+    [[nodiscard]] std::optional<std::uint32_t> outcome(std::uint64_t frame) const;
     void finish(std::initializer_list<nic::checks::CheckId> needed = {
                     nic::checks::CheckId::harness, nic::checks::CheckId::registers});
 
   private:
-    nic::PowerOn options_;
-    nic::checks::Suite suite_;
-    nic::checks::Tally tally_;
     bool timer_fired_ = false;
+    std::map<std::uint64_t, std::uint32_t> outcomes_;
     bool finished_ = false;
-    std::unique_ptr<nic::Device> device_;
+    std::unique_ptr<nic::checks::JudgedDevice> device_;
 };
 
 /// Whether this access is the clear that serves the event.

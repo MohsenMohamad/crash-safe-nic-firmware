@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "host/checks/check.hpp"
@@ -61,6 +63,10 @@ class Script {
     /// Feeds and ends the pass.
     std::uint64_t end_pass();
     void close();
+    /// A call that the bench makes for the checks right before the next entry.
+    void tell(std::function<void(nic::checks::Suite&)> call) {
+        calls_.emplace_back(next_number(), std::move(call));
+    }
 
     void move_to(std::uint64_t time_ns) { now_ns_ = time_ns; }
     [[nodiscard]] std::uint64_t now_ns() const { return now_ns_; }
@@ -72,12 +78,15 @@ class Script {
     [[nodiscard]] std::uint64_t next_number() const { return entries_.size(); }
     [[nodiscard]] std::vector<nic::Observation>& entries() { return entries_; }
     [[nodiscard]] const std::vector<nic::Observation>& entries() const { return entries_; }
+    /// The entries, and before each one the calls that belong there.
+    void play(nic::checks::Suite& suite) const;
 
   private:
     std::uint32_t first_time_us_;
     std::uint32_t pass_time_ = 0;
     std::uint64_t now_ns_ = 0;
     std::vector<nic::Observation> entries_;
+    std::vector<std::pair<std::uint64_t, std::function<void(nic::checks::Suite&)>>> calls_;
 };
 
 /// How a record is judged.
@@ -86,6 +95,7 @@ struct Setting {
     nic::PowerOn options;
     nic::checks::Cpu cpu = nic::checks::Cpu::firmware;
     bool limit_lost_events = true;
+    std::uint32_t stage = 1;
 };
 
 [[nodiscard]] nic::checks::Tally tally_of(const std::vector<nic::Observation>& entries);

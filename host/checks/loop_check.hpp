@@ -32,6 +32,8 @@ class LoopCheck final : public Check {
     void check_early_reads(const Observation& entry, const Timeline& before, std::uint32_t event);
     void check_handler(const Observation& entry, const Timeline& before);
     void check_misuse(const Observation& entry, const PassView& cpu);
+    void check_execution(const Observation& entry, const Timeline& before);
+    void check_repeated_read(const Observation& entry, const PassView& cpu);
 
     std::array<std::uint64_t, EVENT_COUNT> served_{};
     std::uint64_t sweeps_ = 0;

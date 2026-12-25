@@ -5,6 +5,8 @@
 
 #include "host/checks/check.hpp"
 #include "host/checks/device_view.hpp"
+#include "host/checks/host_view.hpp"
+#include "host/checks/record_check.hpp"
 #include "interface/observation.hpp"
 
 namespace nic::checks {
@@ -13,7 +15,8 @@ namespace nic::checks {
 /// docs/spec/device-interface.md.
 class RegisterCheck final : public Check {
   public:
-    RegisterCheck() : Check{CheckId::registers} {}
+    /// Only a firmware must not misuse the settings and the slot. A test may.
+    explicit RegisterCheck(Cpu cpu) : Check{CheckId::registers}, cpu_{cpu} {}
 
     void observe(const Observation& entry, const Timeline& before) override;
 
@@ -24,6 +27,18 @@ class RegisterCheck final : public Check {
     void check_read(const Observation& entry, const DeviceView& device);
     void check_level(const Observation& entry, const DeviceView& device);
     void check_bits(const Observation& entry, const DeviceView& device);
+    void owe(std::uint32_t events, std::uint32_t queues);
+
+    // From stage 2 on.
+    void check_stage_2(const Observation& entry, const Timeline& before);
+    void check_settled(const Observation& entry, const Timeline& before);
+    void check_access(const Observation& entry, const Timeline& before);
+    void check_misuse(const Observation& entry, const DeviceView& device);
+    void check_command_window(const Observation& entry, const HostView& host);
+    void check_slot_level(const Observation& entry, const Timeline& before);
+    void check_frames_due(const Observation& entry, const HostView& host);
+    void check_frame(const Observation& entry, const Timeline& before);
+    void check_shown_bank(const Observation& entry, const Timeline& before);
 
     /// Event bits or queue bits.
     struct Bits {
@@ -44,6 +59,11 @@ class RegisterCheck final : public Check {
     std::optional<std::uint64_t> wait_over_ns_;
     bool started_ = false;
     bool woke_without_event_ = false;
+
+    Cpu cpu_;
+    /// When the last classification began.
+    std::optional<std::uint64_t> frame_began_ns_;
+    std::uint64_t banks_seen_ = 0;
 };
 
 }  // namespace nic::checks

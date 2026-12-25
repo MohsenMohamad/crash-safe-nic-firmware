@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <cstdint>
 #include <initializer_list>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "host/checks/bank.hpp"
 #include "host/checks/check.hpp"
 #include "host/checks/device_view.hpp"
 #include "host/checks/pass_view.hpp"
@@ -15,16 +18,23 @@
 
 namespace nic::checks {
 
-Suite::Suite(Profile profile, const PowerOn& options, Cpu cpu)
-    : timeline_{.device = DeviceView{profile, options}, .cpu = {}},
+Suite::Suite(Profile profile, const PowerOn& options, Cpu cpu, std::uint32_t stage)
+    : timeline_{profile, options, stage},
       record_{cpu},
+      registers_{cpu},
+      bank_{ack_},
       members_{{{.check = &record_},
                 {.check = &registers_},
                 {.check = &loop_, .active = cpu == Cpu::firmware},
                 {.check = &time_, .active = cpu == Cpu::firmware},
                 {.check = &trace_, .active = cpu == Cpu::firmware},
                 {.check = &host_, .active = cpu == Cpu::firmware},
-                {.check = &restart_, .active = cpu == Cpu::firmware}}} {}
+                {.check = &restart_, .active = cpu == Cpu::firmware},
+                // CHK-ACK stands before CHK-BANK, which asks it about the same entry.
+                {.check = &ack_, .active = cpu == Cpu::firmware && stage >= 2},
+                {.check = &bank_, .active = cpu == Cpu::firmware && stage >= 2},
+                {.check = &window_, .active = cpu == Cpu::firmware && stage >= 2},
+                {.check = &classifier_, .active = stage >= 2}}} {}
 
 void Suite::observe(const Observation& entry) noexcept {
     for (const Member& member : members_) {
@@ -33,8 +43,35 @@ void Suite::observe(const Observation& entry) noexcept {
         }
     }
     waits_.observe(entry, timeline_);
+    coverage_.observe(entry, timeline_);
     journal_.observe(entry, timeline_);
     timeline_.apply(entry);
+}
+
+void Suite::post_command(std::span<const std::uint8_t> bytes, std::uint64_t now_ns) {
+    timeline_.host.post(bytes, timeline_.device.features(), now_ns);
+}
+
+void Suite::receive(std::span<const std::uint8_t> bytes, std::uint64_t arrival_ns,
+                    std::uint64_t classify_ns) {
+    timeline_.host.receive(bytes, arrival_ns, classify_ns);
+}
+
+void Suite::hold_old_generation(bool on) { timeline_.host.hold_old_generation(on); }
+
+void Suite::show_bank(const Stimulus& card) {
+    show_bank(read_bank(card, timeline_.device.numbers()));
+}
+
+void Suite::show_bank(BankWords words) {
+    timeline_.host.show_bank(timeline_.device.generation(), std::move(words));
+}
+
+bool Suite::require(bool legal, std::string_view call, std::string_view limit, std::string actual) {
+    if (!legal) {
+        record_.reject(call, limit, std::move(actual));
+    }
+    return legal;
 }
 
 void Suite::finish(const Tally& seen) { record_.finish(seen); }

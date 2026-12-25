@@ -13,7 +13,8 @@
 namespace nic::checks {
 
 /// CHK-TIME: feeding by LOP-06, the sweep timer of LOP-05, the start limit of
-/// STA-02, and on demand the 15 ms for a lost event.
+/// STA-02, on demand the 15 ms for a lost event, and from stage 2 on the time of a
+/// command (CCX-04).
 class TimeCheck final : public Check {
   public:
     TimeCheck() : Check{CheckId::time} {}
@@ -29,7 +30,8 @@ class TimeCheck final : public Check {
   private:
     void check_lost(const Observation& entry, const Timeline& before);
     void check_limit(const Observation& entry);
-    void note_loss(const Observation& entry);
+    void check_command(const Observation& entry, const Timeline& before);
+    void note_loss(const Observation& entry, const Timeline& before);
     void note_service(const Observation& entry);
     void check_start(const Observation& entry, const PassView& cpu);
     void check_feed(const Observation& entry, const PassView& cpu);
@@ -44,6 +46,14 @@ class TimeCheck final : public Check {
     bool ready_ = false;
     bool set_timer_ = false;
     bool timer_fired_ = false;
+
+    /// Since when TBL_OLDEST equals TBL_GEN.
+    std::optional<std::uint64_t> table_idle_ns_ = 0;
+    /// The last loss of an event that a command needs.
+    std::optional<std::uint64_t> command_loss_ns_;
+    std::uint64_t now_ns_ = 0;
+    /// The last write, which may be the cause of what follows at its time.
+    Observation last_write_;
 };
 
 }  // namespace nic::checks

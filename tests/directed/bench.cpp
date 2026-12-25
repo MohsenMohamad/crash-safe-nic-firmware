@@ -10,6 +10,8 @@
 #include <format>
 #include <initializer_list>
 #include <iostream>
+#include <map>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -18,6 +20,7 @@
 
 #include "host/checks/check.hpp"
 #include "host/checks/journal.hpp"
+#include "host/checks/judged.hpp"
 #include "host/checks/spec.hpp"
 #include "host/checks/suite.hpp"
 #include "interface/observation.hpp"
@@ -35,20 +38,14 @@ namespace {
 // Behind this many passes a loop that should have become idle is given up.
 constexpr int kPassLimit = 10'000;
 
-constexpr std::array<CheckId, 7> kChecks = {CheckId::harness, CheckId::registers, CheckId::loop,
-                                            CheckId::time,    CheckId::trace,     CheckId::host,
-                                            CheckId::restart};
+constexpr std::array<CheckId, nic::checks::kCheckCount> kChecks = {
+    CheckId::harness, CheckId::registers, CheckId::loop,      CheckId::time,
+    CheckId::trace,   CheckId::host,      CheckId::restart,   CheckId::acknowledge,
+    CheckId::bank,    CheckId::window,    CheckId::classifier};
 
-nic::checks::Suite& without_checks_off(nic::checks::Suite& suite) {
-    for (const CheckId check : checks_off()) {
-        suite.leave_out(check);
-    }
-    return suite;
-}
+nic::checks::Judgement judgement() { return {.stage = built_stage(), .left_out = checks_off()}; }
 
-void report(nic::checks::Suite& suite, const nic::checks::Tally& tally,
-            std::initializer_list<CheckId> needed) {
-    suite.finish(tally);
+void report(const nic::checks::Suite& suite, std::initializer_list<CheckId> needed) {
     for (const auto& violation : suite.violations()) {
         if (violation.check == CheckId::harness) {
             no_verdict(to_string(violation));
@@ -61,6 +58,12 @@ void report(nic::checks::Suite& suite, const nic::checks::Tally& tally,
             no_verdict("nothing to judge for " + idle);
         }
     }
+}
+
+std::optional<std::uint32_t> outcome_of(const std::map<std::uint64_t, std::uint32_t>& outcomes,
+                                        std::uint64_t frame) {
+    const auto found = outcomes.find(frame);
+    return found == outcomes.end() ? std::nullopt : std::optional{found->second};
 }
 
 }  // namespace
@@ -99,8 +102,8 @@ std::vector<CheckId> checks_off() {
 }
 
 Bench::Bench(const nic::PowerOn& options, nic::Profile profile)
-    : suite_{profile, options},
-      machine_{(without_checks_off(suite_), nic::make_machine(profile, options, *this, *this))} {}
+    : machine_{std::make_unique<nic::checks::JudgedMachine>(profile, options, judgement(),
+                                                            nic::make_machine, this, this)} {}
 
 Bench::~Bench() {
     if (!finished_) {
@@ -109,10 +112,21 @@ Bench::~Bench() {
 }
 
 void Bench::observe(const nic::Observation& entry) noexcept {
-    suite_.observe(entry);
     if (keep_entries_) {
         entries_.push_back(entry);
     }
+    if (entry.kind == nic::Observed::classify_end) {
+        outcomes_[entry.address] = entry.value;
+    } else if (entry.kind == nic::Observed::write && entry.address == spec::reg(REG_CC_DONE)) {
+        answers_.push_back(entry.value);
+    } else if (entry.kind == nic::Observed::write && entry.address == spec::reg(REG_TBL_CTL) &&
+               entry.value == 2) {
+        commits_.push_back(entry.time_ns);
+    }
+}
+
+std::optional<std::uint32_t> Bench::outcome(std::uint64_t frame) const {
+    return outcome_of(outcomes_, frame);
 }
 
 void Bench::before(const nic::Access& access, nic::Stimulus& /*stimulus*/) noexcept {
@@ -122,7 +136,6 @@ void Bench::before(const nic::Access& access, nic::Stimulus& /*stimulus*/) noexc
 }
 
 void Bench::after(const nic::Access& access, nic::Stimulus& /*stimulus*/) noexcept {
-    tally_.add(access.address, access.value, access.write);
     if (on_after) {
         on_after(access);
     }
@@ -130,7 +143,7 @@ void Bench::after(const nic::Access& access, nic::Stimulus& /*stimulus*/) noexce
 
 const nic::checks::StartRecord& Bench::start(std::size_t index) const {
     static const nic::checks::StartRecord kNone;
-    const auto starts = suite_.journal().starts();
+    const auto starts = journal().starts();
     if (index >= starts.size()) {
         ADD_FAILURE() << "CPU start " << index << " did not happen";
         return kNone;
@@ -147,7 +160,7 @@ nic::checks::PassRecord Bench::run(std::uint64_t number, std::size_t start) cons
 }
 
 std::optional<std::uint32_t> Bench::value(std::uint32_t address) const {
-    return suite_.timeline().device.value(address, machine_->now_ns());
+    return suite().timeline().device.value(address, machine_->now_ns());
 }
 
 void Bench::clear_start() {
@@ -161,7 +174,7 @@ void Bench::clear_start() {
 
 void Bench::drain() {
     for (int pass = 0; pass < kPassLimit; ++pass) {
-        if (cpu().last_pass_was_idle() && suite_.timeline().device.events() == 0) {
+        if (cpu().last_pass_was_idle() && suite().timeline().device.events() == 0) {
             return;
         }
         machine_->run_pass();
@@ -214,15 +227,16 @@ void Bench::keep_pending(const std::vector<std::uint32_t>& events) {
 
 void Bench::finish(std::initializer_list<CheckId> needed) {
     finished_ = true;
-    machine_->close();
-    report(suite_, tally_, needed);
+    (void)machine_->finish();
+    report(suite(), needed);
 }
 
 DeviceBench::DeviceBench(std::uint32_t time_us)
-    : options_{.time_us = time_us, .hw_id = {}, .interface_version = {}},
-      suite_{nic::Profile::primary, options_, nic::checks::Cpu::test},
-      device_{
-          (without_checks_off(suite_), nic::make_device(nic::Profile::primary, options_, *this))} {}
+    : DeviceBench{nic::PowerOn{.time_us = time_us, .hw_id = {}, .interface_version = {}}} {}
+
+DeviceBench::DeviceBench(const nic::PowerOn& options)
+    : device_{std::make_unique<nic::checks::JudgedDevice>(nic::Profile::primary, options,
+                                                          judgement(), nic::make_device, this)} {}
 
 DeviceBench::~DeviceBench() {
     if (!finished_) {
@@ -231,28 +245,27 @@ DeviceBench::~DeviceBench() {
 }
 
 void DeviceBench::observe(const nic::Observation& entry) noexcept {
-    suite_.observe(entry);
     timer_fired_ |= entry.kind == nic::Observed::level &&
                     entry.address == spec::reg(REG_TIMER_ON) && entry.value == 0;
+    if (entry.kind == nic::Observed::classify_end) {
+        outcomes_[entry.address] = entry.value;
+    }
 }
 
-std::uint32_t DeviceBench::read(std::uint32_t offset) {
-    const std::uint32_t address = spec::reg(offset);
-    const std::uint32_t value = device_->read(address);
-    tally_.add(address, value, false);
-    return value;
+std::optional<std::uint32_t> DeviceBench::outcome(std::uint64_t frame) const {
+    return outcome_of(outcomes_, frame);
 }
+
+std::uint32_t DeviceBench::read(std::uint32_t offset) { return device_->read(spec::reg(offset)); }
 
 void DeviceBench::write(std::uint32_t offset, std::uint32_t value) {
-    const std::uint32_t address = spec::reg(offset);
-    device_->write(address, value);
-    tally_.add(address, value, true);
+    device_->write(spec::reg(offset), value);
 }
 
 void DeviceBench::finish(std::initializer_list<CheckId> needed) {
     finished_ = true;
-    device_->close();
-    report(suite_, tally_, needed);
+    (void)device_->finish();
+    report(suite(), needed);
 }
 
 bool clears(const nic::Access& access, std::uint32_t event) {

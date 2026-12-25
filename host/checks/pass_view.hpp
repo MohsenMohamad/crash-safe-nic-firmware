@@ -6,7 +6,9 @@
 #include <span>
 #include <vector>
 
+#include "host/checks/command_view.hpp"
 #include "host/checks/device_view.hpp"
+#include "host/checks/host_view.hpp"
 #include "host/checks/sweep.hpp"
 #include "interface/observation.hpp"
 
@@ -31,7 +33,8 @@ class PassView {
   public:
     PassView() { accesses_.reserve(spec::kAccessesPerPass); }
 
-    void apply(const Observation& entry, const DeviceView& device);
+    /// `device` is its state before the entry, and `command` that after it.
+    void apply(const Observation& entry, const DeviceView& device, const CommandView& command);
 
     [[nodiscard]] Phase phase() const { return phase_; }
     /// The accesses of the open pass, or of the start sequence.
@@ -89,19 +92,35 @@ class PassView {
     std::uint32_t certain_ = 0;
     std::uint32_t possible_ = 0;
     LastService last_;
+    /// A command waits for TBL_OLDEST, so the table is expected not to be idle.
+    bool command_waits_ = false;
+    /// The open pass has emptied the command slot.
+    bool completed_ = false;
 
     std::uint32_t sweep_due_ = 0;
     std::uint32_t last_sweep_ = 0;
     bool sweep_requested_ = false;
 };
 
-/// The state that every check sees before an entry is applied.
+/// The state that every check sees before an entry is applied. `stage` is that of the
+/// firmware and the device model: some rules begin with the stage that has the parts.
 struct Timeline {
+    std::uint32_t stage;
     DeviceView device;
     PassView cpu;
+    CommandView command;
+    HostView host;
+
+    Timeline(Profile profile, const PowerOn& options, std::uint32_t for_stage)
+        : stage{for_stage}, device{profile, options, for_stage}, host{device.limits()} {}
 
     void apply(const Observation& entry) {
-        cpu.apply(entry, device);
+        const PassView& before = cpu;
+        if (stage >= 2) {
+            command.apply(entry, device, before);
+            host.apply(entry, device);
+        }
+        cpu.apply(entry, device, command);
         device.apply(entry);
     }
 };

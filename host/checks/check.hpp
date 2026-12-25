@@ -11,8 +11,21 @@ namespace nic::checks {
 
 struct Timeline;
 
-/// The checks of docs/verification/plan.md that stage 1 has.
-enum class CheckId : std::uint8_t { harness, registers, loop, time, trace, host, restart };
+/// The checks of docs/verification/plan.md that exist. The last four begin with stage 2.
+enum class CheckId : std::uint8_t {
+    harness,
+    registers,
+    loop,
+    time,
+    trace,
+    host,
+    restart,
+    acknowledge,
+    bank,
+    window,
+    classifier,
+};
+inline constexpr std::uint32_t kCheckCount = 11;
 
 [[nodiscard]] std::string_view name(CheckId check);
 

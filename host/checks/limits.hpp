@@ -1,10 +1,12 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string_view>
 
 #include "host/checks/spec.hpp"
+#include "interface/testbench.hpp"
 
 /// What host, link and hardware can bring about at all, by docs/spec. A record that
 /// holds anything else shows a mistake of the test or of the device model, and no
@@ -26,6 +28,16 @@ inline constexpr SlotLimits kCommandBytes{.smallest = 2, .largest = 4096};
 inline constexpr SlotLimits kRequestBytes{.smallest = 20, .largest = 256};
 /// Lower rates are unsupported.
 inline constexpr std::uint32_t kLowestRateKbit = 1'000'000;
+
+/// The largest frame that a test may send. The largest that a queue gets is 1,518.
+inline constexpr std::size_t kLargestFrame = 65'535;
+/// The longest DMA latency of the profile (docs/spec/behavior.md, Parameters).
+[[nodiscard]] constexpr std::uint64_t longest_dma_ns(Profile profile) {
+    return profile == Profile::small ? 4'000 : 200'000;
+}
+
+/// Whether a driver may negotiate these features and start the queues (HIF-01, HIF-03).
+[[nodiscard]] bool may_negotiate(std::uint64_t features);
 
 /// CC_STATE and MB_STATE of a full slot that holds this number of bytes.
 [[nodiscard]] constexpr std::uint32_t full_slot(std::uint32_t bytes) { return (bytes << 16U) | 1U; }

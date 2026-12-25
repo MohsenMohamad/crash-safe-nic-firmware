@@ -5,11 +5,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "host/checks/check.hpp"
 #include "host/checks/pass_view.hpp"
 #include "host/checks/spec.hpp"
 #include "interface/observation.hpp"
+#include "interface/registers.h"
 
 namespace nic::checks {
 namespace {
@@ -46,6 +48,9 @@ void Tally::add(std::uint32_t address, std::uint32_t value, bool write) {
 void RecordCheck::observe(const Observation& entry, const Timeline& before) {
     sampled();
     check_order(entry);
+    if (before.stage >= 2) {
+        check_told(entry, before);
+    }
     switch (entry.kind) {
         case Observed::read:
         case Observed::write:
@@ -66,6 +71,53 @@ void RecordCheck::observe(const Observation& entry, const Timeline& before) {
             break;
     }
     last_ = entry;
+}
+
+/// From stage 2 on some checks need what the record does not hold.
+void RecordCheck::check_told(const Observation& entry, const Timeline& before) {
+    std::erase_if(unshown_, [&](std::uint32_t generation) {
+        return before.host.bank(generation) != nullptr;
+    });
+    const auto need_bank = [&](std::uint32_t generation) {
+        if (before.host.bank(generation) == nullptr) {
+            unshown_.insert(generation);
+        }
+    };
+    switch (entry.kind) {
+        case Observed::level:
+            if (entry.address == spec::reg(REG_CC_STATE) && (entry.value & 1U) != 0 &&
+                !before.host.command()) {
+                fail(entry, kRule, "command in the slot", "its bytes are told", "not told");
+            }
+            break;
+        case Observed::classify_begin:
+            if (!before.host.frames().contains(entry.address)) {
+                fail(entry, kRule, std::format("frame {}", entry.address), "its bytes are told",
+                     "not told");
+            }
+            need_bank(entry.value);
+            break;
+        case Observed::write:
+            if (before.device.completes_command(entry)) {
+                need_bank(before.device.generation());
+                if (!unshown_.empty()) {
+                    fail(entry, kRule, "active bank at CC_DONE", "shown before it", "not shown");
+                }
+            }
+            break;
+        case Observed::closed:
+            if (!unshown_.empty()) {
+                fail(entry, kRule, std::format("bank of generation {}", *unshown_.begin()), "shown",
+                     "not shown");
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+void RecordCheck::reject(std::string_view call, std::string_view expected, std::string actual) {
+    fail(last_.value_or(Observation{}), "stimulus", call, std::string{expected}, std::move(actual));
 }
 
 void RecordCheck::check_order(const Observation& entry) {

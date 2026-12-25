@@ -53,6 +53,7 @@ inline constexpr std::uint64_t kNsPerSecond = 1'000'000'000;
 inline constexpr std::uint64_t kWatchdogNs = 100'000'000;
 inline constexpr std::uint64_t kStartLimitNs = 10'000'000;
 inline constexpr std::uint64_t kLostEventLimitNs = 15'000'000;
+inline constexpr std::uint64_t kCommandLimitNs = 10'000'000;
 inline constexpr std::uint64_t kWaitLimitNs = 3'300'000;
 inline constexpr std::uint32_t kSweepPeriodUs = 10'000;
 inline constexpr std::uint32_t kSweepAgeLimitUs = 50'000;

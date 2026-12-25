@@ -198,10 +198,8 @@ TEST(Classifier, KnowsEachHashType) {
 TEST(Classifier, LooksPastATagAndOptions) {
     const Settings settings = after({directed::add_vlan(5), rss_config()});
     const Bytes f3 = packet(Flow::f3);
-    Bytes options = with(f3, 14, {0x46, 0, 0, 44});
-    options.insert(options.begin() + 34, {1, 1, 1, 1});
     EXPECT_EQ(outcome(tagged(f3, 5), settings), 3U);
-    EXPECT_EQ(outcome(options, settings), 3U);
+    EXPECT_EQ(outcome(directed::with_options(f3), settings), 3U);
     EXPECT_EQ(outcome(with(f3, 20, {0x20, 0}), settings), 2U);
     EXPECT_EQ(outcome(with(f3, 20, {0, 1}), settings), 2U);
     EXPECT_EQ(outcome(cut_to(f3, 36), settings), 2U);
@@ -212,55 +210,17 @@ TEST(Classifier, TakesOnlyTheAddressesBehindAnExtensionHeader) {
     RssCommand fields;
     fields.entry = [](std::uint32_t i) { return i / 32; };
     const Settings settings = after({rss_config(fields)});
-    Bytes extended = with(packet(Flow::f6), 18, {0, 28, 0});
-    const Bytes hop_by_hop = from_hex("06 00 01 04 00 00 00 00");
-    extended.insert(extended.begin() + 54, hop_by_hop.begin(), hop_by_hop.end());
+    const Bytes extended = directed::with_hop_by_hop(packet(Flow::f6));
     EXPECT_EQ(extended.size(), 82U);
     EXPECT_EQ(outcome(extended, settings), 2U);
     EXPECT_EQ(outcome(packet(Flow::f6), settings), 1U);
 }
 
-/// W-CTL-37: 3 stands for the ports, 2 for the addresses, 1 for no type.
 TEST(Classifier, KnowsBothSidesOfEachLimitOfAHeader) {
     const Settings settings = after({directed::add_vlan(5), rss_config(directed::wide_table())});
-    const Bytes t = packet(Flow::f3);
-    const Bytes x = packet(Flow::f6);
-    const auto expect = [&](std::string_view field, std::initializer_list<Bytes> frames,
-                            const Pairs& pairs) {
-        EXPECT_EQ(outcomes(frames, settings), pairs) << field;
-    };
-    expect("version", {with(t, 14, {0x35}), with(t, 14, {0x55}), with(t, 14, {0x65}), t},
-           {1, 1, 1, 3});
-    expect("version", {with(x, 14, {0x50}), with(x, 14, {0x40}), with(x, 14, {0x70}), x},
-           {1, 1, 1, 3});
-    const Bytes longer = with(t, 14, {0x4B, 0, 0, 44});
-    expect("header length",
-           {with(t, 14, {0x44}), cut_to(longer, 58), cut_to(longer, 57),
-            with(cut_to(with(longer, 17, {48}), 62), 58, {0xBC, 0x64, 0x08, 0xA9})},
-           {1, 2, 1, 3});
-    expect("total length",
-           {with(t, 17, {19}), with(t, 17, {20}), with(t, 17, {23}), with(t, 17, {24})},
-           {1, 2, 2, 3});
-    expect("frame length", {cut_to(t, 33), cut_to(t, 34), cut_to(t, 37), cut_to(t, 38)},
-           {1, 2, 2, 3});
-    expect("flags",
-           {with(t, 20, {0x40, 0}), with(t, 20, {0x80, 0}), with(t, 20, {0x20, 0}),
-            with(t, 20, {0, 1}), with(t, 20, {0x1F, 0xFF})},
-           {3, 3, 2, 2, 2});
-    for (const std::uint8_t protocol : Bytes{5, 6, 7, 16, 17, 18}) {
-        const std::uint32_t pair = protocol == 6 || protocol == 17 ? 3 : 2;
-        expect("protocol", {with(t, 23, {protocol}), with(x, 20, {protocol})}, {pair, pair});
+    for (const directed::HeaderCase& each : directed::header_cases()) {
+        EXPECT_EQ(outcome(each.frame, settings), each.pair) << each.name;
     }
-    expect("payload length",
-           {with(x, 19, {0}), with(x, 19, {3}), with(x, 19, {4}), with(x, 19, {40})}, {2, 2, 3, 3});
-    expect("frame length", {cut_to(x, 53), cut_to(x, 54), cut_to(x, 57), cut_to(x, 58)},
-           {1, 2, 2, 3});
-    expect("next header", {with(x, 20, {0}), with(x, 20, {44})}, {2, 2});
-    expect("type",
-           {with(t, 12, {0x86, 0xDD}), with(x, 12, {8, 0}), with(t, 12, {8, 6}),
-            with(tagged(t, 5), 12, {0x88, 0xA8})},
-           {1, 1, 1, 1});
-    expect("tags", {tagged(t, 5), tagged(tagged(t, 5), 5)}, {3, 1});
 }
 
 TEST(Classifier, SendsFramesWithoutATypeToTheirQueue) {

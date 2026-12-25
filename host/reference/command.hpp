@@ -60,6 +60,13 @@ struct Verdict {
 /// The settings after a command that returns OK.
 [[nodiscard]] Settings apply(Bytes command, const Settings& before, const Limits& limits);
 
+/// The two counts of a legal MAC_TABLE_SET that fits the window.
+struct ListCounts {
+    std::uint64_t unicast = 0;
+    std::uint64_t multicast = 0;
+};
+[[nodiscard]] ListCounts list_counts(Bytes command);
+
 /// The settings over time. While a command is in the slot, the old settings are legal
 /// and, if it returns OK, the new ones too. After its completion one set is legal.
 class Model {

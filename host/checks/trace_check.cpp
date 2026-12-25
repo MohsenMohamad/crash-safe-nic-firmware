@@ -25,13 +25,8 @@ std::string words(std::optional<std::uint32_t> time, std::optional<std::uint32_t
     return std::format("{} {}", word(time), word(rest));
 }
 
-/// FATAL, HOST and LINK write a record when they are served.
-std::optional<std::uint32_t> record_of(std::uint32_t event) {
-    if (event == EVENT_FATAL || event == EVENT_HOST || event == EVENT_LINK) {
-        return spec::trace_word(spec::kTraceEventServed, event);
-    }
-    return std::nullopt;
-}
+constexpr std::uint32_t kCommandRead = 4;
+constexpr std::uint32_t kCommandDone = 5;
 
 }  // namespace
 
@@ -39,16 +34,19 @@ void TraceCheck::observe(const Observation& entry, const Timeline& before) {
     if (!before.device.identity_matches()) {
         return;
     }
+    if (before.stage >= 2) {
+        follow_command(entry, before);
+    }
     switch (entry.kind) {
         case Observed::cpu_start:
-            expected_ = spec::trace_word(spec::kTraceStart, entry.value);
+            expected_ = {spec::trace_word(spec::kTraceStart, entry.value)};
             emptied_ = false;
             break;
         case Observed::pass_begin:
             if (before.cpu.phase() == Phase::start) {
                 check_end(entry, before);
             }
-            expected_.reset();
+            expected_.clear();
             break;
         case Observed::pass_end:
             check_end(entry, before);
@@ -62,15 +60,30 @@ void TraceCheck::observe(const Observation& entry, const Timeline& before) {
                 check_slot(entry, before);
             } else if (before.cpu.phase() == Phase::pass && !before.cpu.served() &&
                        entry.address == spec::reg(REG_EV_PENDING)) {
+                // FATAL, HOST and LINK write a record when they are served.
                 for (const std::uint32_t event : {EVENT_FATAL, EVENT_HOST, EVENT_LINK}) {
                     if (entry.value == spec::bit(event)) {
-                        expected_ = record_of(event);
+                        expected_ = {spec::trace_word(spec::kTraceEventServed, event)};
                     }
                 }
             }
             break;
         default:
             break;
+    }
+}
+
+/// Record 4 when an execution begins, record 5 behind CC_DONE.
+void TraceCheck::follow_command(const Observation& entry, const Timeline& before) {
+    const auto& command = before.host.command();
+    if (entry.kind == Observed::read && before.cpu.phase() == Phase::pass &&
+        before.cpu.served() == EVENT_CTRL && !before.command.started() && command &&
+        entry.address == spec::reg(REG_CC_STATE) && (entry.value & 1U) != 0) {
+        expected_.push_back(spec::trace_word(
+            kCommandRead, command->bytes[1] | (std::uint32_t{command->bytes[0]} << 8U)));
+    }
+    if (before.device.completes_command(entry)) {
+        expected_.push_back(spec::trace_word(kCommandDone, (entry.value >> 16U) & 0xFFU));
     }
 }
 
@@ -117,21 +130,23 @@ void TraceCheck::check_record(const Observation& entry, const Timeline& before,
     const auto rest = before.device.value(slot + 4, entry.time_ns);
     const auto pass_time = before.cpu.pass_time();
     const std::uint32_t code = rest.value_or(0) & 0xFFU;
-    const bool of_later_stage = code > spec::kTraceEventServed && code <= spec::kTraceLastCode;
+    const bool of_command = code == kCommandRead || code == kCommandDone;
+    const bool of_later_stage = code > spec::kTraceEventServed && code <= spec::kTraceLastCode &&
+                                (before.stage < 2 || !of_command);
     if (of_later_stage && time && time == pass_time) {
         return;
     }
-    if (!expected_) {
+    if (expected_.empty()) {
         fail(entry, "TRC-01", std::format("record {}", index), "none, or one record only",
              words(time, rest));
         return;
     }
-    if (!time || time != pass_time || rest != expected_) {
-        fail(entry, "TRC-01", std::format("record {}", index), words(pass_time, expected_),
+    if (!time || time != pass_time || rest != expected_.front()) {
+        fail(entry, "TRC-01", std::format("record {}", index), words(pass_time, expected_.front()),
              words(time, rest));
     }
     ++records_;
-    expected_.reset();
+    expected_.pop_front();
 }
 
 /// Only the slot of the next record may change. The others are already counted.
@@ -148,9 +163,9 @@ void TraceCheck::check_slot(const Observation& entry, const Timeline& before) {
 }
 
 void TraceCheck::check_end(const Observation& entry, const Timeline& before) {
-    if (expected_) {
+    if (!expected_.empty()) {
         fail(entry, "TRC-01", "record of this pass or start",
-             words(before.cpu.pass_time(), expected_), "not written");
+             words(before.cpu.pass_time(), expected_.front()), "not written");
     }
 }
 
