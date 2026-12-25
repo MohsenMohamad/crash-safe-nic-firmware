@@ -15,3 +15,5 @@ add_library(checks STATIC
     checks/trace_check.cpp checks/wait_meter.cpp)
 target_include_directories(checks PUBLIC ${CMAKE_SOURCE_DIR})
 target_link_libraries(checks PUBLIC reference project_flags)
+
+add_subdirectory(random)

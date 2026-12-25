@@ -1,0 +1,13 @@
+#pragma once
+
+#include <ostream>
+
+#include "host/random/operation.hpp"
+#include "interface/testbench.hpp"
+
+// For messages of GoogleTest. Without them it prints the bytes of an object, and the names
+// of tests with parameters would hold addresses.
+
+namespace nic {
+inline void PrintTo(Profile profile, std::ostream* out) { *out << random::name(profile); }
+}  // namespace nic
