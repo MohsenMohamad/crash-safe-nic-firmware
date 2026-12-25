@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <string>
@@ -143,17 +144,26 @@ TEST_F(W_SET_11, NeighborWithoutTag) { expect(plain_frame(kFactory), {0, 0, 0});
 
 class W_SET_12 : public Row {
   protected:
-    void expect(std::uint16_t control, std::uint32_t outcome) {
+    /// A tag with each of these values, while 7 and 4,095 are in the filter.
+    void expect(std::initializer_list<std::uint16_t> controls, std::uint32_t outcome) {
         Driver driver;
-        driver.prepare({add_vlan(7)});
-        EXPECT_EQ(driver.frame(tagged(plain_frame(kFactory), control)), outcome);
-        trigger(driver.bench().commits().size() == 1, "VLAN 7 is in the filter");
+        driver.prepare({add_vlan(7), add_vlan(4'095)});
+        for (const std::uint16_t control : controls) {
+            EXPECT_EQ(driver.frame(tagged(plain_frame(kFactory), control)), outcome) << control;
+        }
+        trigger(driver.bench().commands() == 2, "both commands were in the slot");
         driver.finish();
     }
 };
 
-TEST_F(W_SET_12, OnlyTwelveBitsCount) { expect(0xE007, 0); }
-TEST_F(W_SET_12, NeighborOtherIdentifier) { expect(0xE008, kVlan); }
+/// The four bits above the identifier, one by one and together.
+TEST_F(W_SET_12, OnlyTwelveBitsCount) {
+    expect({0x1007, 0x2007, 0x4007, 0x8007, 0xE007, 0xF007, 0x0FFF, 0xFFFF}, 0);
+}
+/// Next to the identifier, and one of its upper bits set or clear.
+TEST_F(W_SET_12, NeighborOtherIdentifier) {
+    expect({0x1008, 0xE008, 0x0027, 0x0107, 0x0807, 0x0FFE, 0x07FF}, kVlan);
+}
 
 class W_SET_13 : public Row {
   protected:

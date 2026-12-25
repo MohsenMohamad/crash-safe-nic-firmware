@@ -157,14 +157,16 @@ class W_CTL_17 : public RssRow {
 
 TEST_F(W_CTL_17, OneWrongField) {
     Driver driver;
-    driver.expect_rejected(rss_config(with_types(0x40, 0)), "types 0x40");
+    for (const std::uint32_t types : {0x40U, 0x100U, 0x80000000U}) {
+        driver.expect_rejected(rss_config(with_types(types, 0)), "types " + std::to_string(types));
+    }
     driver.expect_rejected(rss_config(with_types(0x3F, 4)), "unclassified 4");
     RssCommand fields;
     fields.max_tx = 0;
     driver.expect_rejected(rss_config(fields), "max_tx_vq 0");
     fields.max_tx = 5;
     driver.expect_rejected(rss_config(fields), "max_tx_vq 5");
-    finish(driver, 4);
+    finish(driver, 6);
 }
 
 TEST_F(W_CTL_17, WrongKeyLength) {

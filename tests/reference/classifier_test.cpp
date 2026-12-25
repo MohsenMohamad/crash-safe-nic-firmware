@@ -253,8 +253,9 @@ TEST(Classifier, FiltersAddresses) {
 
 TEST(Classifier, ComparesEveryByteOfAnAddress) {
     const Settings full = after({directed::mac_table(16, 32)});
-    for (const Address& address : {directed::kFactory, directed::unicast(0), directed::unicast(15),
-                                   directed::multicast(0), directed::multicast(31)}) {
+    for (const Address& address :
+         {directed::kFactory, directed::kBroadcast, directed::unicast(0), directed::unicast(15),
+          directed::multicast(0), directed::multicast(31)}) {
         EXPECT_EQ(outcome(directed::plain_frame(address), full), 0U);
         for (std::size_t i = 0; i < address.size(); ++i) {
             Address other = address;
@@ -276,9 +277,18 @@ TEST(Classifier, FiltersVlans) {
                       after({directed::set_promiscuous(1)})),
               0U);
     EXPECT_EQ(outcome(broadcast, none, {.link_up = true, .vlan_filter = false}), 0U);
-    const Settings seven = after({directed::add_vlan(7)});
-    EXPECT_EQ(outcome(tagged(directed::plain_frame(directed::kBroadcast), 0xE007), seven), 0U);
-    EXPECT_EQ(outcome(tagged(directed::plain_frame(directed::kBroadcast), 0xE008), seven), kVlan);
+    const Settings two = after({directed::add_vlan(7), directed::add_vlan(4'095)});
+    const auto with_tag = [&](std::uint16_t control) {
+        return outcome(tagged(directed::plain_frame(directed::kBroadcast), control), two);
+    };
+    for (const std::uint16_t control : std::initializer_list<std::uint16_t>{
+             0x1007, 0x2007, 0x4007, 0x8007, 0xE007, 0xF007, 0x0FFF, 0xFFFF}) {
+        EXPECT_EQ(with_tag(control), 0U) << control;
+    }
+    for (const std::uint16_t control : std::initializer_list<std::uint16_t>{
+             0x1008, 0xE008, 0x0027, 0x0107, 0x0807, 0x0FFE, 0x07FF}) {
+        EXPECT_EQ(with_tag(control), kVlan) << control;
+    }
 }
 
 TEST(Classifier, TakesAShortFrameAsUntagged) {

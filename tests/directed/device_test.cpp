@@ -191,7 +191,7 @@ class W_CTL_41 : public Row {
         bank.change(words);
     }
     static std::vector<Address> addresses() {
-        return {kFactory, unicast(0), unicast(15), multicast(0), multicast(31)};
+        return {kFactory, kBroadcast, unicast(0), unicast(15), multicast(0), multicast(31)};
     }
     /// Each address with one byte changed.
     void expect_mode(std::size_t place) {
@@ -332,6 +332,10 @@ TEST_F(W_SET_28, Misuse) {
     bank.device().post_command(add_vlan(5));
     bank.bench().write(REG_CC_DONE, 2);
     EXPECT_EQ(bank.misuse(), 8U) << "CC_DONE with a wrong number";
+    bank.bench().write(REG_ERR_STICKY, 8);
+    (void)bank.misuse();
+    bank.bench().write(REG_CC_DONE, 0x8001);
+    EXPECT_EQ(bank.misuse(), 8U) << "CC_DONE with a wrong number in bit 15 only";
     EXPECT_EQ(bank.bench().read(REG_CC_STATE), 0x00040001U);
     EXPECT_EQ(bank.bench().read(REG_CC_SEQ), 1U);
     trigger(true, "BEGIN while a generation is held, and three times a wrong CC_DONE");

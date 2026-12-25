@@ -97,7 +97,7 @@ Bytes after `class cmd` are little-endian. `len` includes these two bytes.
 | W-CTL-14 | E | 2 | CTL-20, CTL-01 | RSS_CONFIG, `T` = 128, len 309 (R) | OK. Bank holds mask 127, key, table, types, pairs | len 308 and 310: ERR |
 | W-CTL-15 | E | 2 | CTL-20, CTL-01, CTL-18 | Mask 0, 1, 63, 127 with matching length | OK. Mask 0 sends every hash to entry 0 | Mask 2, 128, 255 and 65,535: ERR. For 65,535, mask + 1 is 0 in 16 bits |
 | W-CTL-16 | C | 2 | CTL-20, CTL-01 | Linux case after `ethtool -L`: `P` 4, pairs 4, RSS_CONFIG with `max_tx_vq` 2 and entries 0 to 3 | OK, RSS on, pairs still 4. F3 reaches virtqueue 6 | Pairs 1 and the same command: OK, pairs still 1, F3 reaches virtqueue 6. One entry 4 at index 127: ERR |
-| W-CTL-17 | C | 2 | CTL-20, CTL-01 | One bad field at a time: types `0x40`, unclassified = `P`, `max_tx_vq` 0 and `P` + 1, key length 39 and 41 with matching bytes | ERR six times, unchanged | Types `0x3F`, unclassified = `P` − 1, `max_tx_vq` 1 |
+| W-CTL-17 | C | 2 | CTL-20, CTL-01 | One bad field at a time: types `0x40`, `0x100` and `0x80000000`, unclassified = `P`, `max_tx_vq` 0 and `P` + 1, key length 39 and 41 with matching bytes | ERR eight times, unchanged | Types `0x3F`, unclassified = `P` − 1, `max_tx_vq` 1 |
 | W-CTL-18 | E | 2 | CTL-16, RXC-01 | RSS on with every table entry 1 and 4 pairs. F3 goes to virtqueue 2. Then VQ_PAIRS_SET 4 | RSS bit 0. F3 goes to virtqueue 6 | VQ_PAIRS_SET 5: ERR, F3 still goes to virtqueue 2 |
 | W-CTL-19 | C | 2 | CTL-21, CTL-22 | F1, F2, F3, F6 as TCP with the table above (L2 too) | Virtqueues 0, 4, 6, 2 | F1 exchanged: virtqueue 4 |
 | W-CTL-20 | E | 2 | CTL-22, CTL-23 | F3 and F4 as TCP. Types `0x02`, then `0x01`, then 0 with unclassified 3 | F3: 6, 4, 6. F4: 4, 2, 6 | F4 as UDP with types `0x02`: virtqueue 6 |
@@ -121,7 +121,7 @@ Bytes after `class cmd` are little-endian. `len` includes these two bytes.
 | W-CTL-38 | E | 2 | CCX-04, CTL-04 | CC_SEQ preset to `0xFFFF` and to `0xFFFFFFFF`. VLAN_ADD 5, then an ERR command | Numbers `0x10000`, `0x10001` and 0, 1. CC_DONE `0x00000000`, then `0x00010001` | Preset 0: CC_DONE `0x00000001`, `0x00010002` |
 | W-CTL-39 | E | 2 | CTL-15, CTL-01 | Filter {32, 33, 34, 65}. VLAN_DEL 33. VLAN_DEL 4,096 | OK: words 1 and 2 are `0x5` and `0x2`. ERR, unchanged | VLAN_ADD 33: word 1 is `0x7` |
 | W-CTL-40 | E | 2 | COA-04 | 1 active pair. COAL_TX_SET `0x01020304`, `0xFFFFFFFF`, then COAL_RX_SET `0x05060708`, `0x80000001` | All TX pairs of words, then all RX pairs of words, have these values. The others are unchanged | 0, 0: all words 0 |
-| W-CTL-41 | E | 2 | RXC-01, CTL-10 | Frames whose destination differs from D, from the first and from the last entry of each full list in one byte, for each of the six bytes. A multicast address in the unicast list, and the opposite | MODE for each | The addresses themselves: delivered |
+| W-CTL-41 | E | 2 | RXC-01, CTL-10 | Frames whose destination differs from D, from broadcast, from the first and from the last entry of each full list in one byte, for each of the six bytes. A multicast address in the unicast list, and the opposite | MODE for each | The addresses themselves: delivered |
 
 ## Settings and classification
 
@@ -150,7 +150,7 @@ Bytes after `class cmd` are little-endian. `len` includes these two bytes.
 | W-SET-28 | E | 2 | TBL-01, TBL-03, DEV-04 | DEFAULTS in a transaction over a bank without a reset value. BEGIN while an old generation is held. CC_DONE for an empty slot and with a wrong number. A second bit of ERR_STICKY while the first is set, then clearing one of them (L2) | Reset values, address unchanged. ERR_STICKY bit 1, then bit 3 twice, bank and slot unchanged. FATAL is set at each change | DEFAULTS and COMMIT in a legal order: ERR_STICKY 0 |
 | W-SET-10 | E | 3 | RXC-01, BEH-03 | Frame of 64 bytes to D, one condition false at a time, then pairs of conditions: 13 bytes and link down, link down and wrong MAC, wrong MAC and unknown VLAN, unknown VLAN and queue HALTED, RESET_REQ and an empty ring | LENGTH, LINK, MODE, VLAN, QUEUE for the pairs. received +1 and one drop counter +1 for each | All conditions true: delivered +1 |
 | W-SET-11 | E | 2 | RXC-01 | Tag VLAN 7, filter empty. Destinations: broadcast, D, promiscuous on with any address | VLAN, VLAN, delivered | Untagged: delivered three times |
-| W-SET-12 | E | 2 | RXC-01 | Filter {7}. Tag control `0xE007` | Delivered: only the low 12 bits count | `0xE008`: VLAN |
+| W-SET-12 | E | 2 | RXC-01 | Filter {7, 4,095}. Tag control 7 with each of the four upper bits, and `0xFFFF` | Delivered: only the low 12 bits count | An identifier that differs in one bit, also with upper bits set: VLAN |
 | W-SET-13 | E | 2 | RXC-01 | Multicast `01:00:5e:00:00:01`: not listed, all-multicast, multicast overflow, unicast overflow only | MODE, delivered, delivered, MODE | Broadcast is delivered in all four |
 | W-SET-14 | E | 2 | RXC-01, HIF-02 | CTRL_VLAN not negotiated, tag 7 | Delivered | Negotiated, empty filter: VLAN |
 | W-SET-15 | E | 3 | BEH-03 | RX lengths 13, 14, 1,518, 1,519 to D | LENGTH +2, delivered +2, received +4 | Link down: LENGTH +2, LINK +2 |
@@ -302,7 +302,7 @@ the pair count does not change.
 | W-CPU-17 | C | 1 | STA-01, STA-02, DEV-06 | Power-on, then a start with cause 2 | FEAT_OFFER `0x00CF0020`, `0x10200001`. FW_STATE 1 within 10 ms. No queue command, rate or setting written before it. Second start: all event bits except TIMER are pending | HW_ID `0x4E494332`: FW_STATE 2, then only WDOG_FEED writes |
 | W-CPU-18 | C | 7 | RET-02, SYS-02, FWK-01 | RV32: restart after every instruction of VLAN_ADD and of one record commit (R) | Previous or new record loadable. Command completes once with equal settings. State structure equal to a cold start before the first pass | Native restart after the same device access |
 | W-CPU-19 | C | 1 | DEV-03, DEV-06 | CPU restart 100 ns before the sweep timer is due, and one with TIMER pending | TIMER_ON is 0 and TIMER not pending after the restart. The first sweep comes 10 ms after the new start time | Restart 5 ms before the timer is due |
-| W-CPU-20 | E | 2 | STA-01 | HW_CAPS with `P` 0, `P` 5, 17 unicast entries and 33 multicast entries, one at a time | FW_STATE 2, then only WDOG_FEED writes | `P` 4 with 16 and 32 entries, and with 15 and 31: FW_STATE 1 |
+| W-CPU-20 | E | 2 | STA-01 | HW_CAPS with `P` 0, `P` 5, 17 unicast entries and 33 multicast entries, one at a time. The same with 128 added to one size | FW_STATE 2, then only WDOG_FEED writes | `P` 4 with 16 and 32 entries, and with 15 and 31: FW_STATE 1 |
 
 ## Retained record
 

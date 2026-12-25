@@ -190,7 +190,7 @@ does not name is as before it.
 | W-CTL-14 | R | OK, bank as above | R without the last byte, and with `00` behind it: ERR |
 | W-CTL-15 | R with mask 0, 1, 63, 127, each followed by F3 as TCP | OK. Pairs 2, 1, 3, 3 | Mask 2, 128, 255, 65,535: ERR |
 | W-CTL-16 | `04 00 04 00`, R with `max_tx_vq` 2, F3 as TCP | OK. PAIRS 4, pair 3 | PAIRS 1 before it: OK, PAIRS 1, pair 3. Entry 127 is 4: ERR |
-| W-CTL-17 | R with types `0x40`, unclassified 4, `max_tx_vq` 0 and 5, key length 39 and 41 | ERR six times | R, and R with unclassified 3 and `max_tx_vq` 1: OK |
+| W-CTL-17 | R with types `0x40`, `0x100`, `0x80000000`, unclassified 4, `max_tx_vq` 0 and 5, key length 39 and 41 | ERR eight times | R, and R with unclassified 3 and `max_tx_vq` 1: OK |
 | W-CTL-18 | `04 00 04 00`, R with all entries 1, F3 as TCP, `04 00 04 00`, F3 | Pair 1, then RSS bit 0 is 0 and pair 3 | `04 00 05 00` for the second one: ERR, pair 1 |
 | W-CTL-19 | R, then F1, F2, F3, F6 as TCP | Pairs 0, 2, 3, 1 | F1 with both ends exchanged: pair 2 |
 | W-CTL-20 | R with unclassified 3 and types `0x02`, `0x01`, 0, each followed by F3 and F4 as TCP | Pairs 3 2, 2 1, 3 3 | Types `0x02`, F4 as UDP: pair 3 |
@@ -226,7 +226,7 @@ frame, which has the same record up to there (BEH-02).
 | W-SET-02 | `00 00 01`. F3 to A at the time of COMMIT | Pair 0 | 50 ns earlier: MODE |
 | W-SET-09 L2 | PAIRS := 2 without BEGIN. COMMIT without BEGIN. BEGIN, PAIRS := 3, BEGIN | ERR_STICKY = 2 after each, FATAL pending. PAIRS 1 and TBL_GEN 0 in the first two. After the third the transaction is open, and COMMIT gives PAIRS 3 | BEGIN, PAIRS := 2, COMMIT: ERR_STICKY 0, TBL_GEN 1 |
 | W-SET-11 | Tag `00 07`, filter empty, to `ff ff ff ff ff ff`, D, then `00 00 01` and to A | VLAN, VLAN, pair 0 | No tag: pair 0 three times |
-| W-SET-12 | `02 00 07 00`. Tag `e0 07` | Pair 0 | `e0 08`: VLAN |
+| W-SET-12 | `02 00 07 00`, `02 00 ff 0f`. Tags `10 07`, `20 07`, `40 07`, `80 07`, `e0 07`, `f0 07`, `0f ff`, `ff ff` | Pair 0 | `10 08`, `e0 08`, `00 27`, `01 07`, `08 07`, `0f fe`, `07 ff`: VLAN |
 | W-SET-13 | To `01 00 5e 00 00 01`: reset state, `00 01 01`, `00 01 00` and MT(0, 33), MT(17, 0) | MODE, pair 0, pair 0, MODE | Broadcast: pair 0 four times |
 | W-SET-14 | Features without CTRL_VLAN, tag `00 07` | Pair 0 | All features: VLAN |
 | W-SET-18 | MT(16, 32) | BEGIN and COMMIT in one pass of at most 256 accesses | `ff ff`: no write to TBL_CTL |
@@ -239,7 +239,7 @@ frame, which has the same record up to there (BEH-02).
 | W-SET-26 | DRIVER_OK clear. Broadcast with tag `00 07` for 200 µs. 100 µs later the link goes down. Second case: DRIVER_OK with all features instead | Pair 0. Pair 0 | The change 100 ns before the frame: LINK, VLAN |
 | W-SET-27 | To D, bytes behind the address 0: lengths 0, 13, 14, 1,518, 1,519. Link down: 13 bytes, and 60 bytes to A. Link up: 64 bytes to A with tag `00 07` | `0x102`, `0x102`, 0, 0, `0x102`. `0x102`, `0x103`. `0x104` | One condition: 13 bytes, link down to D, 60 bytes to A, tag to D: `0x102`, `0x103`, `0x104`, `0x105` |
 | W-LOP-04 | MT(16, 32), MT(50, 32), R. No event during the pass | Each pass ends with at most 256 accesses. No register except TIME_US and the two pending registers is read more than four times | The pass that finds the slot empty |
-| W-CPU-20 | HW_CAPS `0x20100100`, `0x20100105`, `0x20110104`, `0x21100104` | FW_STATE := 2, no other write before it. Then only WDOG_FEED | `0x20100104`, `0x1F0F0104`: FW_STATE := 1 |
+| W-CPU-20 | HW_CAPS `0x20100100`, `0x20100105`, `0x20110104`, `0x21100104`, and with the top bit of one size set `0x20100184`, `0x20900104`, `0xA0100104` | FW_STATE := 2, no other write before it. Then only WDOG_FEED | `0x20100104`, `0x1F0F0104`: FW_STATE := 1 |
 
 ### Classifier and registers alone, L2
 
@@ -248,21 +248,21 @@ The test plays the CPU: BEGIN, writes to the window, COMMIT, then frames of 0 µ
 | Row | Stimulus | Expected |
 | --- | --- | --- |
 | W-CTL-36 | *Wide*. F3 and F6 as TCP, as UDP, protocol 1, with each type alone | `0x01`: 2 2 2 1 1 1. `0x02`: 3 1 1 1 1 1. `0x04`: 1 3 1 1 1 1. `0x08`: 1 1 1 2 2 2. `0x10`: 1 1 1 3 1 1. `0x20`: 1 1 1 1 3 1. `0x3F`: 3 3 2 3 3 2 |
-| W-CTL-41 | 16 entries U(`i`), 32 entries M(`i`). D, U(0), U(15), M(0), M(31), each with byte `b` changed by XOR `0x04` for `b` = 0 and `0x80` for 1 to 5 | MODE 30 times. The five addresses themselves: pair 0. Unicast list {M(0)} and multicast list {A}: M(0) and A give MODE |
-| W-SET-28 | Bank with other values, BEGIN, DEFAULTS, COMMIT. BEGIN, a MAC address, DEFAULTS, COMMIT. BEGIN, `FFFFFFFF` in a word of each kind, COMMIT, `FFFFFFFF` in HOST_STATUS. `hold_old_generation(true)`, BEGIN. CC_DONE := 1 for an empty slot. CC_DONE := 2 while command 1 waits. ERR_STICKY 8, `set_misuse(1)`, then ERR_STICKY := 1 | Reset values, MAC as before. The MAC address of the shadow. Reserved bits read 0, all others 1, before and after COMMIT. ERR_STICKY 2, 8, 8, slot full. FATAL is pending after each change, also after the last one, which leaves 8 |
+| W-CTL-41 | 16 entries U(`i`), 32 entries M(`i`). D, `ff ff ff ff ff ff`, U(0), U(15), M(0), M(31), each with byte `b` changed by XOR `0x04` for `b` = 0 and `0x80` for 1 to 5 | MODE 36 times. The six addresses themselves: pair 0. Unicast list {M(0)} and multicast list {A}: M(0) and A give MODE |
+| W-SET-28 | Bank with other values, BEGIN, DEFAULTS, COMMIT. BEGIN, a MAC address, DEFAULTS, COMMIT. BEGIN, `FFFFFFFF` in a word of each kind, COMMIT, `FFFFFFFF` in HOST_STATUS. `hold_old_generation(true)`, BEGIN. CC_DONE := 1 for an empty slot. CC_DONE := 2 and `0x8001` while command 1 waits. ERR_STICKY 8, `set_misuse(1)`, then ERR_STICKY := 1 | Reset values, MAC as before. The MAC address of the shadow. Reserved bits read 0, all others 1, before and after COMMIT. ERR_STICKY 2, 8, 8, 8, slot full. FATAL is pending after each change, also after the last one, which leaves 8 |
 
 W-CTL-37, with *Wide* and types `0x3F`: pair 3 stands for the ports, 2 for the addresses,
 1 for no type. `T` is F3 as TCP, `X` is F6 as TCP.
 
 | Field | Change | Pairs |
 | --- | --- | --- |
-| Version | `T` byte 14 `35`, `55`, `65`. `X` byte 14 `50`, `40`, `70` | 1 each. `45` and `60`: 3 |
+| Version | `T` byte 14 `35`, `55`, `65`, `05`, `c5`. `X` byte 14 `50`, `40`, `70`, `20`, `e0` | 1 each. `45`, `60` and `6f`: 3 |
 | Header length | `T` byte 14 `44`. `4b` with total length 44 and 58 bytes, 57 bytes. `4b` with total length 48 and 62 bytes | 1. 2, 1. The ports come from bytes 58 to 61: with those of F3 there 3 |
-| Total length of `T` | 19, 20, 23, 24 | 1, 2, 2, 3 |
+| Total length of `T` | 19, 20, 23, 24, 275 | 1, 2, 2, 3, 3 |
 | Length of the frame, `T` | 33, 34, 37, 38 bytes | 1, 2, 2, 3 |
-| Flags and offset of `T` | `40 00`, `80 00`, `20 00`, `00 01`, `1f ff` | 3, 3, 2, 2, 2 |
+| Flags and offset of `T` | `40 00`, `80 00`, `20 00`, `00 01`, `10 00`, `1f ff` | 3, 3, 2, 2, 2, 2 |
 | Protocol of `T` | 5, 6, 7, 16, 17, 18 | 2, 3, 2, 2, 3, 2 |
-| Payload length of `X` | 0, 3, 4, 40 | 2, 2, 3, 3 |
+| Payload length of `X` | 0, 3, 4, 40, 256 | 2, 2, 3, 3, 3 |
 | Length of the frame, `X` | 53, 54, 57, 58 bytes | 1, 2, 2, 3 |
 | Next header of `X` | 0, 5, 7, 16, 18, 44 | 2 each. 6 and 17: 3 |
 | Type field | `T` with `86 dd`, `X` with `08 00`, `T` with `08 06`, `T` with a tag of type `88 a8` | 1 each |
