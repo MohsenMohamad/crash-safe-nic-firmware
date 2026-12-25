@@ -297,7 +297,7 @@ def run_core_rows(stage: int, core: Sequence[str]) -> list[Result]:
         return []
     witnesses = directed.rows(stage, core_only=True)
     structural = [row for row in core if row.startswith(directed.STRUCTURE)]
-    planted = [row for row in core if row in defects.read_defects(stage)]
+    planted = [row for row in core if row in defects.defects_up_to(stage)]
     parts: dict[str, Callable[[], list[Result]]] = {
         "directed": lambda: directed.run_rows(witnesses, run_ctest),
         "static": lambda: structure.run_static(structural),

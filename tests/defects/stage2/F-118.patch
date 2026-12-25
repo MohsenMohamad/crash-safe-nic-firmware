@@ -1,0 +1,11 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -349,7 +349,7 @@
+ static uint32_t read_settled(void) {
+     const uint32_t oldest = hal_read(REG_TBL_OLDEST);
+     const uint32_t generation = hal_read(REG_TBL_GEN);
+-    return (oldest == generation) ? 1U : 0U;
++    return (oldest < generation) ? 0U : 1U;
+ }
+ 
+ /* From BEGIN in step 4 on. Returns the level of TABLE that step 5 read. If the CPU stops

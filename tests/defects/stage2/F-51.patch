@@ -1,0 +1,18 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -392,7 +392,14 @@
+     copy_command(execution, 0, 0, WORD_SIZE);
+     trace_record(trace, now, TRACE_COMMAND, (uint16_t)code_of(execution->command));
+ 
+-    const uint32_t status = take_command(execution, ctrl->slot & SLOT_TRUNCATED, sizes);
++    uint32_t status = take_command(execution, ctrl->slot & SLOT_TRUNCATED, sizes);
++    if ((status == STATUS_OK) && (code_of(execution->command) == COMMAND_VLAN_DEL)) {
++        const uint32_t vlan = settings_field16(execution->command, FIELD_VALUE);
++        const uint32_t word = hal_read_settings(SET_VLAN + ((vlan / 32U) * WORD_SIZE));
++        if ((word & (1U << (vlan % 32U))) == 0U) {
++            status = STATUS_ERR;
++        }
++    }
+     if (status != STATUS_OK) {
+         complete(ctrl, status, trace, now); /* CTL-01: nothing was written. */
+         return;

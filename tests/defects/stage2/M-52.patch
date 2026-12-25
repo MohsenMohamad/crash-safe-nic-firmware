@@ -1,0 +1,13 @@
+--- a/model/classifier.cpp
++++ b/model/classifier.cpp
+@@ -241,9 +241,7 @@
+ std::uint32_t queue_pair(const Flow& flow, const Bank& bank) {
+     const std::uint32_t rss = bank.word(SET_RSS);
+     if ((rss & 1U) == 0) {
+-        const std::optional<std::uint32_t> hash = flow_hash(flow, kAllTypes, kExampleKey);
+-        const std::uint32_t pairs = bank.word(SET_PAIRS);
+-        return hash && pairs != 0 ? *hash % pairs : 0;  // No command stores 0 pairs.
++        return 0;
+     }
+     Key key{};
+     for (std::uint32_t i = 0; i < kKeyBytes; ++i) {

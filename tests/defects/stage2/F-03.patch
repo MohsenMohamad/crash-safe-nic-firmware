@@ -1,0 +1,61 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -146,7 +146,7 @@ static bool is_rss_valid(const uint8_t* command, uint32_t length, uint32_t pairs
+     }
+     const uint32_t tail = FIELD_TABLE + (2U * (mask + 1U));
+     /* From here on, every offset is inside the command. */
+-    if (length != (tail + RSS_TAIL_SIZE)) {
++    if ((length < (tail + 3U)) || (length != (tail + 3U + command[tail + 2U]))) {
+         return false;
+     }
+     if ((settings_field32(command, FIELD_HASH_TYPES) & ~ALL_HASH_TYPES) != 0U) {
+@@ -161,10 +161,16 @@ static bool is_rss_valid(const uint8_t* command, uint32_t length, uint32_t pairs
+         }
+     }
+     const uint32_t max_tx_vq = settings_field16(command, tail);
+-    if ((max_tx_vq == 0U) || (max_tx_vq > pairs)) {
++    return (max_tx_vq != 0U) && (max_tx_vq <= pairs);
++}
++
++/* Whether the key of an RSS_CONFIG has a length that the device cannot use. */
++static bool is_key_refused(const uint8_t* command) {
++    if (code_of(command) != COMMAND_RSS_CONFIG) {
+         return false;
+     }
+-    return command[tail + 2U] == SETTINGS_KEY_SIZE;
++    const uint32_t tail = FIELD_TABLE + (2U * (settings_field16(command, FIELD_MASK) + 1U));
++    return command[tail + 2U] != SETTINGS_KEY_SIZE;
+ }
+ 
+ /* PROMISC and ALLMULTI. */
+@@ -367,7 +373,7 @@ static uint32_t edit_and_complete(struct ctrl_state* ctrl, const struct settings
+     settings_commit();
+     const uint32_t settled = read_settled();
+     if (settled != 0U) {
+-        complete(ctrl, STATUS_OK, trace, now);
++        complete(ctrl, is_key_refused(execution->command) ? STATUS_ERR : STATUS_OK, trace, now);
+     } else {
+         execution->waits = CTRL_WAITS_TO_END;
+     }
+@@ -421,7 +427,7 @@ void ctrl_serve_table(struct ctrl_state* ctrl, const struct settings_sizes* size
+         return;
+     }
+     if (execution->waits == CTRL_WAITS_TO_END) {
+-        complete(ctrl, STATUS_OK, trace, now);
++        complete(ctrl, is_key_refused(execution->command) ? STATUS_ERR : STATUS_OK, trace, now);
+         return;
+     }
+     ctrl->settled = edit_and_complete(ctrl, sizes, trace, now);
+--- a/firmware/settings.c
++++ b/firmware/settings.c
+@@ -68,8 +68,8 @@ static void set_rss(const uint8_t* command, uint32_t length) {
+     const uint32_t unclassified = settings_field16(command, FIELD_UNCLASSIFIED);
+     hal_write_settings(SET_RSS, RSS_ON | (mask << 8U) | (unclassified << 16U));
+     hal_write_settings(SET_HASH_TYPES, settings_field32(command, FIELD_HASH_TYPES));
+-    /* The key ends the command. */
+-    const uint32_t key = length - SETTINGS_KEY_SIZE;
++    (void)length;
++    const uint32_t key = FIELD_TABLE + (2U * (mask + 1U)) + 3U;
+     for (uint32_t offset = 0; offset < SETTINGS_KEY_SIZE; offset += WORD_SIZE) {
+         hal_write_settings(SET_RSS_KEY + offset, settings_field32(command, key + offset));
+     }

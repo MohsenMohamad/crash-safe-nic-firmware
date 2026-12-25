@@ -13,6 +13,7 @@ from nict.results import State
 BUILD = """\
 cmake_minimum_required(VERSION 4.2)
 project(sample LANGUAGES C CXX)
+add_compile_options(-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.)
 file(WRITE "${CMAKE_BINARY_DIR}/directed-missing.txt" "")
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/tests/directed")
 add_executable(directed_tests main.c)
@@ -102,6 +103,14 @@ def test_a_caught_defect(run, capsys):
     assert f"X-01 caught: {RIGHT} (without CHK-LOOP: CHK-LOOP, CHK-TIME)" in capsys.readouterr().out
 
 
+IDLE = "NICT_STATE ERROR nothing to judge for "
+
+
+def test_another_check_may_have_nothing_to_judge(run):
+    result = run((QUIET, output("TRIGGER seen", RIGHT, IDLE + "CHK-REG")))
+    assert result.state is State.PASS, result
+
+
 SAME_ENTRY = LATER.replace("entry 9", "entry 7")
 WRONG_FIELD = RIGHT.replace("event served", "queues served")
 WRONG_RULE = RIGHT.replace("LOP-01", "LOP-02")
@@ -118,6 +127,14 @@ OUTCOMES = {
     "no-verdict": (
         [(QUIET, output("TRIGGER seen", RIGHT, "NICT_STATE ERROR no `closed`"))],
         State.ERROR, "ROW.Trigger has no verdict: no `closed`",
+    ),
+    "nothing-to-judge": (
+        [(QUIET, output("TRIGGER seen", LATER, IDLE + "CHK-LOOP"))],
+        State.ERROR, "ROW.Trigger has no verdict: nothing to judge for CHK-LOOP",
+    ),
+    "nothing-to-judge-for-any-check": (
+        [(QUIET, output("TRIGGER seen", IDLE + "CHK-REG"))],
+        State.ERROR, "ROW.Trigger has no verdict: nothing to judge for CHK-REG",
     ),
     "other-check-first": (
         [(QUIET, output("TRIGGER seen", LATER, RIGHT))],
@@ -192,6 +209,37 @@ def test_masked_checks_are_off(run, tmp_path):
     assert result.state is State.PASS, result
 
 
+READ_BEHIND = [
+    ("int main(", "int get(const int *list, int i) { return list[i]; }\n\nint main("),
+    ("    if (code < 0)", '    printf("%d", get(calloc(4, 4), atoi("4")));\n    if (code < 0)'),
+]
+# The place that the list gives, the change, and what comes out.
+MEMORY_OUTCOMES = {
+    "caught": ("main.c", READ_BEHIND, State.PASS, ""),
+    "elsewhere": ("other.c", READ_BEHIND, State.FAIL, "another memory error: SUMMARY: "),
+    "missed": (
+        "main.c", [(QUIET, QUIET + "\n")],
+        State.FAIL, "ROW.Trigger has no memory error, code 0",
+    ),
+    "other-check-first": (
+        "main.c", [(QUIET, output("TRIGGER seen", RIGHT))],
+        State.FAIL, f"another check failed first: {RIGHT}",
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("outcome", MEMORY_OUTCOMES)
+def test_a_memory_error_comes_from_the_sanitizer(run, tmp_path, capsys, outcome):
+    place, changes, state, reason = MEMORY_OUTCOMES[outcome]
+    listed = LIST.replace("CHK-LOOP", "CHK-MEM").replace("LOP-01", "heap-buffer-overflow")
+    (tmp_path / "tests/defects/stage1.toml").write_text(listed.replace("event served", place))
+    result = run(*changes)
+    assert result.state is state, result
+    assert result.reason.startswith(reason)
+    # The program without sanitizers does not notice it.
+    assert ("without CHK-MEM: no other check" in capsys.readouterr().out) == (state is State.PASS)
+
+
 def test_without_patches_and_without_a_candidate(tmp_path):
     directory = tmp_path / "tests/defects"
     directory.mkdir(parents=True)
@@ -205,18 +253,21 @@ def test_without_patches_and_without_a_candidate(tmp_path):
     assert (unknown.state, unknown.reason) == (State.ERROR, "no such defect")
 
 
-def test_the_list_of_stage_1():
+# R-08 needs a run of the random host, which `defects` cannot start yet.
+@pytest.mark.parametrize(("stage", "count", "missing"), [(1, 15, []), (2, 59, ["R-08"])])
+def test_the_list_of_a_stage(stage, count, missing):
     directory = jobs.ROOT / "docs/verification"
-    listed = defects.read_defects(1, jobs.ROOT / defects.DIRECTORY)
-    rows = tables.rows(1, "detectors.md", core_only=False, directory=directory)
+    listed = defects.defects_up_to(stage, jobs.ROOT / defects.DIRECTORY)
+    rows = tables.rows(stage, "detectors.md", core_only=False, directory=directory)
     detectors = trace.detector_checks(directory)
-    assert defects.problems_of_the_list(listed, detectors, rows) == []
-    assert len(listed) == 15
+    problems = [f"{name}: not in the list" for name in missing]
+    assert defects.problems_of_the_list(listed, detectors, rows) == problems
+    assert len(listed) == count
     # Every test that it names exists.
     source = "".join(p.read_text() for p in (jobs.ROOT / "tests/directed").glob("*.cpp"))
     for defect in listed.values():
         for test in (defect.trigger, defect.neighbor):
             if test and not defect.is_structural:
                 suite, name = (part.split("/") for part in test.split("."))
-                assert re.search(rf"TEST_[FP]\({suite[-1]}, {name[0]}\)", source), test
+                assert re.search(rf"TEST(_[FP])?\({suite[-1]},\s*{name[0]}\)", source), test
         assert defect.neighbor or defect.is_structural

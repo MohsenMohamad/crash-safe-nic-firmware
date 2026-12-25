@@ -1,0 +1,42 @@
+--- a/model/state.hpp
++++ b/model/state.hpp
+@@ -34,6 +34,7 @@
+ 
+ /// A frame in classification. Its start decided everything but the end time.
+ struct Classification {
++    std::vector<std::uint8_t> bytes;
+     std::uint32_t bank = 0;    ///< Held until the end.
+     std::uint32_t result = 0;  ///< As `classify_end` has it.
+ };
+--- a/model/hardware.cpp
++++ b/model/hardware.cpp
+@@ -463,7 +463,8 @@
+                       .vlan_negotiated = (state_.features_negotiated[0] & kCtrlVlan) != 0});
+         state_.classifications.emplace(
+             Due{.time_ns = state_.now_ns + frame.mapped().classify_ns, .frame = number},
+-            Classification{.bank = state_.active_bank, .result = result});
++            Classification{
++                .bytes = frame.mapped().bytes, .bank = state_.active_bank, .result = result});
+         ++state_.holders.at(state_.active_bank);
+         record(Observed::classify_begin, static_cast<std::uint32_t>(number), state_.tbl_gen);
+         // BEH-01: an end at this time comes before the next arrival.
+@@ -477,8 +478,18 @@
+         const auto frame = state_.classifications.extract(state_.classifications.begin());
+         const std::uint32_t oldest = oldest_generation();
+         --state_.holders.at(frame.mapped().bank);
++        std::uint32_t result = frame.mapped().result;
++        if (result < DROP_BASE) {
++            Bank bank = state_.banks.at(frame.mapped().bank);
++            for (std::uint32_t entry = 0; entry < kTableEntries; entry += 4) {
++                bank.word(SET_RSS_TABLE + entry) =
++                    state_.banks.at(state_.active_bank).word(SET_RSS_TABLE + entry);
++            }
++            result = classify(frame.mapped().bytes, bank, fixed_.sizes,
++                              {.link_up = true, .vlan_negotiated = false});
++        }
+         record(Observed::classify_end, static_cast<std::uint32_t>(frame.key().frame),
+-               frame.mapped().result);
++               result);
+         oldest_generation_moved(oldest);
+     }
+ }

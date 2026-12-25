@@ -1,0 +1,14 @@
+--- a/firmware/dev.c
++++ b/firmware/dev.c
+@@ -34,11 +34,6 @@
+     if ((identity != MODEL_IDENTITY) || (version != INTERFACE_VERSION)) {
+         return false;
+     }
+-    /* The address map has no room for more, and offsets are computed from these. */
+-    if ((pairs == 0U) || (pairs > QUEUE_MAX_PAIRS) || (unicast > SETTINGS_MAX_UNICAST) ||
+-        (multicast > SETTINGS_MAX_MULTICAST)) {
+-        return false;
+-    }
+     sizes->pairs = pairs;
+     sizes->unicast = unicast;
+     sizes->multicast = multicast;

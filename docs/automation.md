@@ -97,7 +97,9 @@ is never in `ci/jobs.txt`. The qualification of a stage adds its rows to the thr
 
 `ci/run.sh defects` applies each patch of `tests/defects` to a copy of the source.
 It passes if the intended check fails first and the neighbor passes. A patch that is
-missing, no longer applies or does not build is an ERROR.
+missing, no longer applies or does not build is an ERROR. For a defect of CHK-MEM the
+sanitizers of the preset `sanitize` are the check, and the place of the first wrong
+access must be the intended one.
 
 CTest and pytest exit 0 if every test was skipped. The job therefore counts the
 results in the XML reports.

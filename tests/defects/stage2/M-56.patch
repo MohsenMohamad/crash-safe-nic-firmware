@@ -1,0 +1,15 @@
+--- a/model/classifier.cpp
++++ b/model/classifier.cpp
+@@ -120,8 +120,11 @@
+ 
+ Ethernet ethernet(Bytes frame) {
+     const std::uint32_t type = big16(frame, 12);
+-    if (type != kVlanTag || frame.size() < kTaggedHeader) {
++    if (type != kVlanTag) {
+         return {.vlan = std::nullopt, .type = type, .payload = frame.subspan(kShortestFrame)};
++    }
++    if (frame.size() < kTaggedHeader) {
++        return {.vlan = frame.size() < 16 ? 0 : big16(frame, 14) & 0xFFFU, .type = 0, .payload = {}};
+     }
+     return {.vlan = big16(frame, 14) & 0xFFFU,
+             .type = big16(frame, 16),

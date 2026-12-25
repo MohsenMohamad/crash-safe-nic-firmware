@@ -1,0 +1,15 @@
+--- a/model/classifier.cpp
++++ b/model/classifier.cpp
+@@ -273,9 +273,9 @@
+         if (address != kBroadcast && !passes_filters(address, bank, sizes)) {
+             return kModeDrop;
+         }
+-        if (conditions.vlan_negotiated && header.vlan && !in_vlan_filter(*header.vlan, bank)) {
+-            return kVlanDrop;
+-        }
++    }
++    if (conditions.vlan_negotiated && header.vlan && !in_vlan_filter(*header.vlan, bank)) {
++        return kVlanDrop;
+     }
+     return queue_pair(flow_of(header), bank);
+ }

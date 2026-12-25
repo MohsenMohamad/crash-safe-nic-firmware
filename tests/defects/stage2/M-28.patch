@@ -1,0 +1,11 @@
+--- a/model/classifier.cpp
++++ b/model/classifier.cpp
+@@ -226,7 +226,7 @@
+ 
+ /// CTL-23. Nothing if the frame has no enabled type.
+ std::optional<std::uint32_t> flow_hash(const Flow& flow, std::uint32_t enabled, const Key& key) {
+-    const bool with_ports = (flow.port_type & enabled) != 0;
++    const bool with_ports = (flow.port_type & enabled) != 0 && (flow.ip_type & enabled) == 0;
+     if (!with_ports && (flow.ip_type & enabled) == 0) {
+         return std::nullopt;
+     }

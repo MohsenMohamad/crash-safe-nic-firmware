@@ -1,0 +1,11 @@
+--- a/firmware/settings.c
++++ b/firmware/settings.c
+@@ -146,7 +146,7 @@
+                               const struct settings_list* unicast,
+                               const struct settings_list* multicast) {
+     const bool unicast_fits =
+-        replace_list(command, unicast, sizes->unicast, SET_UNICAST_COUNT, SET_UNICAST);
++        replace_list(command, unicast, sizes->unicast + 1U, SET_UNICAST_COUNT, SET_UNICAST);
+     const bool multicast_fits =
+         replace_list(command, multicast, sizes->multicast, SET_MULTICAST_COUNT, SET_MULTICAST);
+     uint32_t mode = hal_read_settings(SET_RX_MODE);

@@ -1,0 +1,11 @@
+--- a/host/reference/command.cpp
++++ b/host/reference/command.cpp
+@@ -93,7 +93,7 @@
+     require(number(data, 6, 2) < limits.pairs);
+     const std::uint64_t behind = kTable + (2 * entries);
+     for (std::uint64_t place = kTable; place < behind && place + 2 <= data.size(); place += 2) {
+-        require(number(data, place, 2) < limits.pairs);
++        require(number(data, place, 2) <= limits.pairs);
+     }
+     if (behind + 2 <= data.size()) {
+         const std::uint64_t largest_tx = number(data, behind, 2);

@@ -1,0 +1,11 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -156,7 +156,7 @@
+         return false;
+     }
+     for (uint32_t offset = FIELD_TABLE; offset < tail; offset += 2U) {
+-        if (settings_field16(command, offset) >= pairs) {
++        if ((uint8_t)settings_field16(command, offset) >= pairs) {
+             return false;
+         }
+     }

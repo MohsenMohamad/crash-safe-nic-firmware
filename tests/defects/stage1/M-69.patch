@@ -1,10 +1,10 @@
 --- a/model/hardware.cpp
 +++ b/model/hardware.cpp
-@@ -377,7 +377,6 @@
+@@ -548,7 +548,6 @@
  void Hardware::start_cpu(std::uint32_t cause) {
      state_.start_cause = cause;
      ++state_.boot_count;
 -    state_.timer_on = false;
      state_.fw_state = 0;
+     state_.transaction_open = false;
      state_.events = (bit(EVENT_COUNT) - 1) & ~bit(EVENT_TIMER) & ~bit(EVENT_QUEUE);
-     state_.queue_events = all_queues();

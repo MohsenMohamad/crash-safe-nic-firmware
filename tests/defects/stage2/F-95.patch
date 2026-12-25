@@ -1,0 +1,17 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -224,11 +224,11 @@
+ uint32_t ctrl_validate(const uint8_t* command, uint32_t length, bool truncated, uint64_t features,
+                        uint32_t pairs) {
+     const uint32_t code = code_of(command);
++    if (truncated) {
++        return (code == COMMAND_MAC_TABLE_SET) ? STATUS_OK : STATUS_ERR; /* CTL-13 */
++    }
+     if (!is_negotiated(code, features)) {
+         return STATUS_ERR;
+-    }
+-    if (truncated) {
+-        return (code == COMMAND_MAC_TABLE_SET) ? STATUS_OK : STATUS_ERR; /* CTL-13 */
+     }
+     /* `command` ends here, and no other command that is OK is longer. */
+     if (length > CTRL_COPY_SIZE) {

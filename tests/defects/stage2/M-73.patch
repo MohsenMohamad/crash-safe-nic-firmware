@@ -1,0 +1,29 @@
+--- a/model/hardware.cpp
++++ b/model/hardware.cpp
+@@ -536,8 +536,11 @@
+ /// so clearing one of several bits is a change of the level too.
+ void Hardware::change_misuse(std::uint32_t err_sticky) {
+     if (err_sticky != state_.err_sticky) {
++        const bool changed = (err_sticky != 0) != (state_.err_sticky != 0);
+         state_.err_sticky = err_sticky;
+-        level_changed(EVENT_FATAL);
++        if (changed) {
++            level_changed(EVENT_FATAL);
++        }
+     }
+ }
+ 
+@@ -723,9 +726,12 @@
+     if ((bits & ~state_.err_sticky) == 0) {
+         return;
+     }
++    const bool first = state_.err_sticky == 0;
+     state_.err_sticky |= bits;
+     record_register(Observed::level, REG_ERR_STICKY, state_.err_sticky);
+-    level_changed(EVENT_FATAL);
++    if (first) {
++        level_changed(EVENT_FATAL);
++    }
+ }
+ 
+ void Hardware::raise_event(std::uint32_t event) {

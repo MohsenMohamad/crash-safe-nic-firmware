@@ -1,0 +1,13 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -431,9 +431,7 @@
+     const uint32_t slot = hal_read(REG_CC_STATE);
+     const uint32_t number = hal_read(REG_CC_SEQ);
+     const uint32_t settled = read_settled();
+-    /* A command waits for the moment at which the two generations are equal. If they
+-     * are, its event was lost, whatever the last service of TABLE read. */
+-    const uint32_t expected = (ctrl->execution.waits != CTRL_IDLE) ? 0U : ctrl->settled;
++    const uint32_t expected = ctrl->settled;
+     uint32_t changed = 0;
+     if ((slot != ctrl->slot) || (number != ctrl->number)) {
+         changed |= 1U << EVENT_CTRL;

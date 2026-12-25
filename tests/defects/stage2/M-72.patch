@@ -1,0 +1,22 @@
+--- a/model/hardware.cpp
++++ b/model/hardware.cpp
+@@ -459,7 +459,7 @@
+         // RXC-02: this moment decides everything about the frame.
+         const std::uint32_t result =
+             classify(frame.mapped().bytes, state_.banks.at(state_.active_bank), fixed_.sizes,
+-                     {.link_up = state_.link_state == kLinkUp,
++                     {.link_up = true,
+                       .vlan_negotiated = (state_.features_negotiated[0] & kCtrlVlan) != 0});
+         state_.classifications.emplace(
+             Due{.time_ns = state_.now_ns + frame.mapped().classify_ns, .frame = number},
+@@ -478,7 +478,9 @@
+         const std::uint32_t oldest = oldest_generation();
+         --state_.holders.at(frame.mapped().bank);
+         record(Observed::classify_end, static_cast<std::uint32_t>(frame.key().frame),
+-               frame.mapped().result);
++               state_.link_state != kLinkUp && frame.mapped().result != DROP_BASE + 2
++                   ? DROP_BASE + 3
++                   : frame.mapped().result);
+         oldest_generation_moved(oldest);
+     }
+ }

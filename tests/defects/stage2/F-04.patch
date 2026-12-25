@@ -1,0 +1,17 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -155,12 +155,12 @@
+     if (settings_field16(command, FIELD_UNCLASSIFIED) >= pairs) {
+         return false;
+     }
++    const uint32_t max_tx_vq = settings_field16(command, tail);
+     for (uint32_t offset = FIELD_TABLE; offset < tail; offset += 2U) {
+-        if (settings_field16(command, offset) >= pairs) {
++        if (settings_field16(command, offset) >= max_tx_vq) {
+             return false;
+         }
+     }
+-    const uint32_t max_tx_vq = settings_field16(command, tail);
+     if ((max_tx_vq == 0U) || (max_tx_vq > pairs)) {
+         return false;
+     }

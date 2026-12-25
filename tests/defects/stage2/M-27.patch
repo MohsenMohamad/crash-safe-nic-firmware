@@ -1,0 +1,17 @@
+--- a/model/classifier.cpp
++++ b/model/classifier.cpp
+@@ -231,9 +231,12 @@
+         return std::nullopt;
+     }
+     Toeplitz toeplitz{key};
+-    toeplitz.add(flow.addresses);
++    const std::size_t half = flow.addresses.size() / 2;
++    toeplitz.add(flow.addresses.subspan(half));
++    toeplitz.add(flow.addresses.first(half));
+     if (with_ports) {
+-        toeplitz.add(flow.ports);
++        toeplitz.add(flow.ports.subspan(2));
++        toeplitz.add(flow.ports.first(2));
+     }
+     return toeplitz.hash();
+ }

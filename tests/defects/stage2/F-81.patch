@@ -1,0 +1,13 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -397,10 +397,6 @@
+         complete(ctrl, status, trace, now); /* CTL-01: nothing was written. */
+         return;
+     }
+-    if (read_settled() == 0U) {
+-        execution->waits = CTRL_WAITS_TO_EDIT; /* TBL-03 */
+-        return;
+-    }
+     /* `settled` keeps its value: it belongs to the service of TABLE. */
+     (void)edit_and_complete(ctrl, sizes, trace, now);
+ }
