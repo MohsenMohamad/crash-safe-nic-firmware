@@ -1,0 +1,32 @@
+# The witnesses of docs/verification/witnesses.md. They need the firmware and the
+# device model. Every preset compiles them, but only `candidate` links them, and
+# only when all three libraries exist (docs/automation.md, Results). So add this
+# directory behind the directories that define them.
+find_package(GTest REQUIRED)
+include(GoogleTest)
+
+add_library(directed_objects OBJECT
+    bench.cpp gate_test.cpp order_test.cpp race_test.cpp restart_test.cpp sweep_test.cpp
+    timer_test.cpp trace_test.cpp watchdog_test.cpp)
+target_link_libraries(directed_objects PUBLIC checks GTest::gtest_main)
+
+option(DIRECTED_TESTS "Links the witnesses and lists them as tests" OFF)
+if(NOT DIRECTED_TESTS)
+  return()
+endif()
+
+set(missing "")
+foreach(library IN ITEMS firmware model machine)
+  if(NOT TARGET ${library})
+    list(APPEND missing ${library})
+  endif()
+endforeach()
+# ci/run.sh directed reads this file. An empty one means that the tests exist.
+file(WRITE "${CMAKE_BINARY_DIR}/directed-missing.txt" "${missing}")
+if(missing)
+  return()
+endif()
+
+add_executable(directed_tests)
+target_link_libraries(directed_tests PRIVATE directed_objects machine model firmware)
+gtest_discover_tests(directed_tests PROPERTIES TIMEOUT 300)

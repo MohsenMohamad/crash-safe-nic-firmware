@@ -1,5 +1,6 @@
 """Result states, and the verdict of a job (AUT-02 to AUT-04, AUT-30 to AUT-32)."""
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -9,6 +10,10 @@ from xml.etree import ElementTree
 # A test that lost its guest or a tool records this property. JUnit XML has no
 # other way to tell it from a failed check.
 STATE_PROPERTY = "nict_state"
+
+# What tests/directed prints: a run without a verdict, and the first failed check.
+NO_VERDICT = re.compile(r"^NICT_STATE ERROR (.*)$", re.MULTILINE)
+FAILED_CHECK = re.compile(r"^(?:CHECK |TRIGGER missing).*$", re.MULTILINE)
 
 
 class State(StrEnum):
@@ -78,6 +83,13 @@ def _state_of(case: ElementTree.Element) -> tuple[State, str]:
     # CTest marks what it did not run in the status only.
     if case.get("status") in ("notrun", "disabled"):
         return State.ERROR, "not run"
+    # A test program has no exit code for this either.
+    output = case.findtext("system-out") or ""
+    if case.find("failure") is not None:
+        if lost := NO_VERDICT.search(output):
+            return State.ERROR, lost[1]
+        if first := FAILED_CHECK.search(output):
+            return State.FAIL, first[0]
     for tag, state in (("error", State.ERROR), ("failure", State.FAIL), ("skipped", State.SKIP)):
         found = case.find(tag)
         if found is not None:

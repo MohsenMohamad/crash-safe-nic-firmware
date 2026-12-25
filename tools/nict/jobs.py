@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from nict import lint, tables
+from nict import directed, lint, tables, trace
 from nict.results import (
     InfrastructureError,
     Result,
@@ -179,6 +179,12 @@ JOBS = {
         run=lambda selection: build_and_test("sanitize", selection),
         tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"),
     ),
+    "trace": Job(run=trace.run_trace, tools=()),
+    # Not a job of CI: before a stage is qualified, it has nothing to run on.
+    "directed": Job(
+        run=lambda selection: directed.run_directed(selection, run_ctest),
+        tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"),
+    ),
     "guest-smoke": Job(
         run=lambda selection: run_guest_tests("guest-smoke", selection or ["tests/guest"]),
         tools=("cmake", "ninja", "gcc-15", "g++-15", "qemu-system-x86_64"),
@@ -189,6 +195,7 @@ JOBS = {
 # What closes a stage besides the rows of the witness and detector tables.
 STAGE_JOBS = {
     0: ("lint", "selftest", "capability", "gcc", "clang", "sanitize", "guest-smoke"),
+    1: ("lint", "selftest", "capability", "gcc", "clang", "sanitize", "trace", "guest-smoke"),
 }
 
 
@@ -209,16 +216,32 @@ def run_job(name: str, selection: Sequence[str]) -> list[Result]:
 def run_stage(stage: int) -> list[Result]:
     if stage not in STAGE_JOBS:
         return [Result(test=f"stage {stage}", state=State.ERROR, reason="not built yet")]
-    # No row has a test yet, so a row that belongs to this stage leaves it open.
-    results = [
-        Result(test=row, state=State.ERROR, reason="core row without a test")
-        for row in tables.core_rows(stage)
-    ]
-    print(f"stage {stage}: {len(results)} core rows in the witness and detector tables")
+    core = tables.core_rows(stage)
+    print(f"stage {stage}: {len(core)} core rows in the witness and detector tables")
+    results = run_core_rows(stage, core)
+    if any(result.reason.startswith("NOT_RUN") for result in results):
+        # The verdict is certain, so the other jobs would only delay it.
+        return results
     for name in STAGE_JOBS[stage]:
         print(f"== {name}", flush=True)
         results += run_job(name, [])
     return results
+
+
+def run_core_rows(stage: int, core: Sequence[str]) -> list[Result]:
+    """Every core row gives at least one result with its name."""
+    if not core:
+        return []
+    witnesses = directed.rows(stage, core_only=True)
+    try:
+        results = directed.run_rows(witnesses, run_ctest)
+    except (InfrastructureError, OSError) as error:
+        results = [Result(test="directed", state=State.ERROR, reason=str(error))]
+    others = [row for row in core if row not in witnesses]
+    return results + [
+        Result(test=row, state=State.ERROR, reason="NOT_RUN: nothing runs this row yet")
+        for row in others
+    ]
 
 
 def report(title: str, results: Sequence[Result], seconds: float) -> None:
