@@ -8,7 +8,8 @@
 #include "host/checks/journal.hpp"
 #include "interface/registers.h"
 
-// W-LOP-03 and W-LOP-07: sweeps and feeding under load and without the timer.
+// W-LOP-03, W-LOP-07 and W-LOP-18: sweeps and feeding under load, without the timer, and
+// when the timer fires in a pass.
 namespace directed {
 namespace {
 
@@ -106,6 +107,51 @@ TEST_F(W_LOP_07, NeighborNothingLost) {
             "no loss, and a change in every pass");
     EXPECT_EQ(bench.journal().starts().size(), 1U);
     bench.finish();
+}
+
+class W_LOP_18 : public Row {
+  protected:
+    /// Raises TIMER this long before the first sweep is due, and expects the sweeps at
+    /// their times. Returns whether the timer fired in the TIMER pass before its clear.
+    static bool raise_before_the_sweep(std::uint64_t before_ns) {
+        bool cleared = false;
+        bool fired = false;
+        Bench bench;
+        bench.clear_start();
+        const std::uint64_t due_ns =
+            (std::uint64_t{bench.start().sequence.time.value_or(0)} + 10'000) * 1'000;
+        bench.machine().run_until(due_ns - before_ns);
+        bench.on_before = [&](const nic::Access& access) {
+            if (!cleared && clears(access, EVENT_TIMER)) {
+                cleared = true;
+                fired = !bench.suite().timeline().device.timer_armed();
+            }
+        };
+        bench.raise(EVENT_TIMER);
+        for (std::uint64_t sweep = 1; sweep <= 3; ++sweep) {
+            const std::uint64_t sweep_ns = due_ns + ((sweep - 1) * 10'000'000);
+            bench.machine().run_until(sweep_ns + 100'000);
+            EXPECT_EQ(bench.journal().sweeps(), sweep) << before_ns << " ns before";
+        }
+        EXPECT_EQ(bench.journal().starts().size(), 1U);
+        EXPECT_EQ(bench.run(9).event, EVENT_TIMER);
+        bench.finish();
+        return fired;
+    }
+};
+
+/// The place of the TIME_US read is free, so the pass begins 1 to 16 accesses before.
+TEST_F(W_LOP_18, TheTimerFiresBeforeTheClear) {
+    int fired = 0;
+    for (std::uint64_t accesses = 1; accesses <= 16; ++accesses) {
+        fired += raise_before_the_sweep(accesses * 100) ? 1 : 0;
+    }
+    trigger(fired > 0, "the timer fires in a TIMER pass before its clear");
+}
+
+/// The timer is still armed when the pass ends.
+TEST_F(W_LOP_18, NeighborLongBefore) {
+    trigger(!raise_before_the_sweep(5'000'000), "a TIMER pass with nothing due");
 }
 
 }  // namespace

@@ -211,7 +211,7 @@ def test_the_list_of_stage_1():
     rows = tables.rows(1, "detectors.md", core_only=False, directory=directory)
     detectors = trace.detector_checks(directory)
     assert defects.problems_of_the_list(listed, detectors, rows) == []
-    assert len(listed) == 12
+    assert len(listed) == 15
     # Every test that it names exists.
     source = "".join(p.read_text() for p in (jobs.ROOT / "tests/directed").glob("*.cpp"))
     for defect in listed.values():

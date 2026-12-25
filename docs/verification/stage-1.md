@@ -103,13 +103,16 @@ level that cannot exist.
 | `post_request` | 20 to 256 bytes, slot empty | [Mailbox](../spec/management.md#mailbox) | 20 bytes, once after power-on |
 | `post_command` | 2 to 4,096 bytes in the window, slot empty | RNG-16, [parameters](../spec/behavior.md#parameters) | 2 bytes, once after power-on |
 | `set_driver_ok` | Offered features, with VERSION_1, CTRL_VQ and MQ. No reset requested | HIF-01, HIF-03, DEV-02 | All offered, no reset |
-| `set_host_enable`, `raise_queue` | Queue 0 to 8, small profile 0 to 4 | [Parameters](../spec/behavior.md#parameters) | 0, 1, 3, 8. Small: none |
-| `set_link` | 1,000,000 kbit/s or more. Ignored while down | [Parameters](../spec/behavior.md#parameters) | Down only |
+| `request_reset` | At any time. It clears DRIVER_OK | DEV-02 | Once, DRIVER_OK clear |
+| `set_host_enable`, `raise_queue` | Queue 0 to 8, small profile 0 to 4 | [Parameters](../spec/behavior.md#parameters) | 0 to 8. Small: none |
+| `set_link` | 1,000,000 kbit/s or more. Ignored while down | [Parameters](../spec/behavior.md#parameters) | Down, up at 10,000,000, and 1,000,000 |
 | `set_misuse` | Bits 0 to 4 of ERR_STICKY | [Queue states](../spec/device-interface.md#queue-states) | Bit 0 |
 | `raise_event`, `lose_next` | Events 0 to 7. QUEUE is raised through a queue | [Events](../spec/device-interface.md#events) | All |
 | `restart_cpu` | Cause 1 to 3 | START_CAUSE | 2 |
 | `hold_old_generation` | TBL_OLDEST is TBL_GEN − 1, modulo 2^32 | `interface/testbench.hpp` | TBL_GEN 0 |
 | Power-on | Any time, fill, identity and version | `interface/testbench.hpp` | As in the rows |
+
+### Rows
 
 | Row | Stimulus | Expected | Neighbor |
 | --- | --- | --- | --- |
@@ -125,9 +128,26 @@ level that cannot exist.
 | W-LOP-14 | At `S` + 10,100 µs: `lose_next(e)`, then the change of `e`. QUEUE with queues 0 and 8. Second case: the change comes in the first sweep, as soon as that has read every level register of `e` | The sweep due at `S` + 20,000 µs finds it, and the next pass serves `e` while its bit reads 0. In both cases at most 15 ms after the loss. QUEUE writes `0x1FF`. LINK writes HOST_STATUS := 0 | Without `lose_next`: the next pass serves it, long before the sweep |
 | W-LOP-14 hidden queue | As above with queue 1, and queue 0 raised right after the sweep pass cleared TIMER | The next pass serves QUEUE with `0x1FF`, not `0x001` | Queue 1 not lost: `0x002` before the sweep and `0x001` after it |
 | W-LOP-16 | Idle, then one at a time raise HOST, LINK, TIMER, TABLE | Records 4 and 5: `P9`, HOST and `P10`, LINK. Count 6 | Nothing raised until `S` + 9 ms: count 4 |
+| W-LOP-17 | At `S` + 10,100 µs: `lose_next(e)`, then one change. LINK_RATE = 1,000,000 with the link up. HOST_STATE = 1 by `request_reset`. Q_HOST = 1 of one of the queues 1 to 7. After a first change at `S` + 1 ms, which is served: link up at the old rate, Q_HOST = 0 of queue 0, TBL_OLDEST = 0 | The sweep due at `S` + 20,000 µs finds it, and the next pass serves `e` while its bit reads 0, and reads the new value. At most 15 ms after the loss. QUEUE writes `0x1FF` | Without `lose_next`: the next pass serves it |
+| W-LOP-18 | TIMER raised 100 to 1,600 ns before the first sweep is due at `S` + 10,000 µs, in 16 steps of one access. In at least one of them the timer fires in run 9 before its clear | Run 9 serves TIMER. If its pass time is `S` + 9,999 µs it does not sweep, and it arms the timer, which fires at once. In all steps 1, 2 and 3 sweeps are over 100 µs after `S` + 10, 20 and 30 ms. One CPU start | TIMER raised at `S` + 5 ms: the timer stays armed, the same sweeps |
 | W-RAC-12 | Idle. Raise `e` of 1, 3, 4, 6, 7. The change of `e` after the clear | Run 9 reads the new level. Run 10 has the bit of `e` again and writes only the clear, the trace, WDOG_FEED and HOST_STATUS with its present value. Then idle. After an answer in run 9 the level is that of the empty slot | (a) The change before the clear: run 9 only, with the new level. (b) The change one access later: run 10 reads the new level. After an answer in the last run one more is accepted |
 | W-CPU-08 | State filled with `0x00`, `0xA5`, `0xFF`. LINK change at `S` + 1 ms, CPU restart with cause 2 at `S` + 5 ms, queue 0 enabled at 6 ms, until 25 ms | Three equal records, every entry | The same without a restart, until 5 ms |
 | W-CPU-17 | Power-on, idle, CPU restart with cause 2 at `S` + 5 ms | Both starts as under *Clear start*, also in the small profile with `0x01F` queues. Before FW_STATE := 1 there is no write to a queue register, a setting or a rate. The second start: EV_PENDING = `0xDF`, record with cause 2, count goes on | HW_ID `0x4E494332`, and version 2: no write before FW_STATE := 2, then one access in each pass, WDOG_FEED |
+| W-CPU-19 | CPU restart with cause 2 at `S` + 10,000 µs − 100 ns. A second case raises TIMER at `S` + 5 ms and restarts at the same time | Runs 1 to 8 of the second start read EV_PENDING as in *Clear start*, bit 5 is 0. With the new start time `S2`: no sweep up to `S2` + 9,900 µs, one up to `S2` + 10,100 µs | Restart at `S` + 5 ms: the start sequence sets the timer anew before the old time comes |
+
+### Inputs of the sweep
+
+Each register that the [sweep](../spec/firmware.md#sweep) reads, and the row that
+changes it while all others stay.
+
+| Input | Row |
+| --- | --- |
+| ERR_STICKY, HOST_STATE bit 1, TBL_OLDEST, MB_STATE, LINK_STATE | W-LOP-14 |
+| CC_STATE with CC_SEQ | W-LOP-14. The hardware changes both at once |
+| Q_HOST | W-LOP-14 for queues 0 and 8, W-LOP-17 for 1 to 7 |
+| HOST_STATE bit 0, LINK_RATE | W-LOP-17 |
+| Back to the power-on value | W-LOP-17 for Q_HOST, TBL_OLDEST and LINK_STATE. A slot becomes empty only by an answer or an abort, from stages 2, 3 and 6 on |
+| Q_STATE, TBL_GEN, CC_SEQ alone | Impossible in stage 1. They need queue commands and commits, from stages 2 and 3 on |
 
 ### Gate
 
@@ -194,7 +214,10 @@ change breaks.
 | F-105 | The sweep reads LINK_STATE and LINK_RATE and ignores them | W-LOP-14 LINK, loss | CHK-TIME with CHK-LOOP [masked](detectors.md#qualification-rules), LOP-05: first entry more than 15 ms after the loss | W-LOP-14 MBOX |
 | F-106 | FW_STATE := 1 comes before FEAT_OFFER | W-CPU-17, power-on | CHK-HOST, HIF-01: the write to FW_STATE | W-CPU-17, judged from the second start |
 | F-109 | `trace` calls a function of `health` | W-FWK-04 | CHK-BUILD, FWK-04: the call or its include | `health` calls `trace` |
+| F-110 | The sweep reads LINK_RATE and ignores it | W-LOP-17 LINK_RATE, loss | CHK-TIME with CHK-LOOP masked, LOP-05: first entry more than 15 ms after the loss | W-LOP-14 LINK |
+| F-111 | A TIMER pass sets TIMER_CMP and TIMER_ON only if it swept | W-LOP-18, raised 100 ns before | CHK-TIME, LOP-05: the end of run 9 | W-LOP-18, raised at `S` + 5 ms |
 | M-35 | A clear also removes a bit that was set after it at the same time | W-RAC-12 LINK, change after the clear | CHK-REG, register contents: the next read of EV_PENDING, `0x00` for `0x80` | W-RAC-12 (b), one access later |
+| M-69 | A CPU start does not clear TIMER_ON | W-CPU-19, 100 ns before | CHK-REG, DEV-01: TIMER_ON falls to 0 at `S` + 10,000 µs, after the first access of the second start | W-CPU-19, restart at `S` + 5 ms |
 
 *Judged after* a point means that the neighbor reports only what happens behind it.
 The part before it contains the trigger of the defect itself, and the row next to
@@ -206,5 +229,5 @@ Run 32 goes on behind QUEUE and serves TIMER. A run that serves the highest numb
 would show in run 16, but that is another defect: TIMER and MBOX would not both
 starve.
 
-F-105 needs the mask, because a level that differs already obliges the sweep
+F-105 and F-110 need the mask, because a level that differs already obliges the sweep
 (LOP-05). CHK-LOOP knows it at the end of that pass, long before the 15 ms end.

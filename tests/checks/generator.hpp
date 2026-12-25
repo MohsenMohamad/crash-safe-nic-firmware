@@ -61,6 +61,8 @@ class Generator {
     /// The change of level of docs/verification/stage-1.md.
     void change(std::uint32_t event);
     void change_link(bool up);
+    void change_rate(std::uint32_t rate_kbit);
+    void request_reset();
     void enable(std::uint32_t queue, bool on);
     void lose_next(std::uint32_t event) { lose_ |= 1U << event; }
 

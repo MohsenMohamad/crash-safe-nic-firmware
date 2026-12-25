@@ -127,6 +127,20 @@ TEST(Registers, ACpuStartKeepsEverythingButDev03) {
     passes(s);
 }
 
+/// M-69: the timer of the old start fires in the new one.
+TEST(Registers, ACpuStartDisarmsTheTimer) {
+    Script s = powered_on();
+    s.write(REG_TIMER_CMP, 1);
+    s.write(REG_TIMER_ON, 1);
+    s.move_to(900);
+    s.start(2);
+    s.read(REG_HW_ID, 0x4E494331);
+    Script fires = s;
+    s.read(REG_EV_PENDING, 0xDF);
+    passes(s);
+    fails(fires, fires.level(REG_TIMER_ON, 0), "DEV-01");
+}
+
 TEST(Registers, StartCauses) {
     Script s;
     fails(s, s.start(1), "START_CAUSE");

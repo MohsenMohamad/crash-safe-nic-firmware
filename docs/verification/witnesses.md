@@ -283,6 +283,7 @@ the pair count does not change.
 | W-CPU-16 | E | 6 | SYS-02, QOS-14 | The sweep over a rate raise, a rate drop and a link rate drop | After every prefix of the writes the sum stays ≤ `C` if it was before. The rates two periods later equal the uninterrupted run | Uninterrupted run |
 | W-CPU-17 | C | 1 | STA-01, STA-02, DEV-06 | Power-on, then a start with cause 2 | FEAT_OFFER `0x00CF0020`, `0x10200001`. FW_STATE 1 within 10 ms. No queue command, rate or setting written before it. Second start: all event bits except TIMER are pending | HW_ID `0x4E494332`: FW_STATE 2, then only WDOG_FEED writes |
 | W-CPU-18 | C | 7 | RET-02, SYS-02, FWK-01 | RV32: restart after every instruction of VLAN_ADD and of one record commit (R) | Previous or new record loadable. Command completes once with equal settings. State structure equal to a cold start before the first pass | Native restart after the same device access |
+| W-CPU-19 | C | 1 | DEV-03, DEV-06 | CPU restart 100 ns before the sweep timer is due, and one with TIMER pending | TIMER_ON is 0 and TIMER not pending after the restart. The first sweep comes 10 ms after the new start time | Restart 5 ms before the timer is due |
 
 ## Retained record
 
@@ -369,6 +370,8 @@ L1 for the calculation and L3 for the register sequence. `C` = 10,000,000 and
 | W-LOP-14 | C | 1 | LOP-05, DEV-04 | Drop the hardware bit of FATAL, HOST, QUEUE, CTRL, TABLE, MBOX, LINK, one per run | The event is served within 15 ms of the loss, without its hardware bit. For LINK, HOST_STATUS follows | Bit not dropped: served in the next free pass |
 | W-LOP-15 | E | 6 | LOP-04, LOP-03 | Hardware frozen as in W-LOP-04: QOS_SET with its record commit, one allocation period, start of 9 queues | ≤ 256 accesses in each handler | One STATS_GET |
 | W-LOP-16 | E | 1 | TRC-01, DEV-05 | One HOST, one LINK, one TIMER and one TABLE event | Trace records 2 with 1 and 7 only. Each has the TIME_US of its pass | No event: no record |
+| W-LOP-17 | C | 1 | LOP-05, DEV-04 | Each input of the sweep changes alone, and its hardware bit is dropped, one per run: LINK_RATE, RESET_REQ, Q_HOST of queues 1 to 7. Then levels that go back: link up, queue 0 disabled, old generation released | The event is served within 15 ms of the loss, and its handler reads the new value | Bit not dropped: served in the next pass |
+| W-LOP-18 | C | 1 | LOP-05, DEV-01 | The sweep timer fires inside a TIMER pass with nothing due, `[TIME_US read → clear]` | The pass arms the timer again. The sweep comes with the next pass, and the later ones 10 ms apart | A TIMER pass 5 ms before the sweep is due |
 | W-LOP-03 | C | 1 | LOP-02, LOP-06 | QUEUE pending in every pass and MBOX raised again after each service | Sweep runs, watchdog fed, no restart for 1 s | Idle: same |
 | W-LOP-04 | C | 2 | LOP-03, LOP-04 | Hardware frozen during a pass: no DMA, no time event. Cases W-CTL-05, W-CTL-07, W-CTL-14 | The pass ends. No register is read in a loop. ≤ 256 accesses | Empty pass |
 | W-LOP-05 | C | 7 | LOP-04 | W-LOP-04 and W-LOP-15 in RV32 with its normal options and an instruction counter (R) | ≤ 20,000 instructions per handler | Empty pass |

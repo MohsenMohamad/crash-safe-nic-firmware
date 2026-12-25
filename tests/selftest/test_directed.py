@@ -133,13 +133,13 @@ def test_the_rows_of_stage_1():
     directory = jobs.ROOT / "docs/verification"
     core = directed.rows(1, core_only=True, directory=directory)
     assert sorted(core) == [
-        "GATE-01", "W-CPU-17", "W-LOP-01", "W-LOP-02", "W-LOP-03", "W-LOP-07", "W-LOP-08",
-        "W-LOP-14", "W-RAC-12",
+        "GATE-01", "W-CPU-17", "W-CPU-19", "W-LOP-01", "W-LOP-02", "W-LOP-03", "W-LOP-07",
+        "W-LOP-08", "W-LOP-14", "W-LOP-17", "W-LOP-18", "W-RAC-12",
     ]  # fmt: skip
     everything = directed.rows(1, core_only=False, directory=directory)
     assert sorted(set(everything) - set(core)) == ["W-CPU-08", "W-LOP-09", "W-LOP-11", "W-LOP-16"]
     structure = {"W-FWK-01", "W-FWK-03", "W-FWK-04"}
-    defects = {"F-11", "F-37", "F-44", "F-105", "F-109"}
+    defects = {"F-11", "F-37", "F-44", "F-105", "F-109", "F-110", "F-111", "M-69"}
     assert set(tables.core_rows(1, directory)) == set(core) - {"GATE-01"} | structure | defects
 
 

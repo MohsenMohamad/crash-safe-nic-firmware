@@ -197,6 +197,32 @@ TEST(SweepTimer, IsArmedWhenNothingIsDue) {
     passes(kept);
 }
 
+/// F-111: the timer fires behind the TIME_US read and is cleared with the event.
+TEST(SweepTimer, IsArmedWhenItFiredInThePass) {
+    for (const bool arms : {true, false}) {
+        Generator g;
+        g.clear_start();
+        g.run_until(9'999'900);
+        Script s = g.record();
+        s.pending(EVENT_TIMER);
+        s.add(Observed::wait_end);
+        s.add(Observed::pass_begin);
+        s.time();
+        s.level(REG_TIMER_ON, 0);
+        s.pending(EVENT_TIMER);
+        s.read(REG_EV_PENDING, 0x20);
+        s.clear(EVENT_TIMER);
+        if (arms) {
+            s.write(REG_TIMER_CMP, 10'000);
+            s.write(REG_TIMER_ON, 1);
+            s.at_last_access()->level(REG_TIMER_ON, 0);
+            s.at_last_access()->pending(EVENT_TIMER);
+        }
+        const std::uint64_t end = s.end_pass();
+        arms ? passes(s) : fails(s, "LOP-05", end);
+    }
+}
+
 /// The sweep pass begins 6 us late. The schedule stays.
 TEST(SweepTimer, TheScheduleDoesNotDrift) {
     Generator g;

@@ -8,9 +8,9 @@ the gate.
 
 | Kind | Rows |
 | --- | --- |
-| Core witnesses | W-LOP-01, 02, 03, 07, 08, 14, W-RAC-12, W-CPU-17, W-FWK-01, 03, 04 |
+| Core witnesses | W-LOP-01, 02, 03, 07, 08, 14, 17, 18, W-RAC-12, W-CPU-17, 19, W-FWK-01, 03, 04 |
 | Extended witnesses | W-LOP-09, 11, 16, W-CPU-08, W-FWK-02 |
-| Core defects | F-11, F-37, F-44, F-105, F-109 |
+| Core defects | F-11, F-37, F-44, F-105, F-109, F-110, F-111, M-69 |
 | Extended defects | F-36, F-45, F-73, F-75, F-98, F-106, M-35 |
 | Gate | [Both sentences of stage 1](../plan.md#stage-1-loop), with the saturating load |
 
@@ -32,7 +32,7 @@ the gate.
 - Derive the software-pending bits from the start sequence, the sweep table and ERR_STICKY. Never ask the firmware.
 - Checks must accept every freedom: position of the TIME_US read, order of reads in a sweep, extra reads, a rewritten HOST_STATUS with the same value, an extra sweep after a late one.
 - [Checks stay valid later](../plan.md#what-exists-in-stage-1). For HOST use `set_driver_ok` with no queue enabled. W-LOP-03, 07 and the saturating load run 100 ms and more, so read the record as a stream.
-- The time bound of the sweep in W-LOP-14 holds without a saturating load.
+- The time bound of the sweep in W-LOP-14 and 17 holds without a saturating load.
 - W-FWK-03 allows these undefined symbols: the two access functions, `memcpy`, `memmove`, `memset`, `memcmp`. It reads the objects of the `gcc` preset.
 
 ## Checked by

@@ -141,6 +141,8 @@ decide.
 | F-107 | E | 3 | CCX-05, QUE-07 | After recovery of the control queue the old number is still used | W-QUE-20 | CHK-ACK: CC_DONE refused | L3, L4 | rx0 stuck only | CHK-EVENT: MISUSE with bit 3 |
 | F-108 | E | 4 | HLT-03, HLT-01 | ERR_STICKY bit 3 is cleared without an event | W-HLT-07, CC_DONE for an empty slot | CHK-EVENT | L3 | Bit 1 | None |
 | F-109 | C | 1 | FWK-04 | `trace` calls a function of `health` | W-FWK-04 | CHK-BUILD | L0 | `health` calls `trace` | None |
+| F-110 | C | 1 | LOP-05, DEV-04 | The sweep does not compare LINK_RATE | W-LOP-17, LINK_RATE | CHK-TIME with CHK-LOOP masked: not served in 15 ms | L3 | Lost change of LINK_STATE | CHK-LOOP, if not masked |
+| F-111 | C | 1 | LOP-05 | A TIMER pass arms the timer only if it swept | W-LOP-18 | CHK-TIME: timer not armed after a TIMER pass | L3 | TIMER pass long before the sweep is due | CHK-TIME: watchdog, 100 ms later |
 
 ## Device model defects
 
@@ -214,6 +216,7 @@ decide.
 | M-66 | C | 3 | VHU-07 | The full barrier before the read of `avail.flags` is missing | W-VHU-14 | CHK-RING: order function not called | L3 | Chain without a due notification, which reads no flags | CHK-NOTIFY stays silent, because the loss is rare |
 | M-67 | C | 3 | BEH-05 | A lag is applied in one step | W-VHU-15 | CHK-REG: TIME_US rises by more than 1 ms | L3 | Lag below 1 ms | CHK-RESTART: watchdog start |
 | M-68 | C | 5 | VHU-08 | Guest memory is unmapped as soon as the connection closes | W-VHU-16 | CHK-DMA: access to unmapped memory | L3 | Close with nothing in flight | CHK-MEM |
+| M-69 | C | 1 | DEV-03 | A CPU start leaves the timer armed | W-CPU-19, 100 ns before the timer is due | CHK-REG: timer fires though it is off | L3 | Restart long before the timer is due | CHK-TIME: early sweep |
 
 ## Test bench defects
 

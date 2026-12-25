@@ -6,6 +6,7 @@
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <ostream>
 #include <set>
 #include <string>
 #include <vector>
@@ -14,8 +15,10 @@
 #include "host/checks/journal.hpp"
 #include "host/checks/spec.hpp"
 #include "interface/registers.h"
+#include "interface/testbench.hpp"
 
-// W-LOP-11 and W-LOP-14: the order of clear, level and pending bit, and lost events.
+// W-LOP-11, W-LOP-14 and W-LOP-17: the order of clear, level and pending bit, and lost
+// events.
 namespace directed {
 namespace {
 
@@ -146,6 +149,27 @@ TEST_F(W_LOP_11, NeighborLostLink) {
     bench.finish();
 }
 
+/// The first pass behind run `last` that serves the lost event, and the sweep right
+/// before it. Returns that pass.
+PassRecord served_by_the_sweep(Bench& bench, std::uint32_t event, std::uint64_t last) {
+    const auto& passes = bench.start().passes;
+    const auto served = std::ranges::find_if(
+        passes, [&](const PassRecord& pass) { return pass.run > last && pass.event == event; });
+    if (served == passes.end() || served == passes.begin()) {
+        ADD_FAILURE() << "the event is not served";
+        return {};
+    }
+    EXPECT_EQ(served->pending & spec::bit(event), 0U) << "its bit is set";
+    EXPECT_TRUE(std::prev(served)->swept) << "no sweep right before the service";
+    if (event == EVENT_QUEUE) {
+        EXPECT_EQ(served->queues, 0x1FFU);
+    }
+    const std::uint64_t longest = bench.suite().time().longest_loss_ns();
+    EXPECT_GT(longest, 0U);
+    EXPECT_LE(longest, 15'000'000U);
+    return *served;
+}
+
 /// The seven events that can be lost, and QUEUE once more with its last queue.
 struct Loss {
     std::uint32_t event = 0;
@@ -167,26 +191,11 @@ class W_LOP_14 : public Row, public testing::WithParamInterface<Loss> {
         }
     }
 
-    /// The pass that served the event after the loss, and the sweep right before it.
     static void expect_service_by_the_sweep(Bench& bench) {
-        const std::uint32_t event = GetParam().event;
-        const auto& passes = bench.start().passes;
-        const auto served = std::ranges::find_if(
-            passes, [&](const PassRecord& pass) { return pass.run > 9 && pass.event == event; });
-        ASSERT_NE(served, passes.end()) << "the event is not served";
-        ASSERT_NE(served, passes.begin());
-        EXPECT_EQ(served->pending & spec::bit(event), 0U) << "its bit is set";
-        const PassRecord& sweep = *std::prev(served);
-        EXPECT_TRUE(sweep.swept) << "no sweep right before the service";
-        if (event == EVENT_QUEUE) {
-            EXPECT_EQ(served->queues, 0x1FFU);
+        const PassRecord served = served_by_the_sweep(bench, GetParam().event, 9);
+        if (GetParam().event == EVENT_LINK) {
+            EXPECT_EQ(served.written(spec::reg(REG_HOST_STATUS)), Values{0});
         }
-        if (event == EVENT_LINK) {
-            EXPECT_EQ(served->written(spec::reg(REG_HOST_STATUS)), Values{0});
-        }
-        const std::uint64_t longest = bench.suite().time().longest_loss_ns();
-        EXPECT_GT(longest, 0U);
-        EXPECT_LE(longest, 15'000'000U);
     }
 };
 
@@ -249,6 +258,114 @@ TEST_P(W_LOP_14, NeighborNotLost) {
     const PassRecord next = bench.run(10);
     EXPECT_EQ(next.event, GetParam().event);
     EXPECT_NE(next.pending & spec::bit(GetParam().event), 0U);
+    bench.finish();
+}
+
+/// One input of the sweep that changes while all others stay. `prepare` is a change that
+/// is served before, for a level that goes back.
+struct Input {
+    std::string name;
+    std::uint32_t event = 0;
+    std::uint32_t address = 0;
+    std::uint32_t value = 0;
+    std::function<void(nic::Stimulus&)> change;
+    std::function<void(nic::Stimulus&)> prepare;
+
+    /// The name in the list of tests must not depend on addresses.
+    friend void PrintTo(const Input& input, std::ostream* out) { *out << input.name; }
+};
+
+std::vector<Input> single_inputs() {
+    std::vector<Input> inputs = {
+        {.name = "LinkRate",
+         .event = EVENT_LINK,
+         .address = spec::reg(REG_LINK_RATE),
+         .value = 1'000'000,
+         .change = [](nic::Stimulus& device) { device.set_link(true, 1'000'000); },
+         .prepare = {}},
+        {.name = "LinkUp",
+         .event = EVENT_LINK,
+         .address = spec::reg(REG_LINK_STATE),
+         .value = 1,
+         .change = [](nic::Stimulus& device) { device.set_link(true, 10'000'000); },
+         .prepare = [](nic::Stimulus& device) { device.set_link(false, 0); }},
+        {.name = "ResetRequest",
+         .event = EVENT_HOST,
+         .address = spec::reg(REG_HOST_STATE),
+         .value = 1,
+         .change = [](nic::Stimulus& device) { device.request_reset(); },
+         .prepare = {}},
+        {.name = "GenerationReleased",
+         .event = EVENT_TABLE,
+         .address = spec::reg(REG_TBL_OLDEST),
+         .value = 0,
+         .change = [](nic::Stimulus& device) { device.hold_old_generation(false); },
+         .prepare = [](nic::Stimulus& device) { device.hold_old_generation(true); }},
+        {.name = "Queue0Disabled",
+         .event = EVENT_QUEUE,
+         .address = spec::queue_reg(0, REG_Q_HOST),
+         .value = 0,
+         .change = [](nic::Stimulus& device) { device.set_host_enable(0, false); },
+         .prepare = [](nic::Stimulus& device) { device.set_host_enable(0, true); }}};
+    // W-LOP-14 has queues 0 and 8.
+    for (std::uint32_t queue = 1; queue <= 7; ++queue) {
+        inputs.push_back(
+            {.name = "Queue" + std::to_string(queue),
+             .event = EVENT_QUEUE,
+             .address = spec::queue_reg(queue, REG_Q_HOST),
+             .value = 1,
+             .change = [queue](nic::Stimulus& device) { device.set_host_enable(queue, true); },
+             .prepare = {}});
+    }
+    return inputs;
+}
+
+std::string input_name(const testing::TestParamInfo<Input>& info) { return info.param.name; }
+
+class W_LOP_17 : public Row, public testing::WithParamInterface<Input> {
+  protected:
+    /// Runs to S + 10,100 us and changes the input. Returns the number of the last run
+    /// before the change.
+    std::uint64_t run_to_the_change(Bench& bench, bool lost) {
+        bench.suite().time().limit_lost_events(true);
+        bench.clear_start();
+        if (GetParam().prepare) {
+            bench.machine().run_until(1'000'000);
+            GetParam().prepare(bench.machine());
+        }
+        bench.machine().run_until(10'100'000);
+        const std::uint64_t last = bench.cpu().runs();
+        const bool differs = bench.value(GetParam().address) != GetParam().value;
+        if (lost) {
+            bench.machine().lose_next(GetParam().event);
+        }
+        GetParam().change(bench.machine());
+        trigger(differs && bench.value(GetParam().address) == GetParam().value &&
+                    bench.journal().losses() == (lost ? 1 : 0),
+                lost ? "the change is lost" : "the change is not lost");
+        return last;
+    }
+};
+
+INSTANTIATE_TEST_SUITE_P(Input, W_LOP_17, testing::ValuesIn(single_inputs()), input_name);
+
+TEST_P(W_LOP_17, LostBetweenTwoSweeps) {
+    Bench bench;
+    const std::uint64_t last = run_to_the_change(bench, true);
+    bench.machine().run_until(30'000'000);
+    const PassRecord served = served_by_the_sweep(bench, GetParam().event, last);
+    EXPECT_EQ(served.read(GetParam().address), GetParam().value);
+    bench.finish();
+}
+
+TEST_P(W_LOP_17, NeighborNotLost) {
+    Bench bench;
+    const std::uint64_t last = run_to_the_change(bench, false);
+    bench.machine().run_until(15'000'000);
+    const PassRecord next = bench.run(last + 1);
+    EXPECT_EQ(next.event, GetParam().event);
+    EXPECT_NE(next.pending & spec::bit(GetParam().event), 0U);
+    EXPECT_EQ(next.read(GetParam().address), GetParam().value);
     bench.finish();
 }
 

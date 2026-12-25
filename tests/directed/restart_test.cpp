@@ -14,7 +14,7 @@
 #include "interface/observation.hpp"
 #include "interface/registers.h"
 
-// W-CPU-08 and W-CPU-17: what a CPU start leaves and does.
+// W-CPU-08, W-CPU-17 and W-CPU-19: what a CPU start leaves and does.
 namespace directed {
 namespace {
 
@@ -141,6 +141,70 @@ TEST_P(W_CPU_17, NeighborJudgedFromTheSecondStart) {
         bench.machine().run_pass();
     }
     trigger(bench.journal().starts().size() == 2, "a second start");
+    bench.finish();
+}
+
+class W_CPU_19 : public Row {
+  protected:
+    /// A restart with cause 2 now. The new start is like the first one: TIMER is not
+    /// pending, and its first sweep comes 10 ms later and not before.
+    static void restart_and_expect(Bench& bench) {
+        const std::uint64_t restart_ns = bench.machine().now_ns();
+        bench.machine().restart_cpu(2);
+        for (int call = 0; call < 10; ++call) {
+            bench.machine().run_pass();
+        }
+        EXPECT_EQ(bench.start(1).time_ns, restart_ns);
+        EXPECT_EQ(bench.start(1).events(1, 100), (Values{0, 1, 2, 3, 4, 5, 6, 7}));
+        Values pending;
+        for (std::uint64_t run = 1; run <= 8; ++run) {
+            pending.push_back(bench.run(run, 1).pending);
+        }
+        EXPECT_EQ(pending, (Values{0xDF, 0xDE, 0xDC, 0xD8, 0xD0, 0xC0, 0xC0, 0x80}));
+        const std::uint64_t start_ns =
+            std::uint64_t{bench.start(1).sequence.time.value_or(0)} * 1'000;
+        bench.machine().run_until(start_ns + 9'900'000);
+        EXPECT_EQ(bench.journal().sweeps(), 0U);
+        bench.machine().run_until(start_ns + 10'100'000);
+        EXPECT_EQ(bench.journal().sweeps(), 1U);
+    }
+
+    [[nodiscard]] static bool timer_armed(const Bench& bench) {
+        return bench.value(spec::reg(REG_TIMER_ON)) == 1U;
+    }
+};
+
+/// The first sweep is due one access after the restart.
+TEST_F(W_CPU_19, RightBeforeTheTimer) {
+    Bench bench;
+    bench.clear_start();
+    const std::uint64_t due_ns =
+        (std::uint64_t{bench.start().sequence.time.value_or(0)} + 10'000) * 1'000;
+    bench.machine().run_until(due_ns - 100);
+    trigger(timer_armed(bench) && bench.machine().now_ns() == due_ns - 100,
+            "the timer is due 100 ns after the restart");
+    restart_and_expect(bench);
+    bench.finish();
+}
+
+TEST_F(W_CPU_19, WithTheTimerBitSet) {
+    Bench bench;
+    bench.clear_start();
+    bench.machine().run_until(5'000'000);
+    bench.raise(EVENT_TIMER);
+    trigger(bench.value(spec::reg(REG_EV_PENDING)) == spec::bit(EVENT_TIMER),
+            "TIMER is pending at the restart");
+    restart_and_expect(bench);
+    bench.finish();
+}
+
+/// The start sequence sets the timer anew before the old time comes.
+TEST_F(W_CPU_19, NeighborLongBeforeTheTimer) {
+    Bench bench;
+    bench.clear_start();
+    bench.machine().run_until(5'000'000);
+    trigger(timer_armed(bench), "the timer is due 5 ms after the restart");
+    restart_and_expect(bench);
     bench.finish();
 }
 
