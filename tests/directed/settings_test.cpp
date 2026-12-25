@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <string>
@@ -73,6 +74,11 @@ bool only_serves(const PassRecord& pass) {
     });
 }
 
+/// By injection, or by a frame.
+bool holds_old_generation(const Driver& driver) {
+    return !driver.bench().suite().timeline().device.table_is_idle();
+}
+
 class W_SET_01 : public Row {
   protected:
     /// Frames to A and B before and after the COMMIT that replaces {A} by `list`.
@@ -94,7 +100,7 @@ class W_SET_01 : public Row {
             seen.push_back(driver.bench().outcome(number).value_or(0xFFFFFFFF));
         }
         EXPECT_EQ(seen, outcomes);
-        trigger(driver.bench().commits().back() == commit_ns, "COMMIT between the frames");
+        trigger(driver.bench().committed_at(commit_ns), "COMMIT between the frames");
         driver.finish();
     }
 };
@@ -112,7 +118,7 @@ class W_SET_02 : public Row {
             driver.card().receive(to(kA, packet(Flow::f3)), commit_ns - ahead_ns, 0);
         EXPECT_EQ(driver.command(aim.command), kOk);
         EXPECT_EQ(driver.bench().outcome(number), outcome);
-        trigger(driver.bench().commits().back() == commit_ns, "COMMIT at the planned time");
+        trigger(driver.bench().committed_at(commit_ns), "COMMIT at the planned time");
         driver.finish();
     }
 };
@@ -138,17 +144,26 @@ TEST_F(W_SET_11, NeighborWithoutTag) { expect(plain_frame(kFactory), {0, 0, 0});
 
 class W_SET_12 : public Row {
   protected:
-    void expect(std::uint16_t control, std::uint32_t outcome) {
+    /// A tag with each of these values, while 7 and 4,095 are in the filter.
+    void expect(std::initializer_list<std::uint16_t> controls, std::uint32_t outcome) {
         Driver driver;
-        driver.prepare({add_vlan(7)});
-        EXPECT_EQ(driver.frame(tagged(plain_frame(kFactory), control)), outcome);
-        trigger(driver.bench().commits().size() == 1, "VLAN 7 is in the filter");
+        driver.prepare({add_vlan(7), add_vlan(4'095)});
+        for (const std::uint16_t control : controls) {
+            EXPECT_EQ(driver.frame(tagged(plain_frame(kFactory), control)), outcome) << control;
+        }
+        trigger(driver.bench().commands() == 2, "both commands were in the slot");
         driver.finish();
     }
 };
 
-TEST_F(W_SET_12, OnlyTwelveBitsCount) { expect(0xE007, 0); }
-TEST_F(W_SET_12, NeighborOtherIdentifier) { expect(0xE008, kVlan); }
+/// The four bits above the identifier, one by one and together.
+TEST_F(W_SET_12, OnlyTwelveBitsCount) {
+    expect({0x1007, 0x2007, 0x4007, 0x8007, 0xE007, 0xF007, 0x0FFF, 0xFFFF}, 0);
+}
+/// Next to the identifier, and one of its upper bits set or clear.
+TEST_F(W_SET_12, NeighborOtherIdentifier) {
+    expect({0x1008, 0xE008, 0x0027, 0x0107, 0x0807, 0x0FFE, 0x07FF}, kVlan);
+}
 
 class W_SET_13 : public Row {
   protected:
@@ -163,7 +178,7 @@ class W_SET_13 : public Row {
         driver.prepare({mac_table(17, 0)});
         seen.push_back(driver.frame(frame));
         EXPECT_EQ(seen, outcomes);
-        trigger(driver.word(SET_RX_MODE) == 0x4, "only the unicast overflow is left");
+        trigger(driver.bench().commands() == 4, "four commands were in the slot");
         driver.finish();
     }
 };
@@ -176,7 +191,7 @@ class W_SET_14 : public Row {
     void expect(std::uint64_t features, std::uint32_t outcome) {
         Driver driver{{.features = features, .options = {}}};
         EXPECT_EQ(driver.frame(tagged(plain_frame(kFactory), 7)), outcome);
-        trigger(driver.word(SET_VLAN) == 0, "the filter is empty");
+        trigger(driver.bench().commands() == 0, "no command has filled the filter");
         driver.finish();
     }
 };
@@ -189,13 +204,13 @@ class W_SET_18 : public Row {};
 TEST_F(W_SET_18, LargestEditInOnePass) {
     Driver driver;
     driver.expect_accepted(mac_table(16, 32), "298 bytes");
+    trigger(driver.bench().commands() == 1, "the command was in the slot");
     const auto begins = passes_with(driver.bench(), REG_TBL_CTL, 1);
     const auto commits = passes_with(driver.bench(), REG_TBL_CTL, 2);
     ASSERT_EQ(begins.size(), 1U);
     ASSERT_EQ(commits.size(), 1U);
     EXPECT_EQ(begins[0].run, commits[0].run);
     EXPECT_LE(begins[0].accesses.size(), 256U);
-    trigger(true, "BEGIN and COMMIT were written");
     driver.finish();
 }
 
@@ -203,7 +218,7 @@ TEST_F(W_SET_18, NeighborUnknownCommand) {
     Driver driver;
     driver.expect_rejected({0xFF, 0xFF}, "255/255");
     EXPECT_TRUE(passes_with(driver.bench(), REG_TBL_CTL, 1).empty());
-    trigger(driver.bench().answers().size() == 1, "the command was answered");
+    trigger(driver.bench().commands() == 1, "the command was in the slot");
     driver.finish();
 }
 
@@ -214,7 +229,7 @@ class W_SET_19 : public Row {
         for (const Bytes& rest : behind_the_source) {
             EXPECT_EQ(driver.frame(raw_frame(kBroadcast, rest)), outcome) << rest.size();
         }
-        trigger(driver.word(SET_VLAN) == 0, "the filter is empty");
+        trigger(driver.bench().commands() == 0, "no command has filled the filter");
         driver.finish();
     }
 };
@@ -243,8 +258,7 @@ TEST_F(W_SET_21, FrameHoldsTheOldBank) {
     const std::uint64_t number = driver.card().receive(packet(Flow::f3), commit_ns - kStep, kHeld);
     driver.card().post_command(aim().command);
     driver.card().run_until(commit_ns - kStep + kHeld - kMicrosecond);
-    trigger(driver.bench().commits().size() == 2 && driver.bench().commits().back() == commit_ns,
-            "COMMIT while the frame is classified");
+    trigger(driver.bench().committed_at(commit_ns), "COMMIT while the frame is classified");
     EXPECT_EQ(table_value(driver, REG_TBL_OLDEST), 1U);
     EXPECT_EQ(table_value(driver, REG_TBL_GEN), 2U);
     EXPECT_EQ(driver.bench().answers().size(), 1U) << "CC_DONE before the end of the frame";
@@ -276,7 +290,7 @@ TEST_F(W_SET_21, LostEvents) {
     EXPECT_EQ(losses, 1U);
     driver.card().lose_next(EVENT_TABLE);
     driver.card().run_until(end_ns + kMicrosecond);
-    trigger(bench.commits().back() == commit_ns && bench.journal().losses() == 2,
+    trigger(bench.committed_at(commit_ns) && bench.journal().losses() == 2,
             "both events were lost");
     EXPECT_GE(sweeps, 1U);
     EXPECT_EQ(bench.answers().size(), 1U) << "CC_DONE before the end of the frame";
@@ -309,7 +323,7 @@ TEST_F(W_SET_21, LostEventsBetweenTwoSweeps) {
     driver.card().run_until(end_ns - kMicrosecond);
     driver.card().lose_next(EVENT_TABLE);
     driver.card().run_until(end_ns + kMicrosecond);
-    trigger(bench.commits().back() == commit_ns && bench.journal().losses() == 2 &&
+    trigger(bench.committed_at(commit_ns) && bench.journal().losses() == 2 &&
                 bench.journal().sweeps() == 0,
             "both events were lost between two sweeps");
     EXPECT_EQ(bench.answers().size(), 1U) << "CC_DONE without an event";
@@ -329,7 +343,7 @@ TEST_F(W_SET_21, NeighborFrameAfterCommit) {
     EXPECT_EQ(driver.command(aim().command), kOk);
     driver.run_for(2 * kHeld);
     EXPECT_EQ(driver.bench().outcome(number), 0U);
-    trigger(driver.bench().commits().back() == commit_ns, "COMMIT before the frame");
+    trigger(driver.bench().committed_at(commit_ns), "COMMIT before the frame");
     const auto commits = passes_with(driver.bench(), REG_TBL_CTL, 2);
     ASSERT_EQ(commits.size(), 2U);
     EXPECT_EQ(commits.back().written(spec::reg(REG_CC_DONE)), (Outcomes{0x00000002}));
@@ -346,7 +360,9 @@ TEST_F(W_SET_22, WaitsForTheOldGeneration) {
     driver.run_for(500 * kMicrosecond);
     driver.card().set_link(false, 0);
     driver.run_for(500 * kMicrosecond);
-    trigger(bench.answers().empty(), "the command waits");
+    trigger(bench.commands() == 1 && holds_old_generation(driver),
+            "a command while an old generation is held");
+    EXPECT_TRUE(bench.answers().empty()) << "the command waits";
     EXPECT_TRUE(passes_with(bench, REG_TBL_CTL, 1).empty()) << "BEGIN while a generation is held";
     EXPECT_EQ(bench.start().passes.back().event, std::nullopt);
     EXPECT_EQ(passes_with(bench, REG_HOST_STATUS, 0).size(), 1U) << "the change of the link";
@@ -365,10 +381,10 @@ TEST_F(W_SET_22, WaitsForTheOldGeneration) {
 TEST_F(W_SET_22, NeighborNothingHeld) {
     Driver driver;
     driver.expect_accepted(add_vlan(5), "VLAN 5");
+    trigger(driver.bench().commands() == 1, "the command was in the slot");
     const auto begins = passes_with(driver.bench(), REG_TBL_CTL, 1);
     ASSERT_EQ(begins.size(), 1U);
     EXPECT_EQ(begins[0].event, EVENT_CTRL);
-    trigger(true, "BEGIN was written");
     driver.finish();
 }
 
@@ -382,7 +398,7 @@ class W_SET_23 : public Row {
         (void)driver.card().receive(plain_frame(kBroadcast), commit_ns - kStep, kHeld);
         driver.card().post_command(aim.command);
         driver.card().run_until(commit_ns - kStep + kHeld - kMicrosecond);
-        trigger(driver.bench().commits().size() == 1, "COMMIT while the frame is classified");
+        trigger(driver.bench().committed_at(commit_ns), "COMMIT while the frame is classified");
         EXPECT_EQ(table_value(driver, REG_TBL_GEN), after);
         EXPECT_EQ(table_value(driver, REG_TBL_OLDEST), before);
         EXPECT_TRUE(driver.bench().answers().empty()) << "CC_DONE before the end of the frame";
@@ -415,7 +431,9 @@ class W_SET_24 : public Row {
             }
         }
         EXPECT_EQ(served, (Outcomes{EVENT_CTRL, EVENT_TABLE}));
-        trigger(bench.answers().empty() && served.size() == 2, "both events in the wait");
+        EXPECT_TRUE(bench.answers().empty()) << "the command waits";
+        trigger(bench.commands() == 1 && holds_old_generation(driver),
+                "both events were raised while an old generation is held");
     }
     static void expect_one_execution(Driver& driver) {
         EXPECT_EQ(driver.bench().commits().size(), 1U);
@@ -452,7 +470,9 @@ TEST_F(W_SET_24, NeighborNothingRaised) {
     driver.card().hold_old_generation(true);
     driver.card().post_command(add_vlan(5));
     driver.run_for(100 * kMicrosecond);
-    trigger(driver.bench().answers().empty(), "the command waits");
+    trigger(driver.bench().commands() == 1 && holds_old_generation(driver),
+            "a command while an old generation is held");
+    EXPECT_TRUE(driver.bench().answers().empty()) << "the command waits";
     driver.card().hold_old_generation(false);
     driver.bench().drain();
     expect_one_execution(driver);
@@ -467,8 +487,8 @@ class W_SET_25 : public Row {
         driver.run_for(100 * kMicrosecond);
         EXPECT_EQ(driver.bench().answers(), while_held);
         EXPECT_TRUE(passes_with(driver.bench(), REG_TBL_CTL, 1).empty());
-        trigger(!driver.bench().suite().timeline().device.table_is_idle(),
-                "an old generation is held");
+        trigger(driver.bench().commands() == 1 && holds_old_generation(driver),
+                "a command while an old generation is held");
         driver.card().hold_old_generation(false);
         driver.bench().drain();
         EXPECT_EQ(driver.bench().answers().size(), 1U);
@@ -566,7 +586,7 @@ TEST_F(W_LOP_04, LargestCommands) {
         Driver driver;
         driver.expect_accepted(command, std::to_string(command.size()) + " bytes");
         EXPECT_LE(largest_pass(driver.bench()), 256U);
-        trigger(driver.bench().commits().size() == 1, "the command was executed");
+        trigger(driver.bench().commands() == 1, "the command was in the slot");
         driver.finish();
     }
 }
@@ -576,7 +596,8 @@ TEST_F(W_LOP_04, NeighborEmptySlot) {
     driver.card().raise_event(EVENT_CTRL);
     driver.bench().drain();
     EXPECT_LE(largest_pass(driver.bench()), 256U);
-    trigger(driver.bench().start().events(9, 100).back() == EVENT_CTRL, "a CTRL pass");
+    EXPECT_EQ(driver.bench().start().events(9, 100).back(), EVENT_CTRL);
+    trigger(driver.bench().commands() == 0, "CTRL was raised for an empty slot");
     driver.finish();
 }
 

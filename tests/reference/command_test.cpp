@@ -404,6 +404,7 @@ TEST(Reference, KeepsTheTwoDirectionsApart) {
     }
 }
 
+/// And CTRL_VQ, bit 17, which all of them need.
 TEST(Reference, NeedsTheFeatureOfEachCommand) {
     struct Case {
         Command command;
@@ -423,7 +424,7 @@ TEST(Reference, NeedsTheFeatureOfEachCommand) {
     for (const Case& one : cases) {
         for (const std::uint32_t bit : {5U, 16U, 17U, 18U, 19U, 22U, 23U, 32U, 53U, 60U}) {
             const std::uint64_t features = kAll & ~(std::uint64_t{1} << bit);
-            if (bit == one.bit) {
+            if (bit == one.bit || bit == 17) {
                 expect_rejected(one.command, {Fault::missing_feature}, "HIF-02", features);
             } else {
                 EXPECT_TRUE(judge(one.command, features, kPrimary).ok()) << bit;

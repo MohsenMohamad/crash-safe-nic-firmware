@@ -112,7 +112,7 @@ TEST_F(W_CTL_19_Device, PublishedFlows) {
     const Values seen = {bank.frame(packet(Flow::f1)), bank.frame(packet(Flow::f2)),
                          bank.frame(packet(Flow::f3)), bank.frame(packet(Flow::f6))};
     EXPECT_EQ(seen, (Values{0, 2, 3, 1}));
-    trigger(bank.device().active_word(SET_RSS) == 0x00007F01, "RSS is on");
+    trigger(bank.bench().commits() == 1, "a bank with RSS was committed");
     bank.finish();
 }
 
@@ -128,7 +128,7 @@ class W_CTL_36 : public Row {
             }
         }
         EXPECT_EQ(seen, pairs) << "types " << types;
-        trigger(bank.device().active_word(SET_HASH_TYPES) == types, "the types are set");
+        trigger(bank.bench().commits() == 1, "a bank with these types was committed");
         bank.finish();
     }
 };
@@ -160,7 +160,7 @@ class W_CTL_37 : public Row, public testing::WithParamInterface<HeaderCase> {
         Bank bank;
         bank.change(wide_words(0x3F));
         EXPECT_EQ(bank.frame(GetParam().frame), GetParam().pair) << GetParam().name;
-        trigger(bank.device().active_word(SET_RSS) == 0x00017F01, "RSS is on");
+        trigger(bank.bench().commits() == 1, "a bank with RSS was committed");
         bank.finish();
     }
 };
@@ -191,7 +191,7 @@ class W_CTL_41 : public Row {
         bank.change(words);
     }
     static std::vector<Address> addresses() {
-        return {kFactory, unicast(0), unicast(15), multicast(0), multicast(31)};
+        return {kFactory, kBroadcast, unicast(0), unicast(15), multicast(0), multicast(31)};
     }
     /// Each address with one byte changed.
     void expect_mode(std::size_t place) {
@@ -201,7 +201,7 @@ class W_CTL_41 : public Row {
             address.at(place) ^= place == 0 ? 0x04 : 0x80;
             EXPECT_EQ(bank.frame(plain_frame(address)), kMode);
         }
-        trigger(bank.device().active_word(SET_MULTICAST_COUNT) == 32, "the lists are full");
+        trigger(bank.bench().commits() == 1, "two full lists were committed");
         bank.finish();
     }
 };
@@ -221,7 +221,7 @@ TEST_F(W_CTL_41, WrongList) {
     bank.change(words);
     EXPECT_EQ(bank.frame(plain_frame(multicast(0))), kMode);
     EXPECT_EQ(bank.frame(plain_frame(kA)), kMode);
-    trigger(bank.device().active_word(SET_UNICAST_COUNT) == 1, "one entry in each list");
+    trigger(bank.bench().commits() == 1, "one entry in each list was committed");
     bank.finish();
 }
 
@@ -231,7 +231,7 @@ TEST_F(W_CTL_41, NeighborTheAddresses) {
     for (const Address& address : addresses()) {
         EXPECT_EQ(bank.frame(plain_frame(address)), 0U);
     }
-    trigger(bank.device().active_word(SET_UNICAST_COUNT) == 16, "the lists are full");
+    trigger(bank.bench().commits() == 1, "two full lists were committed");
     bank.finish();
 }
 
@@ -257,7 +257,7 @@ TEST_F(W_SET_09, WritesInTheWrongOrder) {
     bank.expect_table(1, 0);
     bank.commit();
     bank.expect_table(3, 1);
-    trigger(bank.device().active_word(SET_PAIRS) == 3, "the transaction was still open");
+    trigger(bank.bench().commits() == 2, "a COMMIT without BEGIN, and one after BEGIN twice");
     bank.finish(false);
 }
 
@@ -266,7 +266,7 @@ TEST_F(W_SET_09, NeighborRightOrder) {
     bank.change({{SET_PAIRS, 2}});
     bank.expect_table(2, 1);
     EXPECT_EQ(bank.bench().read(REG_ERR_STICKY), 0U);
-    trigger(true, "BEGIN, a write, COMMIT");
+    trigger(bank.bench().commits() == 1, "BEGIN, a write, COMMIT");
     bank.finish(false);
 }
 
@@ -310,7 +310,7 @@ TEST_F(W_SET_28, Defaults) {
     }
     EXPECT_EQ(bank.device().active_word(SET_RSS) & 1U, 0U);
     EXPECT_EQ(bank.bench().read(REG_TBL_GEN), 2U);
-    trigger(true, "DEFAULTS over other values");
+    trigger(bank.bench().commits() == 2, "DEFAULTS over other values");
     bank.finish(false);
 }
 
@@ -332,8 +332,13 @@ TEST_F(W_SET_28, Misuse) {
     bank.device().post_command(add_vlan(5));
     bank.bench().write(REG_CC_DONE, 2);
     EXPECT_EQ(bank.misuse(), 8U) << "CC_DONE with a wrong number";
+    bank.bench().write(REG_ERR_STICKY, 8);
+    (void)bank.misuse();
+    bank.bench().write(REG_CC_DONE, 0x8001);
+    EXPECT_EQ(bank.misuse(), 8U) << "CC_DONE with a wrong number in bit 15 only";
     EXPECT_EQ(bank.bench().read(REG_CC_STATE), 0x00040001U);
-    trigger(bank.bench().read(REG_CC_SEQ) == 1, "command 1 is in the slot");
+    EXPECT_EQ(bank.bench().read(REG_CC_SEQ), 1U);
+    trigger(true, "BEGIN while a generation is held, and three times a wrong CC_DONE");
     bank.finish(false);
 }
 
@@ -346,7 +351,7 @@ TEST_F(W_SET_28, SecondBitOfErrSticky) {
     EXPECT_EQ(bank.misuse(), 9U) << "a second bit";
     bank.bench().write(REG_ERR_STICKY, 1);
     EXPECT_EQ(bank.misuse(), 8U) << "one of two bits cleared";
-    trigger(bank.bench().read(REG_ERR_STICKY) == 8, "bit 3 is still set");
+    trigger(true, "a second bit, and one of the two cleared");
     bank.finish(false);
 }
 
@@ -360,7 +365,7 @@ TEST_F(W_SET_28, DefaultsKeepTheAddressOfTheShadow) {
     bank.commit();
     EXPECT_EQ(bank.device().active_word(SET_MAC_LOW), 0x33221102U);
     EXPECT_EQ(bank.device().active_word(SET_MAC_HIGH), 0x5544U);
-    trigger(bank.bench().read(REG_TBL_GEN) == 1, "an address, DEFAULTS, COMMIT");
+    trigger(bank.bench().commits() == 1, "an address, DEFAULTS, COMMIT");
     bank.finish(false);
 }
 
@@ -396,7 +401,7 @@ TEST_F(W_SET_28, ReservedBitsReadZero) {
     }
     bank.bench().write(REG_HOST_STATUS, 0xFFFFFFFF);
     EXPECT_EQ(bank.bench().read(REG_HOST_STATUS), 1U);
-    trigger(bank.bench().read(REG_TBL_GEN) == 1, "all bits written");
+    trigger(bank.bench().commits() == 1, "a COMMIT with all bits written");
     bank.finish(false);
 }
 
@@ -406,7 +411,7 @@ TEST_F(W_SET_28, NeighborLegalOrder) {
     bank.bench().write(REG_TBL_CTL, kDefaults);
     bank.commit();
     EXPECT_EQ(bank.bench().read(REG_ERR_STICKY), 0U);
-    trigger(bank.bench().read(REG_TBL_GEN) == 1, "DEFAULTS and COMMIT");
+    trigger(bank.bench().commits() == 1, "DEFAULTS and COMMIT");
     bank.finish(false);
 }
 

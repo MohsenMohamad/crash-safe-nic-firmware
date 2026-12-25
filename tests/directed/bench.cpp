@@ -101,6 +101,15 @@ std::vector<CheckId> checks_off() {
     return checks;
 }
 
+namespace {
+
+bool is_commit(const nic::Observation& entry) {
+    return entry.kind == nic::Observed::write && entry.address == spec::reg(REG_TBL_CTL) &&
+           entry.value == 2;
+}
+
+}  // namespace
+
 Bench::Bench(const nic::PowerOn& options, nic::Profile profile)
     : machine_{std::make_unique<nic::checks::JudgedMachine>(profile, options, judgement(),
                                                             nic::make_machine, this, this)} {}
@@ -119,9 +128,10 @@ void Bench::observe(const nic::Observation& entry) noexcept {
         outcomes_[entry.address] = entry.value;
     } else if (entry.kind == nic::Observed::write && entry.address == spec::reg(REG_CC_DONE)) {
         answers_.push_back(entry.value);
-    } else if (entry.kind == nic::Observed::write && entry.address == spec::reg(REG_TBL_CTL) &&
-               entry.value == 2) {
+    } else if (is_commit(entry)) {
         commits_.push_back(entry.time_ns);
+    } else if (entry.kind == nic::Observed::level && entry.address == spec::reg(REG_CC_SEQ)) {
+        ++commands_;
     }
 }
 
@@ -247,6 +257,7 @@ DeviceBench::~DeviceBench() {
 void DeviceBench::observe(const nic::Observation& entry) noexcept {
     timer_fired_ |= entry.kind == nic::Observed::level &&
                     entry.address == spec::reg(REG_TIMER_ON) && entry.value == 0;
+    commits_ += is_commit(entry) ? 1 : 0;
     if (entry.kind == nic::Observed::classify_end) {
         outcomes_[entry.address] = entry.value;
     }

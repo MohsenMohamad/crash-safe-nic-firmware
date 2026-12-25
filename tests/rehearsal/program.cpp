@@ -448,7 +448,7 @@ Settings Program::after(const std::vector<std::uint8_t>& bytes, const Settings& 
     if (has("F-06") && kind == Kind::vq_pairs_set) {
         settings.rss = before.rss;
     }
-    if (has("F-53") && kind == Kind::coal_tx_set) {
+    if (has("F-53") && (kind == Kind::coal_tx_set || kind == Kind::coal_rx_set)) {
         for (std::uint32_t queue = 2 * settings.pairs; queue < 2 * limits_.pairs; ++queue) {
             settings.coalescing[queue] = before.coalescing.at(queue);
         }

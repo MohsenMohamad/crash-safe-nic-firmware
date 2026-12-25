@@ -34,12 +34,25 @@ reference::Limits shown_limits(std::uint32_t capabilities) {
             .multicast = capabilities >> 24U};
 }
 
+/// The room of the address map.
+constexpr reference::Limits kRoom{.pairs = 4, .unicast = 16, .multicast = 32};
+
+/// The sizes of the banks. A card that shows more than there is room for is refused at
+/// its start, and nothing behind the listed words is read.
+reference::Limits bank_limits(std::uint32_t capabilities) {
+    const reference::Limits limits = shown_limits(capabilities);
+    return {.pairs = std::min(limits.pairs, kRoom.pairs),
+            .unicast = std::min(limits.unicast, kRoom.unicast),
+            .multicast = std::min(limits.multicast, kRoom.multicast)};
+}
+
 /// Step 1 of the start sequence.
 bool matches(const PowerOn& options, std::uint32_t capabilities) {
     const reference::Limits limits = shown_limits(capabilities);
     return options.hw_id.value_or(spec::kHwId) == spec::kHwId &&
            ((capabilities >> 8U) & 0xFFU) == spec::kInterfaceVersion && limits.pairs >= 1 &&
-           limits.pairs <= 4 && limits.unicast <= 16 && limits.multicast <= 32;
+           limits.pairs <= kRoom.pairs && limits.unicast <= kRoom.unicast &&
+           limits.multicast <= kRoom.multicast;
 }
 
 // TBL_CTL
@@ -60,7 +73,7 @@ bool in_settings(std::uint32_t address) {
 DeviceView::DeviceView(Profile profile, const PowerOn& options, std::uint32_t stage)
     : numbers_{spec::numbers(profile)},
       first_time_us_{options.time_us},
-      limits_{shown_limits(shown_capabilities(numbers_, options))},
+      limits_{bank_limits(shown_capabilities(numbers_, options))},
       stage_{stage},
       identity_matches_{matches(options, shown_capabilities(numbers_, options))},
       registers_(kRegisterBytes / kWord),

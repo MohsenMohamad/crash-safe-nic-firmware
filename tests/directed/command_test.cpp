@@ -24,11 +24,11 @@ namespace {
 namespace spec = nic::checks::spec;
 using Values = std::vector<std::uint32_t>;
 
-/// A row that ends when each command has its answer.
+/// A row that needs nothing but its commands.
 class CommandRow : public Row {
   protected:
-    void finish(Driver& driver, std::size_t answers) {
-        trigger(driver.bench().answers().size() == answers, "every command was answered");
+    void finish(Driver& driver, std::size_t commands) {
+        trigger(driver.bench().commands() == commands, "every command was in the slot");
         driver.finish();
     }
     void expect_rejected(const std::vector<Bytes>& list) {
@@ -195,16 +195,16 @@ std::vector<Needs> commands_by_feature() {
 class W_CTL_22 : public CommandRow {};
 
 TEST_F(W_CTL_22, WithoutTheFeature) {
-    std::size_t answers = 0;
+    std::size_t posted = 0;
     for (const auto& [feature, commands] : commands_by_feature()) {
         Driver driver{{.features = without_feature(feature), .options = {}}};
         for (const Bytes& command : commands) {
             driver.expect_rejected(command, "without feature " + std::to_string(feature));
         }
-        answers += driver.bench().answers().size();
+        posted += driver.bench().commands();
         driver.finish();
     }
-    trigger(answers == 9, "nine commands were answered");
+    trigger(posted == 9, "nine commands were in the slot");
 }
 
 TEST_F(W_CTL_22, NeighborAllFeatures) {

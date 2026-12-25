@@ -27,6 +27,9 @@ std::uint64_t number(Bytes data, std::uint64_t offset, std::uint64_t size) {
     return value;
 }
 
+constexpr std::uint32_t kControlQueue = 17;
+
+/// The feature that a command needs beside CTRL_VQ.
 std::uint32_t feature_bit(Kind kind) {
     switch (kind) {
         case Kind::promisc:
@@ -49,7 +52,7 @@ std::uint32_t feature_bit(Kind kind) {
         case Kind::unknown_class:
             break;
     }
-    return 17;
+    return kControlQueue;
 }
 
 /// 8 + 6 * (nu + nm). A length that is right only modulo 2^32 is a wrapping count.
@@ -328,7 +331,10 @@ Kind kind_of(Bytes command) {
 Verdict judge(Bytes command, std::uint64_t features, const Limits& limits) {
     Verdict verdict{.kind = kind_of(command), .faults = {}, .rule = {}};
     const bool known = verdict.kind != Kind::unknown_command && verdict.kind != Kind::unknown_class;
-    if (known && ((features >> feature_bit(verdict.kind)) & 1U) == 0) {
+    // Every command needs CTRL_VQ, and its own feature.
+    const std::uint64_t needed =
+        (std::uint64_t{1} << kControlQueue) | (std::uint64_t{1} << feature_bit(verdict.kind));
+    if (known && (features & needed) != needed) {
         verdict.faults.insert(Fault::missing_feature);
     }
     // CTL-13: a list that is longer than the window is legal, whatever it holds.

@@ -216,6 +216,7 @@ class W_CPU_17_Hardware : public Row {
         for (int pass = 0; pass < 20; ++pass) {
             bench.machine().run_pass();
         }
+        trigger(bench.journal().starts().size() == 1, "a start on wrong hardware");
         const auto& start = bench.start();
         std::uint32_t writes = 0;
         for (const auto& access : start.sequence.accesses) {
@@ -225,7 +226,7 @@ class W_CPU_17_Hardware : public Row {
                 EXPECT_EQ(access.value, 2U);
             }
         }
-        trigger(writes == 1, "the start wrote FW_STATE");
+        EXPECT_EQ(writes, 1U);
         EXPECT_EQ(start.passes.size(), 20U);
         for (const auto& pass : start.passes) {
             ASSERT_EQ(pass.accesses.size(), 1U);

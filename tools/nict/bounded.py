@@ -79,6 +79,7 @@ FAULTS = (
     ("MASK_IN_16_BITS", "validate", STATUS),
     ("ENTRY_CUT_TO_8_BITS", "validate", STATUS),
     ("TRUNCATED_WITHOUT_FEATURE", "validate", STATUS),
+    ("CONTROL_QUEUE_NOT_CHECKED", "validate", STATUS),
     ("STALE_SECOND_COUNT", "validate", STATUS),
     ("READS_BEHIND_COPY", "validate", "dereference failure: pointer outside object bounds"),
     ("ONE_ROUND_TOO_MANY", "edit.allmulti", "unwinding assertion loop 0"),

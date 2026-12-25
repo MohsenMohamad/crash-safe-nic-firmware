@@ -20,14 +20,16 @@ gtest_discover_tests(rehearse TEST_PREFIX rehearsal.
     TEST_FILTER "-W_LOP_03.QueueAndMbox*:W_LOP_07.*:GATE_01.*")
 
 # The defects of docs/verification/stage-2.md: the row that must find each one, and the
-# check and the rule of the first violation. F-112 needs a build with sanitizers and
+# check and the rule of the first violation. The trigger must be there with the defect
+# too. F-112 needs a build with sanitizers and
 # R-01 another reference model, so both wait for the qualification.
 # With the same defect the neighbor, if one is named, passes.
 function(finds defect row violation)
   add_test(NAME defect.${defect}
       COMMAND rehearse --defect=${defect} --gtest_filter=${row}*)
   set_tests_properties(defect.${defect} PROPERTIES
-      PASS_REGULAR_EXPRESSION "FIRST CHECK ${violation} ")
+      PASS_REGULAR_EXPRESSION "FIRST CHECK ${violation} "
+      FAIL_REGULAR_EXPRESSION "TRIGGER missing")
   if(ARGN)
     add_test(NAME defect.${defect}.neighbor
         COMMAND rehearse --defect=${defect} --gtest_filter=${ARGN}*)
@@ -47,7 +49,7 @@ finds(F-42 W_CTL_01.Worked "CHK-WINDOW . CCX-01" W_CTL_11.First)
 finds(F-49 W_CTL_22.Without "CHK-ACK . HIF-02" W_CTL_25.Every)
 finds(F-50 W_CTL_06.Multicast "CHK-BANK . CTL-12" W_CTL_06.NeighborFull)
 finds(F-51 W_CTL_11.First "CHK-ACK . CTL-15" W_CTL_39.Deletes)
-finds(F-52 W_CTL_12.Host "CHK-HOST . CTL-14")
+finds(F-52 W_CTL_12.Host "CHK-HOST . CTL-14" W_CTL_12.NeighborMulticast)
 finds(F-53 W_CTL_25.Every "CHK-BANK . COA-04" W_CTL_25.NeighborAllPairs)
 finds(F-59 W_CTL_08.Whole "CHK-LOOP . LOP-04" W_CTL_01.Worked)
 finds(F-79 W_CTL_06.Multicast "CHK-REG . address map" W_CTL_06.NeighborFull)

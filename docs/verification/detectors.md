@@ -83,7 +83,7 @@ decide.
 | F-49 | C | 2 | HIF-02 | No feature test for the coalescing commands | W-CTL-22, NOTF_COAL off | CHK-ACK | L3, L4 | NOTF_COAL negotiated | CHK-BANK |
 | F-50 | E | 2 | CTL-12 | Multicast overflow sets the unicast overflow bit | W-CTL-06 | CHK-BANK | L3, L4 | nm 32 | CHK-CLASS |
 | F-51 | E | 2 | CTL-15 | VLAN_DEL of an absent identifier returns ERR | W-CTL-11, DEL 34 | CHK-ACK | L3, L4 | DEL 33 | None |
-| F-52 | E | 2 | CTL-14, TBL-01 | MAC bytes 0 to 3 and 4 to 5 are committed separately | W-CTL-12 | CHK-HOST: mixed address | L3, L5 | New address equal in bytes 4 to 5 | CHK-BANK |
+| F-52 | E | 2 | CTL-14, TBL-01 | MAC bytes 0 to 3 and 4 to 5 are committed separately | W-CTL-12 | CHK-HOST: mixed address | L3, L5 | MAC_ADDR_SET that gets ERR | CHK-BANK |
 | F-53 | E | 2 | COA-04 | Only active queue pairs get the new coalescing values | W-CTL-25 with 1 active pair | CHK-BANK | L3, L4 | All pairs active | CHK-NOTIFY |
 | F-54 | E | 4 | HIF-03 | MQ is not checked before START | W-QUE-15 | CHK-QUEUE | L3 | All features | CHK-CHAIN |
 | F-55 | C | 3 | RST-05, QRC-03, R2 | Every event of any queue restarts all deadlines | W-RST-06 with an enable change each 5 ms on another queue | CHK-TIME | L3, L5 | One stuck queue, no other event | CHK-DRAIN |
@@ -151,7 +151,7 @@ decide.
 | F-117 | E | 2 | CCX-01, CCX-02 | A CTRL pass starts a waiting command again | W-SET-24, step 5 | CHK-WINDOW: word 0 read twice | L3, L4 | Nothing raised | CHK-REG: BEGIN refused |
 | F-118 | E | 2 | CCX-06, CTL-02 | A command waits only while TBL_OLDEST is numerically below TBL_GEN | W-SET-23 | CHK-ACK: TBL_OLDEST differs at CC_DONE | L3 | Preset 6 | None |
 | F-119 | E | 2 | STA-01 | The start sequence does not compare the sizes in HW_CAPS | W-CPU-20, 17 unicast entries | CHK-RESTART: a write before FW_STATE 2 | L3 | 16 entries | None |
-| F-120 | E | 2 | CTL-01, CTL-10 | PROMISC writes the whole word RX_MODE | W-CTL-35, PROMISC 0 | CHK-BANK | L3, L4, L6 | Only bit 0 set | CHK-CLASS |
+| F-120 | E | 2 | CTL-01, CTL-10 | PROMISC writes the whole word RX_MODE | W-CTL-35, PROMISC 1 with both overflow bits set | CHK-BANK | L3, L4, L6 | Only bit 0 set | CHK-CLASS |
 
 ## Device model defects
 
@@ -183,7 +183,7 @@ decide.
 | M-24 | E | 3 | RNG-15 | Order of readable and writable is not tested | W-RNG-14 | CHK-RING | L2, L4 | Correct order | CHK-CHAIN |
 | M-25 | E | 3 | RNG-16 | TX minimum of 12 counts writable bytes too | 11 readable and 1 writable | CHK-RING | L2, L4 | 11 readable and 0 writable | CHK-COUNT |
 | M-26 | E | 3 | BEH-04 | TX link test before the length test | W-RNG-20 neighbor, link down, 13 bytes | CHK-COUNT | L2, L4 | Link up | None |
-| M-27 | E | 2 | CTL-21, CTL-22 | Source and destination swapped in the hash input | F2: index 104 instead of 106 | CHK-CLASS | L2, L4 | F3: index 127 both ways | None |
+| M-27 | E | 2 | CTL-21, CTL-22 | Source and destination swapped in the hash input | F1: index 50 instead of 120 | CHK-CLASS | L2, L4 | F3: index 127 both ways | None |
 | M-28 | E | 2 | CTL-23 | Address hash used before the port hash | F4 with types `0x3F`: pair 1 instead of 2 | CHK-CLASS | L2, L4 | F2: pair 2 both ways | None |
 | M-29 | E | 3 | COA-01 | Packet value 0 means "no count limit" | W-COA-03, (0, 100) | CHK-NOTIFY | L2, L4 | (0, 0) | CHK-DRAIN |
 | M-30 | E | 3 | QUE-05, RST-01 | RESET_DONE accepted while a queue is ABORTING | W-RST-03 | CHK-REG | L2, L5 | All DISABLED | CHK-DMA |

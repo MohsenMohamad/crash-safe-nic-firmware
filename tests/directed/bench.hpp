@@ -35,7 +35,9 @@ namespace directed {
 /// reads the line that `trigger` prints.
 class Row : public testing::Test {
   protected:
-    /// The stimulus took effect, as the record shows it. Call it once or more.
+    /// The stimulus took effect, as the record shows it. `seen` names what the test did
+    /// and never what a correct answer to it is, because a wrong one has to reach the
+    /// checks. Call it once or more, ahead of an ASSERT.
     void trigger(bool seen, std::string_view what);
     void TearDown() override;
 
@@ -86,9 +88,15 @@ class Bench final : public Hooks, public nic::Observer, public nic::Scheduler {
     /// All entries, from a call to `keep_entries` on.
     [[nodiscard]] const std::vector<nic::Observation>& entries() const { return entries_; }
     void keep_entries() { keep_entries_ = true; }
+    /// The number of commands that have entered the slot.
+    [[nodiscard]] std::size_t commands() const { return commands_; }
     /// The values written to CC_DONE, and the times of the COMMITs.
     [[nodiscard]] const std::vector<std::uint32_t>& answers() const { return answers_; }
     [[nodiscard]] const std::vector<std::uint64_t>& commits() const { return commits_; }
+    /// Whether the last COMMIT was at this time.
+    [[nodiscard]] bool committed_at(std::uint64_t time_ns) const {
+        return !commits_.empty() && commits_.back() == time_ns;
+    }
     /// The pair or the drop of a frame, by its number. Nothing before its end.
     [[nodiscard]] std::optional<std::uint32_t> outcome(std::uint64_t frame) const;
 
@@ -112,6 +120,7 @@ class Bench final : public Hooks, public nic::Observer, public nic::Scheduler {
   private:
     std::vector<nic::Observation> entries_;
     bool keep_entries_ = false;
+    std::size_t commands_ = 0;
     std::vector<std::uint32_t> answers_;
     std::vector<std::uint64_t> commits_;
     std::map<std::uint64_t, std::uint32_t> outcomes_;
@@ -138,6 +147,8 @@ class DeviceBench final : public nic::Observer {
     [[nodiscard]] nic::checks::JudgedDevice& device() { return *device_; }
     [[nodiscard]] nic::checks::Suite& suite() { return device_->suite(); }
     [[nodiscard]] bool timer_fired() const { return timer_fired_; }
+    /// The number of COMMITs that the test has written.
+    [[nodiscard]] std::size_t commits() const { return commits_; }
     /// The pair or the drop of a frame, by its number. Nothing before its end.
     [[nodiscard]] std::optional<std::uint32_t> outcome(std::uint64_t frame) const;
     void finish(std::initializer_list<nic::checks::CheckId> needed = {
@@ -145,6 +156,7 @@ class DeviceBench final : public nic::Observer {
 
   private:
     bool timer_fired_ = false;
+    std::size_t commits_ = 0;
     std::map<std::uint64_t, std::uint32_t> outcomes_;
     bool finished_ = false;
     std::unique_ptr<nic::checks::JudgedDevice> device_;
