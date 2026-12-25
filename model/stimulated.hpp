@@ -1,0 +1,45 @@
+#pragma once
+
+#include <cstdint>
+#include <span>
+
+#include "interface/testbench.hpp"
+#include "model/hardware.hpp"
+
+namespace nic {
+
+/// The part that Device and Machine share: `Interface` with every call of
+/// Stimulus passed on to the hardware.
+template <class Interface>
+class Stimulated : public Interface {
+  public:
+    Stimulated(Profile profile, const PowerOn& options, Observer& observer)
+        : hardware_{profile, options, observer} {}
+
+    [[nodiscard]] std::uint64_t now_ns() const final { return hardware_.now_ns(); }
+    void set_link(bool up, std::uint32_t rate_kbit) final { hardware_.set_link(up, rate_kbit); }
+    void set_host_enable(std::uint32_t queue, bool enabled) final {
+        hardware_.set_host_enable(queue, enabled);
+    }
+    void set_driver_ok(std::uint64_t negotiated_features) final {
+        hardware_.set_driver_ok(negotiated_features);
+    }
+    void request_reset() final { hardware_.request_reset(); }
+    void post_command(std::span<const std::uint8_t> bytes) final { hardware_.post_command(bytes); }
+    void post_request(std::span<const std::uint8_t> bytes) final { hardware_.post_request(bytes); }
+    void hold_old_generation(bool on) final { hardware_.hold_old_generation(on); }
+    void set_misuse(std::uint32_t bits) final { hardware_.set_misuse(bits); }
+    void raise_event(std::uint32_t event) final { hardware_.raise_event(event); }
+    void raise_queue(std::uint32_t queue) final { hardware_.raise_queue(queue); }
+    void lose_next(std::uint32_t event) final { hardware_.lose_next(event); }
+    void restart_cpu(std::uint32_t cause) final { hardware_.restart_cpu(cause); }
+    void close() final { hardware_.close(); }
+
+  protected:
+    [[nodiscard]] Hardware& hardware() { return hardware_; }
+
+  private:
+    Hardware hardware_;
+};
+
+}  // namespace nic
