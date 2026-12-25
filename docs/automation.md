@@ -144,8 +144,8 @@ The dashboard therefore shows the age of the last run.
 Each job writes `results.jsonl`. The `report` job stores the files on a
 `results` branch and imports them into SQLite. Its commits carry the name of the
 repository owner. Workflows have read-only permission by default. Only this job
-and the release workflow can write to the repository, and neither runs for pull
-requests. T3 results are imported by hand.
+and the release workflow can write to the repository, and only `image.yml` can
+publish the project image. None of them runs for pull requests. T3 results are imported by hand.
 
 | Table | Columns |
 | --- | --- |
