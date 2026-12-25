@@ -2,9 +2,12 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +16,7 @@
 #include "host/random/operation.hpp"
 #include "host/random/tests/flaws.hpp"
 #include "host/random/tests/printing.hpp"
+#include "host/random/workers.hpp"
 #include "interface/registers.h"
 #include "interface/testbench.hpp"
 
@@ -131,6 +135,17 @@ TEST(Player, GivesTheSameHashForTheSameRecordOnly) {
     EXPECT_EQ(play_with(Flaw::none, operations).hash, hash);
     EXPECT_NE(play_with(Flaw::none, {at_start(0, set_pairs(2))}).hash, hash);
     EXPECT_NE(play_with(Flaw::none, {at_start(0, set_pairs(1), 5'000)}).hash, hash);
+}
+
+TEST(Player, EndsTheProgramAfterAnExceptionOfTheCard) {
+    const Card card{
+        .profile = Profile::small,
+        .make = [](Profile, const PowerOn&, Observer&, Scheduler&) -> std::unique_ptr<Machine> {
+            throw std::out_of_range{"expected in this test"};
+        }};
+    const std::array<Work, 1> work = {[&](const auto& /*send*/) { (void)play(card, Episode{}); }};
+    const auto results = run_workers(work, 1, std::chrono::seconds{60});
+    EXPECT_EQ(results.front().reason, "crash: ended by signal 6");
 }
 
 TEST(Signature, LeavesOutWhatChangesFromRunToRun) {

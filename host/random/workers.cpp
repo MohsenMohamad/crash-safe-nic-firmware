@@ -29,6 +29,9 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+/// The exit code after an exception of the work. The sanitizers end with 1.
+constexpr int kException = 3;
+
 struct Process {
     std::size_t work = 0;
     pid_t id = 0;
@@ -58,7 +61,7 @@ void send(int descriptor, std::string_view text) {
         work([&](std::string_view text) { send(descriptor, text); });
     } catch (const std::exception& error) {
         std::println(stderr, "{}", error.what());
-        code = 3;
+        code = kException;
     }
     std::_Exit(code);
 }
@@ -92,7 +95,7 @@ bool receive(const Process& process, std::string& output) {
     return size != 0;
 }
 
-std::string end_of(const Process& process, std::chrono::milliseconds limit) {
+void set_end(WorkResult& result, const Process& process, std::chrono::milliseconds limit) {
     int status = 0;
     while (::waitpid(process.id, &status, 0) < 0) {
         if (errno != EINTR) {
@@ -100,13 +103,20 @@ std::string end_of(const Process& process, std::chrono::milliseconds limit) {
         }
     }
     if (process.stopped) {
-        return std::format("stopped after the time limit of {} ms", limit.count());
+        result.end = End::time_limit;
+        result.reason = std::format("stopped after the time limit of {} ms", limit.count());
+    } else if (WIFSIGNALED(status)) {
+        result.end = End::crash;
+        result.reason = WTERMSIG(status) == SIGALRM
+                            ? std::string{"a step did not end before its deadline"}
+                            : std::format("crash: ended by signal {}", WTERMSIG(status));
+    } else if (WEXITSTATUS(status) == kException) {
+        result.end = End::exception;
+        result.reason = "the test bench threw an exception, which is on stderr";
+    } else if (WEXITSTATUS(status) != 0) {
+        result.end = End::crash;
+        result.reason = std::format("crash: exit code {}", WEXITSTATUS(status));
     }
-    if (WIFSIGNALED(status)) {
-        return std::format("crash: ended by signal {}", WTERMSIG(status));
-    }
-    return WEXITSTATUS(status) == 0 ? std::string{}
-                                    : std::format("crash: exit code {}", WEXITSTATUS(status));
 }
 
 }  // namespace
@@ -141,7 +151,7 @@ std::vector<WorkResult> run_workers(std::span<const Work> works, std::size_t pro
             const Process& process = running[i - 1];
             WorkResult& result = results[process.work];
             if (polled[i - 1].revents != 0 && !receive(process, result.output)) {
-                result.reason = end_of(process, limit);
+                set_end(result, process, limit);
                 result.seconds =
                     std::chrono::duration<double>(Clock::now() - process.started).count();
                 running.erase(running.begin() + static_cast<std::ptrdiff_t>(i - 1));

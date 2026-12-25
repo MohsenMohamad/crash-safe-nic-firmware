@@ -25,7 +25,7 @@ struct Identity {
 };
 
 /// How a recorded run ended. After `error` there is no verdict, and after `crash` the
-/// program ended, or was stopped, in the last operation of the file.
+/// program crashed in the last operation of the file, or a deadline ended it there.
 enum class Ending : std::uint8_t { pass, fail, error, crash };
 
 struct RecordedEpisode {
@@ -60,9 +60,9 @@ struct Replay {
 /// The file, or one line about the first thing that is wrong with it.
 [[nodiscard]] std::expected<Replay, std::string> parse_replay(std::string_view text);
 
-/// Makes a whole file of what a crash has left: its last episode and the ending `crash`.
-/// Nothing if no episode has begun.
-[[nodiscard]] std::optional<std::string> close_after_crash(std::string_view text);
+/// Makes a whole file of what a process has left that ended early: its last episode and
+/// this ending, `crash` or `error`. Nothing if no episode has begun.
+[[nodiscard]] std::optional<std::string> close_unfinished(std::string_view text, Ending ending);
 
 /// Why this program cannot promise the recorded result, if it cannot. The same source
 /// gives the same run with every compiler.

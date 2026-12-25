@@ -4,8 +4,10 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <expected>
 #include <filesystem>
@@ -57,12 +59,40 @@ constexpr std::uint64_t kStressSteps = 2'000'000;
 /// Runs in two processes, whose records must be equal.
 constexpr std::uint64_t kSeedToRepeat = 17;
 
+using Seconds = std::chrono::duration<double>;
+/// The deadlines of docs/automation.md for a step and for a test.
+constexpr Seconds kStepLimit{10};
+constexpr Seconds kTestLimit{300};
+
+/// NICT_TIME_SCALE of docs/automation.md, for slow machines.
+double time_scale() {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): this program has one thread
+    const char* const text = std::getenv("NICT_TIME_SCALE");
+    if (text == nullptr) {
+        return 1;
+    }
+    const std::string_view word{text};
+    double scale = 0;
+    const auto [stop, error] = std::from_chars(word.begin(), word.end(), scale);
+    if (error != std::errc{} || stop != word.end() || !(scale > 0)) {
+        throw std::invalid_argument{std::format("NICT_TIME_SCALE cannot be '{}'", word)};
+    }
+    return scale;
+}
+
+std::chrono::milliseconds scaled(Seconds limit) {
+    // So many milliseconds still fit into the argument of poll(). 0 would be no limit.
+    constexpr double kLongest = 1e9;
+    const double time = std::chrono::duration<double, std::milli>{limit * time_scale()}.count();
+    return std::chrono::milliseconds{std::llround(std::clamp(time, 1.0, kLongest))};
+}
+
 struct Options {
     std::vector<Profile> profiles = {Profile::primary, Profile::small};
     std::vector<std::uint64_t> seeds = {kChangeSeeds.begin(), kChangeSeeds.end()};
     std::uint64_t steps = kChangeSteps;
     std::uint64_t jobs = std::max(1U, std::thread::hardware_concurrency());
-    std::uint64_t limit_seconds = 300;
+    Seconds limit = kTestLimit;
     std::uint64_t shrink_runs = 2'000;
     std::filesystem::path output = "build/random-host";
     bool record = false;
@@ -129,8 +159,6 @@ void choose_set(Options& options, std::string_view text) {
 
 /// Returns false if there is no such option with a value.
 bool set_option(Options& options, std::string_view option, std::string_view value) {
-    // So many milliseconds still fit into the argument of poll().
-    constexpr std::uint64_t kLongestLimit = 1'000'000;
     if (option == "--profile") {
         options.profiles = to_profiles(value);
     } else if (option == "--set") {
@@ -142,7 +170,7 @@ bool set_option(Options& options, std::string_view option, std::string_view valu
     } else if (option == "--jobs") {
         options.jobs = to_number(option, value, 1);
     } else if (option == "--time-limit") {
-        options.limit_seconds = std::min(to_number(option, value, 1), kLongestLimit);
+        options.limit = std::chrono::seconds{to_number(option, value, 1)};
     } else if (option == "--shrink-runs") {
         options.shrink_runs = to_number(option, value);
     } else if (option == "--output") {
@@ -178,20 +206,28 @@ std::string_view result_name(State state) {
     return kNames.at(static_cast<std::size_t>(std::to_underlying(state)));
 }
 
+/// Whether the card may have ended the process. An exception of the test bench and the
+/// limit of a test give no verdict. For everything else nobody can tell who is to blame,
+/// and then it is the card, so that no crash of the firmware passes for a mistake here.
+bool is_crash(const WorkResult& result) {
+    return result.end == End::crash || result.end == End::done;
+}
+
 /// What the process of a seed has reported, or why it has not.
 SeedReport judge(const WorkResult& result) {
     std::optional<SeedReport> report = parse_report(result.output);
-    if (result.reason.empty() && report) {
+    if (result.end == End::done && report) {
         return *std::move(report);
     }
     const std::string reason =
-        result.reason.empty() ? std::string{"the process sent no report"} : result.reason;
+        result.end == End::done ? std::string{"crash: ended without a report"} : result.reason;
     if (report && report->state == State::fail) {
         // The verdict was there already.
         report->reason += std::format(" | not shrunk to the end: {}", reason);
         return *std::move(report);
     }
     SeedReport lost;
+    lost.state = is_crash(result) ? State::fail : State::error;
     lost.reason = reason;
     return lost;
 }
@@ -206,12 +242,12 @@ std::string read(const std::filesystem::path& path) {
 }
 
 /// Makes a replay file of what a process has left that did not come to its end.
-void save_crash(const std::filesystem::path& directory) {
+void save_unfinished(const std::filesystem::path& directory, Ending ending) {
     const std::filesystem::path running = directory / kRunningFile;
     if (!std::filesystem::exists(running)) {
         return;
     }
-    if (const auto text = close_after_crash(read(running))) {
+    if (const auto text = close_unfinished(read(running), ending)) {
         if (!std::filesystem::exists(directory / kReplayFile)) {
             std::ofstream{directory / kReplayFile, std::ios::binary} << *text;
         }
@@ -235,7 +271,7 @@ class Campaign {
             }
         }
         const std::vector<WorkResult> results =
-            run_workers(works_, options_.jobs, std::chrono::seconds{options_.limit_seconds});
+            run_workers(works_, options_.jobs, scaled(options_.limit));
         for (std::size_t i = 0; i < jobs_.size(); ++i) {
             finish(jobs_[i], results[i]);
         }
@@ -245,7 +281,8 @@ class Campaign {
         if (!first_.empty()) {
             std::println(*out_, "first failure: {}", first_);
         }
-        return worst_;
+        // An ERROR elsewhere does not take back a failure.
+        return failed_ ? State::fail : worst_;
     }
 
   private:
@@ -269,14 +306,14 @@ class Campaign {
                       .directory = directory,
                       .again = again};
         jobs_.push_back(job);
-        works_.emplace_back([job, make = make_](const auto& send) {
-            run_seed({.profile = job.profile, .make = make}, job.run,
-                     [&](const SeedReport& report) { send(to_text(report)); });
+        const Card card{.profile = profile, .make = make_, .step_limit = scaled(kStepLimit)};
+        works_.emplace_back([job, card](const auto& send) {
+            run_seed(card, job.run, [&](const SeedReport& report) { send(to_text(report)); });
         });
     }
 
     void finish(const Job& job, const WorkResult& result) {
-        save_crash(job.directory);
+        save_unfinished(job.directory, is_crash(result) ? Ending::crash : Ending::error);
         SeedReport report = judge(result);
         if (job.again) {
             compare(report);
@@ -366,11 +403,10 @@ State run_file(const Options& options, const checks::JudgedMachine::Make& make, 
     if (other && !options.other_program) {
         return error(out, *other + ". --other-program runs it without comparing the record");
     }
-    const std::array<Work, 1> work = {[&](const auto& send) {
-        send(to_text(rerun({.profile = replay->profile, .make = make}, *replay, !other)));
-    }};
-    const std::vector<WorkResult> results =
-        run_workers(work, 1, std::chrono::seconds{options.limit_seconds});
+    const Card card{.profile = replay->profile, .make = make, .step_limit = scaled(kStepLimit)};
+    const std::array<Work, 1> work = {
+        [&](const auto& send) { send(to_text(rerun(card, *replay, !other))); }};
+    const std::vector<WorkResult> results = run_workers(work, 1, scaled(options.limit));
     const SeedReport report = judge(results.front());
     std::println(out, "{} episodes, {} steps, hash {:#018x}, {:.2f} s", report.episodes,
                  report.steps, report.hash, results.front().seconds);

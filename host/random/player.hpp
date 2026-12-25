@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -21,6 +22,9 @@ struct Card {
     Profile profile = Profile::primary;
     /// `nic::make_machine`, or a stand-in.
     checks::JudgedMachine::Make make;
+    /// How long the card may take for one step. After that, SIGALRM ends the process.
+    /// Without a limit, 0, nothing ends an endless loop.
+    std::chrono::milliseconds step_limit{0};
 };
 
 /// Every check that judges a card of stage 2.
@@ -66,7 +70,8 @@ using Source = std::function<std::optional<Operation>(const checks::Suite&)>;
 using Listener = std::function<void(const Operation&)>;
 
 /// Runs one episode from the power-on to the shutdown of docs/verification/plan.md, or to
-/// the first failure.
+/// the first failure. An exception from the card, or from what looks at it, ends the
+/// process like any other crash.
 [[nodiscard]] Played play(const Card& card, const Beginning& beginning, const Source& source,
                           const Listener& listener = {});
 /// Runs the operations of an episode that is there already.

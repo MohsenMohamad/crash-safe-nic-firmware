@@ -32,6 +32,7 @@ TEST(Workers, BringTheOutputInTheOrderOfTheWorks) {
     EXPECT_EQ(results.at(1).output, "a!");
     EXPECT_EQ(results.at(3).output, "c!");
     for (const WorkResult& result : results) {
+        EXPECT_EQ(result.end, End::done);
         EXPECT_EQ(result.reason, "");
     }
 }
@@ -48,10 +49,12 @@ TEST(Workers, NameTheReasonAndKeepWhatWasSent) {
     };
     const auto results = run_workers(works, 4, milliseconds{60'000});
     EXPECT_EQ(results.at(0).output, "before");
+    EXPECT_EQ(results.at(0).end, End::crash);
     EXPECT_EQ(results.at(0).reason, "crash: ended by signal 9");
+    EXPECT_EQ(results.at(1).end, End::crash);
     EXPECT_EQ(results.at(1).reason, "crash: exit code 7");
-    EXPECT_EQ(results.at(2).reason, "crash: exit code 3");
-    EXPECT_EQ(results.at(3).reason, "");
+    EXPECT_EQ(results.at(2).end, End::exception);
+    EXPECT_EQ(results.at(3).end, End::done);
 }
 
 TEST(Workers, StopAtTheTimeLimit) {
@@ -62,6 +65,7 @@ TEST(Workers, StopAtTheTimeLimit) {
         }
     }};
     const auto results = run_workers(works, 1, milliseconds{50});
+    EXPECT_EQ(results.front().end, End::time_limit);
     EXPECT_EQ(results.front().reason, "stopped after the time limit of 50 ms");
 }
 
