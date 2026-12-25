@@ -28,5 +28,7 @@ if(missing)
 endif()
 
 add_executable(directed_tests)
-target_link_libraries(directed_tests PRIVATE directed_objects machine model firmware)
+# The machine calls the firmware, and the firmware calls the machine.
+target_link_libraries(directed_tests PRIVATE
+    directed_objects "$<LINK_GROUP:RESCAN,machine,model,firmware>")
 gtest_discover_tests(directed_tests PROPERTIES TIMEOUT 300)
