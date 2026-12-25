@@ -7,10 +7,10 @@ restart at *any* moment. The card is a C++ model, and an unmodified Linux guest
 is meant to use it as its real network card. Python tests, random testing and CI
 do their best to break it.
 
-> **Status: stage 0 is done. There is no firmware here yet.**
+> **Status: stage 0 is done. The firmware loop of stage 1 is written, but not qualified.**
 > An unmodified Linux guest binds its stock driver to a device process with fixed
 > answers and pings it. `ci/run.sh stage 0` repeats the proof.
-> The next step is [stage 1](docs/plan.md#stage-1-loop).
+> The next steps are the device model and the gate of [stage 1](docs/plan.md#stage-1-loop).
 
 ```mermaid
 flowchart LR
