@@ -69,6 +69,7 @@ class Generator {
         hold,
         wait,
     };
+    std::uint32_t feature_to_leave_out();
     [[nodiscard]] Kind kind(const checks::Suite& state);
     [[nodiscard]] ByteString command(const checks::Suite& state);
     [[nodiscard]] SendFrame frame(const checks::Suite& state);
@@ -85,6 +86,8 @@ class Generator {
     std::vector<CommandChoice> legal_;
     std::vector<CommandChoice> illegal_;
     std::uint64_t length_ = 0;
+    /// The features whose turn to be left out has not come yet.
+    std::vector<std::uint32_t> to_leave_out_;
     std::uint64_t next_id_ = 0;
 };
 

@@ -3,8 +3,12 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <map>
 #include <set>
+#include <string>
 
 #include "host/checks/limits.hpp"
 #include "host/checks/spec.hpp"
@@ -38,6 +42,8 @@ class Commands : public testing::TestWithParam<Profile> {
 INSTANTIATE_TEST_SUITE_P(Both, Commands, testing::Values(Profile::primary, Profile::small),
                          testing::PrintToStringParamName());
 
+/// The commands are built without the reference model. If this fails, one of the two has
+/// misread the specification, and it need not be the random host.
 TEST_P(Commands, HaveExactlyTheFaultThatWasChosen) {
     Random random{3};
     // Every set of the five features that commands depend on.
@@ -56,6 +62,51 @@ TEST_P(Commands, HaveExactlyTheFaultThatWasChosen) {
                 ASSERT_EQ(verdict.faults, faults_of(choice));
             }
         }
+    }
+}
+
+/// The fields of an RSS_CONFIG that has the length its own fields ask for.
+std::set<std::string> broken_rules(const ByteString& bytes, std::uint32_t pairs) {
+    const auto word = [&](std::size_t at) {
+        return bytes.at(at) + (std::uint32_t{bytes.at(at + 1)} << 8U);
+    };
+    std::set<std::string> broken;
+    const auto check = [&](bool holds, const std::string& rule) {
+        if (!holds) {
+            broken.insert(rule);
+        }
+    };
+    const std::uint32_t entries = word(6) + 1;
+    check(word(2) < 0x40 && word(4) == 0, "hash types");
+    check(entries <= 128 && std::has_single_bit(entries), "table size");
+    check(word(8) < pairs, "unclassified queue");
+    std::size_t at = 10;
+    for (std::uint32_t i = 0; i < entries; ++i, at += 2) {
+        check(word(at) != pairs, "entry equal to P");
+        check(word(at) <= pairs, "entry above P");
+    }
+    check(word(at) >= 1 && word(at) <= pairs, "largest TX queue");
+    const std::size_t key = bytes.at(at + 2);
+    check(key >= 40, "short key");
+    check(key <= 40, "long key");
+    EXPECT_EQ(bytes.size(), at + 3 + key);
+    return broken;
+}
+
+TEST_P(Commands, BreakEachRuleOfRssConfigAlone) {
+    Random random{11};
+    const CommandChoice choice{.kind = reference::Kind::rss_config,
+                               .fault = reference::Fault::wrong_value};
+    std::map<std::string, int> alone;
+    for (int i = 0; i < 1'000; ++i) {
+        const auto broken =
+            broken_rules(command_bytes(random, choice, settings(), limits()), limits().pairs);
+        ASSERT_EQ(broken.size(), 1);
+        ++alone[*broken.begin()];
+    }
+    EXPECT_EQ(alone.size(), 8);
+    for (const auto& [rule, count] : alone) {
+        EXPECT_GE(count, 20) << rule;
     }
 }
 

@@ -30,7 +30,9 @@ struct ListSizes {
     std::uint32_t multicast = 0;
 };
 
-/// The bytes for one choice. `settings` are those that hold, for values that touch them.
+/// The bytes for one choice. They are right by the way they are built. The reference model
+/// is not asked, because a command on which the two disagree must reach the card and the
+/// checks. `settings` are those that hold, for values that touch them.
 [[nodiscard]] ByteString command_bytes(Random& random, const CommandChoice& choice,
                                        const reference::Settings& settings,
                                        const reference::Limits& limits,

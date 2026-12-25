@@ -54,5 +54,20 @@ TEST_P(Frames, MeetTheirAim) {
     EXPECT_GE(met, 850);
 }
 
+/// So a mistake of the reference model in the settings cannot keep a frame away.
+TEST(AnyFrame, DoesNotLookAtTheSettings) {
+    const reference::Limits limits{.pairs = 2, .unicast = 2, .multicast = 2};
+    reference::Settings other = some_settings(limits);
+    other.promiscuous = true;
+    other.unicast_overflow = true;
+    other.multicast = {{0x01, 0x00, 0x5E, 0x00, 0x00, 0x07}};
+    Random one{9};
+    Random two{9};
+    for (int i = 0; i < 200; ++i) {
+        ASSERT_EQ(frame_bytes(one, Aim::any, some_settings(limits)),
+                  frame_bytes(two, Aim::any, other));
+    }
+}
+
 }  // namespace
 }  // namespace nic::random

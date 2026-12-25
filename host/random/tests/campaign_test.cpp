@@ -33,8 +33,8 @@ TEST(Seed17, HasTheSameRecordInEveryBuild) {
                  });
         return result;
     };
-    EXPECT_EQ(hash(Profile::primary), 0xDD0956D0BEC95D0EU);
-    EXPECT_EQ(hash(Profile::small), 0xF386F79200E70232U);
+    EXPECT_EQ(hash(Profile::primary), 0x151AD521F0A3D9B0U);
+    EXPECT_EQ(hash(Profile::small), 0x6F37E6051CEF7484U);
 }
 
 TEST(SeedReport, ComesBackFromItsTextAndTheLastCompleteOneCounts) {

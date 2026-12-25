@@ -4,11 +4,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <iterator>
 #include <optional>
 #include <span>
-#include <stdexcept>
 #include <vector>
 
 #include "host/random/operation.hpp"
@@ -31,6 +29,7 @@ constexpr std::size_t kWindow = 4096;
 constexpr std::uint32_t kMostAddresses = 681;
 constexpr std::uint32_t kLargestVlan = 4095;
 constexpr std::uint32_t kKeyBytes = 40;
+constexpr std::uint32_t kHashTypes = 6;
 
 /// Class, command and the feature bit, from the tables of commands and features.
 struct Code {
@@ -132,7 +131,7 @@ struct RssFields {
 
 RssFields rss_fields(Random& random, const Limits& limits) {
     RssFields fields;
-    fields.types = static_cast<std::uint32_t>(random.below(1U << reference::kHashTypes));
+    fields.types = static_cast<std::uint32_t>(random.below(1U << kHashTypes));
     fields.entries = 1U << random.below(8);
     fields.unclassified = static_cast<std::uint32_t>(random.below(limits.pairs));
     for (std::uint32_t i = 0; i < fields.entries; ++i) {
@@ -152,7 +151,7 @@ void break_rss(Random& random, RssFields& fields, const Limits& limits) {
         return static_cast<std::uint32_t>(
             random.percent(50) ? limits.pairs : random.between(limits.pairs, 0xFFFF));
     };
-    switch (random.below(6)) {
+    switch (random.below(10)) {
         case 0:
             fields.types |= 0x40U << random.below(26);
             break;
@@ -173,8 +172,10 @@ void break_rss(Random& random, RssFields& fields, const Limits& limits) {
             fields.largest_tx = random.percent(50) ? 0 : too_large() + 1;
             break;
         default:
-            // The length byte and the bytes agree with each other, but it is not 40.
-            fields.key.resize(random.percent(50) ? kKeyBytes - 1 : random.between(41, 255));
+            // The length byte and the bytes agree with each other, but it is not 40. Half
+            // of the draws, because nothing but this one rule refuses such a command.
+            fields.key.resize(random.percent(50) ? random.below(kKeyBytes)
+                                                 : random.between(kKeyBytes + 1, 255));
             break;
     }
 }
@@ -295,13 +296,18 @@ void put_code(Random& random, ByteString& bytes, Kind kind) {
     bytes.push_back(code->number);
 }
 
-/// Cut anywhere behind the two codes, or too long. A longer MAC_TABLE_SET stays inside the
-/// window, because behind it every one is legal (CTL-13).
+/// Cut anywhere behind the two codes, or too long. The length is wrong then for sure: the
+/// right one follows from the first bytes alone, and those that are left do not change. A
+/// longer MAC_TABLE_SET stays inside the window, because behind it every one is legal
+/// (CTL-13).
 void change_length(Random& random, ByteString& bytes, Kind kind) {
     const std::uint64_t way = random.below(10);
     if (way < 5 && bytes.size() > 2) {
         bytes.resize(random.percent(40) ? bytes.size() - 1 : random.between(2, bytes.size() - 1));
-    } else if (way < 9 || kind == Kind::mac_table_set) {
+    } else if (kind == Kind::mac_table_set) {
+        const std::uint64_t most = std::min<std::uint64_t>(16, kWindow - bytes.size());
+        put_random(random, bytes, random.percent(50) ? 1 : random.between(1, most));
+    } else if (way < 9) {
         put_random(random, bytes, random.percent(50) ? 1 : random.between(1, 16));
     } else {
         put_random(random, bytes, kWindow + random.between(1, 64) - bytes.size());
@@ -312,42 +318,15 @@ void change_length(Random& random, ByteString& bytes, Kind kind) {
 void wrap_counts(Random& random, ByteString& bytes) {
     constexpr std::size_t kTop = 3;
     const std::uint64_t which = random.between(1, 3);
-    const std::size_t second = 6 + (6 * reference::list_counts(bytes).unicast);
+    // Behind the codes, the first count and its list. No count is above 681 here.
+    const std::size_t unicast = bytes.at(2) + (std::size_t{bytes.at(3)} << 8U);
+    const std::size_t second = 6 + (6 * unicast);
     if ((which & 1U) != 0) {
         bytes.at(2 + kTop) |= 0x80U;
     }
     if ((which & 2U) != 0) {
         bytes.at(second + kTop) |= 0x80U;
     }
-}
-
-ByteString draw(Random& random, const CommandChoice& choice, const Settings& settings,
-                const Limits& limits, std::optional<ListSizes> sizes) {
-    ByteString bytes;
-    put_code(random, bytes, choice.kind);
-    put_data(random, bytes, choice.kind, settings, limits, sizes,
-             choice.fault == Fault::wrong_value);
-    if (choice.fault == Fault::wrong_length) {
-        change_length(random, bytes, choice.kind);
-    } else if (choice.fault == Fault::wrapping_count) {
-        wrap_counts(random, bytes);
-    } else if (choice.kind == Kind::mac_table_set && !sizes && random.percent(4)) {
-        // Longer than the window, whatever it holds.
-        put_random(random, bytes, kWindow + random.between(1, 2'000) - bytes.size());
-    }
-    return bytes;
-}
-
-/// Whether the reference model finds exactly the fault of this choice.
-bool confirmed(const ByteString& bytes, const CommandChoice& choice, const Limits& limits) {
-    std::uint64_t features = ~std::uint64_t{0};
-    if (choice.fault == Fault::missing_feature) {
-        const auto* const code = std::ranges::find(kCodes, choice.kind, &Code::kind);
-        features ^= std::uint64_t{1} << code->feature;
-    }
-    const auto verdict = reference::judge(bytes, features, limits);
-    const bool one = choice.fault ? verdict.faults == std::set{*choice.fault} : verdict.ok();
-    return verdict.kind == choice.kind && one;
 }
 
 }  // namespace
@@ -371,16 +350,19 @@ std::vector<CommandChoice> command_choices(std::uint64_t features) {
 
 ByteString command_bytes(Random& random, const CommandChoice& choice, const Settings& settings,
                          const Limits& limits, std::optional<ListSizes> sizes) {
-    // A changed length can come out right by chance, above all in a list of addresses.
-    constexpr std::uint32_t kAttempts = 100;
-    for (std::uint32_t attempt = 0; attempt < kAttempts; ++attempt) {
-        ByteString bytes = draw(random, choice, settings, limits, sizes);
-        if (confirmed(bytes, choice, limits)) {
-            return bytes;
-        }
+    ByteString bytes;
+    put_code(random, bytes, choice.kind);
+    put_data(random, bytes, choice.kind, settings, limits, sizes,
+             choice.fault == Fault::wrong_value);
+    if (choice.fault == Fault::wrong_length) {
+        change_length(random, bytes, choice.kind);
+    } else if (choice.fault == Fault::wrapping_count) {
+        wrap_counts(random, bytes);
+    } else if (choice.kind == Kind::mac_table_set && !sizes && random.percent(4)) {
+        // Longer than the window, whatever it holds.
+        put_random(random, bytes, kWindow + random.between(1, 2'000) - bytes.size());
     }
-    throw std::logic_error{std::format("no bytes for {} with {}", name(choice.kind),
-                                       choice.fault ? name(*choice.fault) : "no fault")};
+    return bytes;
 }
 
 ByteString wild_command(Random& random) {

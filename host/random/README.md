@@ -67,6 +67,10 @@ the card.
 - **Seeds are shifted.** Eight seeds are few for rare traits. A constant is added to each
   seed, so that the change set has every illegal share, a start near a wrap, and each
   family in six seeds or more, and the one seed of the stress set has every family.
+- **No question to the reference model.** A command has the chosen fault by the way it is
+  built. If the reference model sees it differently, the command is sent all the same and
+  the checks report it. The settings that the model expects only guide what is likely, and
+  some frames do not look at them.
 - **Decisions belong to operations.** An operation acts between two passes, or before or
   after the access with a number that counts from its start. So a decision stays the same
   if another operation is removed.

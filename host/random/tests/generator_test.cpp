@@ -76,5 +76,21 @@ TEST(Generator, BeginsWithFeaturesThatADriverCanTake) {
     EXPECT_GT(sets.size(), 32);
 }
 
+TEST(Generator, LeavesOutEachFeatureOfACommandInThreeEpisodes) {
+    // CTRL_RX, CTRL_VLAN, CTRL_MAC_ADDR, NOTF_COAL and RSS.
+    constexpr std::uint64_t kOfCommands = 0x1020'0000'008C'0000;
+    for (std::uint64_t seed = 0; seed < 50; ++seed) {
+        Generator generator{seed, Profile::primary};
+        std::uint64_t left_out = 0;
+        for (int episodes = 0; episodes < 3;) {
+            const std::uint64_t missing = kOfCommands & ~generator.begin().features;
+            left_out |= missing;
+            // Some episodes have every feature.
+            episodes += missing != 0 ? 1 : 0;
+        }
+        ASSERT_EQ(left_out, kOfCommands) << seed;
+    }
+}
+
 }  // namespace
 }  // namespace nic::random
