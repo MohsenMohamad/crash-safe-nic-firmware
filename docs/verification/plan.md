@@ -3,7 +3,7 @@
 The [specification](../spec/README.md) is the only source of expected behavior.
 Exact scenarios are in [witnesses](witnesses.md), planted defects in
 [detectors](detectors.md), and the rule map in [trace.csv](trace.csv). The
-literal values of [stage 1](stage-1.md) are frozen.
+literal values of [stage 1](stage-1.md) and [stage 2](stage-2.md) are frozen.
 [Automation](../automation.md) owns the test package, CI jobs, result states and
 triage. Numbers here are limits, not results.
 
@@ -92,7 +92,7 @@ gates.
 
 | Set | Size | Needed for |
 | --- | --- | --- |
-| C core | 134 witnesses and 67 defects for the core project, and 9 and 3 for the image update. Every rule has a core witness. Every check, race and rule family has a core defect | The gate of its stage and of every later stage |
+| C core | 136 witnesses and 68 defects for the core project, and 9 and 3 for the image update. Every rule has a core witness. Every check, race and rule family has a core defect | The gate of its stage and of every later stage |
 | E extended | The rest | The campaign of stage 8. The [nightly and weekly jobs](../automation.md#ci-tiers) run and report it |
 
 ## Restart sweep

@@ -38,7 +38,7 @@ decide.
 | F-04 | C | 2 | CTL-20 | RSS entries compared with `max_tx_vq` | W-CTL-16, the Linux case | CHK-ACK | L3, L4, L6 | Same entries with `max_tx_vq` 4 | CHK-CLASS |
 | F-05 | E | 2 | CTL-20, CTL-18 | `mask + 1` in 16 bits, power-of-two test accepts 0 | Mask 65,535 with length for `T` = 0 | CHK-ACK | L3, L6 | Mask 127 | CHK-MEM |
 | F-06 | E | 2 | CTL-16 | VQ_PAIRS_SET leaves RSS on | W-CTL-18 | CHK-BANK | L3, L4 | RSS already off | CHK-CLASS, one frame later |
-| F-07 | E | 3 | CTL-17 | CC_DONE without waiting for TBL_OLDEST | W-SET-05 | CHK-ACK: TBL_OLDEST differs at CC_DONE | L3, L4 | No frame held | CHK-CLASS, one delivery later |
+| F-07 | E | 2 | CTL-02, CTL-17 | CC_DONE without waiting for TBL_OLDEST | W-SET-21 | CHK-ACK: TBL_OLDEST differs at CC_DONE | L3, L4 | No frame held | CHK-CLASS, one delivery later |
 | F-08 | E | 2 | CTL-13 | A command longer than the window sets only the unicast overflow bit | nu 682 | CHK-BANK: bit 3 | L3 | nu 681, which needs only this bit | None |
 | F-09 | C | 3 | CCX-03, RST-04, R6 | No check of slot and number before CC_DONE | W-RAC-06 | CHK-ACK: write to an empty slot | L3, L5 | Command without a reset | CHK-EVENT: MISUSE with bit 3 |
 | F-10 | C | 4 | SYS-02, CTL-04, R7 | At start a FULL slot is answered with ERR | W-RAC-07 | CHK-RESTART: status differs | L3, L4 | Restart with an empty slot | CHK-TIME |
@@ -110,9 +110,9 @@ decide.
 | F-76 | E | 6 | QOS-13 | A decrease below 1% is not written, the increases are | From 5,000,000 · 2,000,000 · 2,000,000 · 1,000,000 to 4,960,000 · 2,040,000 · 2,000,000 · 1,000,000 | CHK-RATE: sum 10,040,000 | L1, L4 | Decrease of 10% | CHK-ALLOC, which must be masked |
 | F-77 | C | 6 | QOS-21, QOS-22 | Demand of an unthrottled queue is 2 × `sent` | P2 of the plan | CHK-PERF with CHK-ALLOC masked | L9 | P3: all queues throttled | CHK-ALLOC, if not masked |
 | F-78 | E | 5 | HIF-01 | Bit 15, MRG_RXBUF, is offered too | W-VHU-01 | CHK-HOST | L3, L8 | Driver that masks bit 15 passes all traffic checks | CHK-RING: header |
-| F-79 | C | 2 | SYS-07, CTL-12 | Copy loop stores nm entries before the capacity test | W-CTL-06 | CHK-MEM | L3, L4 | nm 32 | CHK-BANK |
+| F-79 | C | 2 | SYS-07, CTL-12 | Copy loop stores nm entries before the capacity test | W-CTL-06 | CHK-REG: write to an unlisted offset | L3, L4 | nm 32 | CHK-BANK |
 | F-80 | E | 6 | QOS-20 | Demand of a throttled queue is 2a without m | W-QOS-20 | CHK-PERF with CHK-ALLOC masked | L9 | P3 in the steady state | CHK-ALLOC, if not masked |
-| F-81 | C | 4 | TBL-03, SYS-02, R9 | BEGIN without a test of TBL_OLDEST | W-SET-17 | CHK-REG: BEGIN refused | L3, L4, L5 | No frame held | CHK-RESTART |
+| F-81 | C | 2 | TBL-03, SYS-02, R9 | BEGIN without a test of TBL_OLDEST | W-SET-22, from stage 4 on also W-SET-17 | CHK-REG: BEGIN refused | L3, L4, L5 | No frame held | CHK-RESTART |
 | F-82 | E | 2 | TBL-04 | Edit in one pass, COMMIT in the next | W-SET-18 | CHK-REG: transaction open at the end of a pass | L3, L5 | ERR command | CHK-LOOP |
 | F-83 | C | 4 | HLT-05 | Failed state is computed from the start times at each start, no flag is stored | W-HLT-09, start at 20 s | CHK-EVENT: FW_STATE 1 | L3 | Only the starts at 1, 2 and 3 s | CHK-REC, if the flag field is compared first |
 | F-84 | E | 6 | HLT-05, SYS-01 | RESTART clears the failed flag in a second commit after its reply | W-HLT-10 | CHK-REC: stored OK with flag 1 | L3 | RESTART without another restart | CHK-RESTART |
@@ -143,6 +143,15 @@ decide.
 | F-109 | C | 1 | FWK-04 | `trace` calls a function of `health` | W-FWK-04 | CHK-BUILD | L0 | `health` calls `trace` | None |
 | F-110 | C | 1 | LOP-05, DEV-04 | The sweep does not compare LINK_RATE | W-LOP-17, LINK_RATE | CHK-TIME with CHK-LOOP masked: not served in 15 ms | L3 | Lost change of LINK_STATE | CHK-LOOP, if not masked |
 | F-111 | C | 1 | LOP-05 | A TIMER pass arms the timer only if it swept | W-LOP-18 | CHK-TIME: timer not armed after a TIMER pass | L3 | TIMER pass long before the sweep is due | CHK-TIME: watchdog, 100 ms later |
+| F-112 | C | 2 | SYS-07 | The copy of a MAC_TABLE_SET takes every entry and ignores the size of the copy | W-CTL-08, nu 681 | CHK-MEM | L3, L4 | W-CTL-05 with 298 bytes | CHK-LOOP: access count |
+| F-113 | E | 2 | LOP-05 | The sweep compares TABLE with the last service only, also while a command waits | W-SET-21, third case | CHK-TIME: TABLE not served after the sweep | L3 | One of the two events lost | CHK-ACK stays silent, because no CC_DONE is written |
+| F-114 | E | 2 | CCX-04 | CC_DONE is written as the whole CC_SEQ with the status above bit 16 | W-CTL-38, number `0x10000` | CHK-ACK: status 1 for a command that is OK | L3 | Number 1 | CHK-REG, if the number is wrong |
+| F-115 | E | 2 | CTL-01, CTL-18 | A MAC_TABLE_SET that is longer than the copy is accepted without its length test | W-CTL-34, len 315 | CHK-ACK | L3 | len 316 | CHK-BANK |
+| F-116 | E | 2 | CTL-20 | RSS entries are compared after a cut to 8 bits | W-CTL-33, entry `0x0100` | CHK-ACK | L3, L6 | Entry 0 | CHK-BANK |
+| F-117 | E | 2 | CCX-01, CCX-02 | A CTRL pass starts a waiting command again | W-SET-24, step 5 | CHK-WINDOW: word 0 read twice | L3, L4 | Nothing raised | CHK-REG: BEGIN refused |
+| F-118 | E | 2 | CCX-06, CTL-02 | A command waits only while TBL_OLDEST is numerically below TBL_GEN | W-SET-23 | CHK-ACK: TBL_OLDEST differs at CC_DONE | L3 | Preset 6 | None |
+| F-119 | E | 2 | STA-01 | The start sequence does not compare the sizes in HW_CAPS | W-CPU-20, 17 unicast entries | CHK-RESTART: a write before FW_STATE 2 | L3 | 16 entries | None |
+| F-120 | E | 2 | CTL-01, CTL-10 | PROMISC writes the whole word RX_MODE | W-CTL-35, PROMISC 0 | CHK-BANK | L3, L4, L6 | Only bit 0 set | CHK-CLASS |
 
 ## Device model defects
 
@@ -156,7 +165,7 @@ decide.
 | M-06 | C | 3 | DEV-02, R11 | RESET_REQ does not clear DRIVER_OK | W-RAC-11 | CHK-REG | L2, L5 | Reset with all queues in RUN | CHK-DMA |
 | M-07 | C | 3 | CTL-17 | TBL_OLDEST is the numeric minimum | W-SET-07: 0 instead of `0xFFFFFFFF` | CHK-CLASS: delivery into a removed queue after the status byte | L2, L3 | Generations 6 and 7 | CHK-ACK, which trusts the register |
 | M-08 | E | 2 | RXC-01 | VLAN filter also applies in promiscuous mode | W-SET-11 | CHK-CLASS | L2, L4 | Promiscuous off | CHK-COUNT |
-| M-09 | C | 2 | RXC-02, CTL-03 | Bank is read again at delivery for the RSS table | COMMIT between start and queue selection | CHK-CLASS | L2, L4, L5 | Same table in both banks | CHK-DMA |
+| M-09 | C | 2 | RXC-02, CTL-03 | Bank is read again at delivery for the RSS table | W-SET-21 | CHK-CLASS | L2, L4, L5 | Same table in both banks | CHK-DMA |
 | M-10 | C | 3 | QUE-03, R3 | RUN without reading the available index | W-RAC-03 | CHK-CHAIN: chain never fetched | L2, L5 | Doorbell after START | CHK-DRAIN |
 | M-11 | C | 3 | QUE-07 | Aborted control chain is not fetched again | W-QUE-13 | CHK-CHAIN | L3, L5 | Control queue halted while empty | CHK-TIME |
 | M-12 | E | 6 | QOS-20 | Q_THROTTLED does not read 1 again while a frame is still held | Frame waits longer than one period at rate `f` | CHK-REG | L2, L9 | Frame arrives after the clear | CHK-PERF |
@@ -217,6 +226,11 @@ decide.
 | M-67 | C | 3 | BEH-05 | A lag is applied in one step | W-VHU-15 | CHK-REG: TIME_US rises by more than 1 ms | L3 | Lag below 1 ms | CHK-RESTART: watchdog start |
 | M-68 | C | 5 | VHU-08 | Guest memory is unmapped as soon as the connection closes | W-VHU-16 | CHK-DMA: access to unmapped memory | L3 | Close with nothing in flight | CHK-MEM |
 | M-69 | C | 1 | DEV-03 | A CPU start leaves the timer armed | W-CPU-19, 100 ns before the timer is due | CHK-REG: timer fires though it is off | L3 | Restart long before the timer is due | CHK-TIME: early sweep |
+| M-70 | E | 2 | RXC-01 | Addresses are compared in bytes 0 to 3 only | W-CTL-41, byte 4 | CHK-CLASS | L2 | Byte 3 | None |
+| M-71 | E | 2 | CTL-22, CTL-23 | The type UDPv6 is treated as IPv6 | W-CTL-36, F6 as UDP with types `0x20` | CHK-CLASS | L2, L4 | F3 as UDP | None |
+| M-72 | E | 2 | RXC-02 | The link state counts at the end of the classification | W-SET-26, link down | CHK-CLASS | L2, L4 | Change before the start | None |
+| M-73 | E | 2 | DEV-04 | A second bit in ERR_STICKY does not set FATAL | W-SET-28 | CHK-REG | L2 | First bit | None |
+| M-74 | E | 2 | RXC-01, CTL-24 | The version and header length of IPv4 are not examined | W-CTL-37, version 5 | CHK-CLASS | L2, L4 | Version 4 | None |
 
 ## Test bench defects
 
