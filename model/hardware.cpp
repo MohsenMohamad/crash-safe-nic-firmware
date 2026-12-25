@@ -9,21 +9,21 @@
 #include <span>
 
 #include "interface/registers.h"
+#include "interface/settings.h"
+#include "model/settings.hpp"
 
 namespace nic {
 namespace {
 
 struct Parameters {
-    std::uint32_t pairs = 0;
-    std::uint32_t unicast_entries = 0;
-    std::uint32_t multicast_entries = 0;
+    Sizes sizes;
     std::uint32_t link_rate_kbit = 0;
 };
 
-constexpr Parameters kPrimary{
-    .pairs = 4, .unicast_entries = 16, .multicast_entries = 32, .link_rate_kbit = 10'000'000};
-constexpr Parameters kSmall{
-    .pairs = 2, .unicast_entries = 2, .multicast_entries = 2, .link_rate_kbit = 1'000'000};
+constexpr Parameters kPrimary{.sizes = {.pairs = 4, .unicast_entries = 16, .multicast_entries = 32},
+                              .link_rate_kbit = 10'000'000};
+constexpr Parameters kSmall{.sizes = {.pairs = 2, .unicast_entries = 2, .multicast_entries = 2},
+                            .link_rate_kbit = 1'000'000};
 
 constexpr std::uint32_t kHwId = 0x4E494331;
 constexpr std::uint8_t kInterfaceVersion = 1;
@@ -40,20 +40,28 @@ constexpr std::uint32_t kLinkUp = 1;
 constexpr std::uint32_t kResetReq = 1U << 0U;
 constexpr std::uint32_t kDriverOk = 1U << 1U;
 constexpr std::uint32_t kErrStickyBits = 0x1F;
+constexpr std::uint32_t kSettingsMisuse = 1U << 1U;
+constexpr std::uint32_t kCommandMisuse = 1U << 3U;
 constexpr std::uint32_t kSlotFull = 1U << 0U;
 constexpr std::uint32_t kCommandTruncated = 1U << 1U;
 constexpr std::uint32_t kSlotBytesShift = 16;
 constexpr std::uint32_t kQueueDisabled = 0;
 
-constexpr std::size_t kCommandWindow = 4096;
+// TBL_CTL.
+constexpr std::uint32_t kBegin = 1;
+constexpr std::uint32_t kCommit = 2;
+constexpr std::uint32_t kDefaults = 3;
+
+// Fills the command window where it has no defined value. It is not 0, so that a firmware
+// which looks behind the command does not find harmless values there.
+constexpr std::uint8_t kUndefinedByte = 0xEE;
 constexpr std::size_t kSmallestCommand = 2;  // Class and command. RNG-16 stops anything shorter.
 constexpr std::size_t kSmallestRequest = 20;
 constexpr std::size_t kLargestRequest = 256;
 
-// COMMIT does not exist before stage 2.
-constexpr std::uint32_t kGeneration = 0;
-
 constexpr std::uint32_t kRegisterBytes = 0x1000;
+constexpr std::uint32_t kSettingsWindowBytes = 0x1000;
+constexpr std::uint32_t kSequenceBits = 0xFFFF;  // Of CC_DONE.
 constexpr std::uint64_t kAccessNs = 100;
 constexpr std::uint64_t kNsPerUs = 1'000;
 constexpr std::uint64_t kNsPerS = 1'000'000'000;
@@ -65,9 +73,9 @@ constexpr std::uint32_t queue_register(std::uint32_t queue, std::uint32_t offset
     return REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + offset;
 }
 
-constexpr std::uint32_t hw_caps(const Parameters& parameters, std::uint8_t version) {
-    return parameters.pairs | (std::uint32_t{version} << 8U) | (parameters.unicast_entries << 16U) |
-           (parameters.multicast_entries << 24U);
+constexpr std::uint32_t hw_caps(const Sizes& sizes, std::uint8_t version) {
+    return sizes.pairs | (std::uint32_t{version} << 8U) | (sizes.unicast_entries << 16U) |
+           (sizes.multicast_entries << 24U);
 }
 
 }  // namespace
@@ -77,8 +85,10 @@ Hardware::Hardware(Profile profile, const PowerOn& options, Observer& observer)
     const Parameters& parameters = profile == Profile::primary ? kPrimary : kSmall;
     fixed_ = {
         .hw_id = options.hw_id.value_or(kHwId),
-        .hw_caps = hw_caps(parameters, options.interface_version.value_or(kInterfaceVersion)),
-        .queue_count = (2 * parameters.pairs) + 1,
+        .hw_caps = options.hw_caps.value_or(
+            hw_caps(parameters.sizes, options.interface_version.value_or(kInterfaceVersion))),
+        .sizes = parameters.sizes,
+        .queue_count = (2 * parameters.sizes.pairs) + 1,
         .first_time_us = options.time_us,
     };
     state_.link_rate = parameters.link_rate_kbit;
@@ -86,7 +96,14 @@ Hardware::Hardware(Profile profile, const PowerOn& options, Observer& observer)
     // contents with every compiler.
     std::mt19937_64 random{options.retained_seed};
     std::ranges::generate(state_.retained, [&] { return static_cast<std::uint32_t>(random()); });
+    state_.command.fill(kUndefinedByte);
+    state_.cc_seq = options.cc_seq;
+    state_.banks.at(state_.active_bank) = factory_settings();
+    state_.tbl_gen = options.tbl_gen;
     start_cpu(kPowerOn);
+    if (options.hw_caps && options.interface_version) {
+        fault();
+    }
 }
 
 // --- Time and order
@@ -173,6 +190,12 @@ std::optional<std::uint32_t> Hardware::load(std::uint32_t address) const {
     if (address - REGISTER_BASE < kRegisterBytes) {
         return load_register(address - REGISTER_BASE);
     }
+    if (address - SETTINGS_BASE < kSettingsWindowBytes) {
+        return load_setting(address - SETTINGS_BASE);
+    }
+    if (address - COMMAND_BASE < COMMAND_SIZE) {
+        return load_command(address - COMMAND_BASE);
+    }
     if (address - RETAINED_BASE < RETAINED_SIZE) {
         return state_.retained.at((address - RETAINED_BASE) / sizeof(std::uint32_t));
     }
@@ -185,6 +208,9 @@ bool Hardware::store(std::uint32_t address, std::uint32_t value) {
     }
     if (address - REGISTER_BASE < kRegisterBytes) {
         return store_register(address - REGISTER_BASE, value);
+    }
+    if (address - SETTINGS_BASE < kSettingsWindowBytes) {
+        return store_setting(address - SETTINGS_BASE, value);
     }
     if (address - RETAINED_BASE < RETAINED_SIZE) {
         state_.retained.at((address - RETAINED_BASE) / sizeof(std::uint32_t)) = value;
@@ -242,7 +268,7 @@ std::optional<std::uint32_t> Hardware::load_register(std::uint32_t offset) const
         case REG_MB_STATE:
             return state_.mb_state;
         case REG_TBL_GEN:
-            return kGeneration;
+            return state_.tbl_gen;
         case REG_TBL_OLDEST:
             return oldest_generation();
         default:
@@ -310,6 +336,12 @@ bool Hardware::store_register(std::uint32_t offset, std::uint32_t value) {
         case REG_HOST_STATUS:
             state_.host_status = value & kLinkUp;
             return true;
+        case REG_CC_DONE:
+            finish_command(value);
+            return true;
+        case REG_TBL_CTL:
+            control_table(value);
+            return true;
         default:
             return false;
     }
@@ -322,7 +354,78 @@ std::uint32_t Hardware::ev_pending() const {
 std::uint32_t Hardware::all_queues() const { return bit(fixed_.queue_count) - 1; }
 
 std::uint32_t Hardware::oldest_generation() const {
-    return state_.old_generation_held ? kGeneration - 1 : kGeneration;
+    return state_.old_generation_held ? state_.tbl_gen - 1 : state_.tbl_gen;
+}
+
+// --- Settings bank and command slot
+
+/// The shadow while a transaction is open, otherwise the active bank.
+std::optional<std::uint32_t> Hardware::load_setting(std::uint32_t offset) const {
+    if (!stored_bits(offset, fixed_.sizes)) {
+        return std::nullopt;
+    }
+    const std::uint32_t shown =
+        state_.transaction_open ? 1 - state_.active_bank : state_.active_bank;
+    return state_.banks.at(shown).word(offset);
+}
+
+bool Hardware::store_setting(std::uint32_t offset, std::uint32_t value) {
+    const std::optional<std::uint32_t> bits = stored_bits(offset, fixed_.sizes);
+    if (!bits) {
+        return false;
+    }
+    if (state_.transaction_open) {
+        shadow().word(offset) = value & *bits;
+    } else {
+        change_misuse(state_.err_sticky | kSettingsMisuse);
+    }
+    return true;
+}
+
+/// TBL_CTL. A refused command changes nothing but ERR_STICKY.
+void Hardware::control_table(std::uint32_t command) {
+    if (command < kBegin || command > kDefaults) {
+        return;  // Unlisted values are ignored.
+    }
+    // TBL-03 keeps BEGIN away from a bank that packets still use.
+    const bool allowed = command == kBegin
+                             ? !state_.transaction_open && oldest_generation() == state_.tbl_gen
+                             : state_.transaction_open;
+    if (!allowed) {
+        change_misuse(state_.err_sticky | kSettingsMisuse);
+        return;
+    }
+    if (command == kBegin) {
+        shadow() = state_.banks.at(state_.active_bank);
+        state_.transaction_open = true;
+    } else if (command == kCommit) {
+        // TBL-01: one step for all fields.
+        state_.active_bank = 1 - state_.active_bank;
+        ++state_.tbl_gen;
+        state_.transaction_open = false;
+    } else {
+        shadow() = reset_settings(shadow());
+    }
+}
+
+std::uint32_t Hardware::load_command(std::uint32_t offset) const {
+    std::uint32_t word = 0;
+    for (std::uint32_t byte = 0; byte < sizeof word; ++byte) {
+        word |= std::uint32_t{state_.command.at(offset + byte)} << (8 * byte);
+    }
+    return word;
+}
+
+/// CC_DONE. The record of the write shows the status byte to the host.
+void Hardware::finish_command(std::uint32_t value) {
+    if ((state_.cc_state & kSlotFull) == 0 ||
+        (value & kSequenceBits) != (state_.cc_seq & kSequenceBits)) {
+        change_misuse(state_.err_sticky | kCommandMisuse);
+        return;
+    }
+    state_.cc_state = 0;
+    state_.command.fill(kUndefinedByte);
+    level_changed(EVENT_CTRL);
 }
 
 // --- Events
@@ -373,12 +476,14 @@ void Hardware::change_misuse(std::uint32_t err_sticky) {
 
 // --- CPU starts
 
-/// DEV-03 and DEV-06. Everything that is not named here keeps its value.
+/// DEV-03 and DEV-06. Everything that is not named here keeps its value. The bank of a
+/// discarded transaction is written anew by the next BEGIN.
 void Hardware::start_cpu(std::uint32_t cause) {
     state_.start_cause = cause;
     ++state_.boot_count;
     state_.timer_on = false;
     state_.fw_state = 0;
+    state_.transaction_open = false;
     state_.events = (bit(EVENT_COUNT) - 1) & ~bit(EVENT_TIMER) & ~bit(EVENT_QUEUE);
     state_.queue_events = all_queues();
     feed_watchdog();
@@ -474,10 +579,11 @@ void Hardware::post_command(std::span<const std::uint8_t> bytes) {
         fault();
         return;
     }
-    const std::size_t stored = std::min(bytes.size(), kCommandWindow);
+    const std::size_t stored = std::min(bytes.size(), state_.command.size());
+    std::ranges::copy(bytes.first(stored), state_.command.begin());
     ++state_.cc_seq;
     state_.cc_state = (static_cast<std::uint32_t>(stored) << kSlotBytesShift) | kSlotFull |
-                      (bytes.size() > kCommandWindow ? kCommandTruncated : 0);
+                      (bytes.size() > stored ? kCommandTruncated : 0);
     record_register(Observed::level, REG_CC_SEQ, state_.cc_seq);
     record_register(Observed::level, REG_CC_STATE, state_.cc_state);
     level_changed(EVENT_CTRL);
@@ -496,6 +602,10 @@ void Hardware::post_request(std::span<const std::uint8_t> bytes) {
 
 void Hardware::hold_old_generation(bool on) {
     if (on == state_.old_generation_held) {
+        return;
+    }
+    if (on && state_.transaction_open) {
+        fault();
         return;
     }
     state_.old_generation_held = on;

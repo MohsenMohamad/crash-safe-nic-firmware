@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "interface/registers.h"
+#include "interface/settings.h"
 #include "interface/testbench.hpp"
 #include "model/tests/recording.hpp"
 
@@ -53,7 +54,9 @@ constexpr std::array kGlobalRegisters = std::to_array<Register>({
     {.offset = 0x080, .readable = true, .writable = true},
     {.offset = 0x0A0, .readable = true},
     {.offset = 0x0A4, .readable = true},
+    {.offset = 0x0A8, .writable = true},
     {.offset = 0x0C0, .readable = true},
+    {.offset = 0x100, .writable = true},
     {.offset = 0x104, .readable = true},
     {.offset = 0x108, .readable = true},
 });
@@ -130,7 +133,8 @@ TEST_P(EachProfile, OnlyListedAccessesAreLegal) {
 }
 
 TEST_P(EachProfile, MisalignedAccessesAreFaults) {
-    for (const std::uint32_t base : {at(REG_TIMER_CMP), std::uint32_t{RETAINED_BASE}}) {
+    for (const std::uint32_t base : {at(REG_TIMER_CMP), std::uint32_t{RETAINED_BASE},
+                                     std::uint32_t{SETTINGS_BASE}, std::uint32_t{COMMAND_BASE}}) {
         for (std::uint32_t shift = 1; shift < 4; ++shift) {
             EXPECT_FALSE(read_is_legal(base + shift));
             EXPECT_FALSE(write_is_legal(base + shift));
@@ -140,8 +144,8 @@ TEST_P(EachProfile, MisalignedAccessesAreFaults) {
 
 TEST_P(EachProfile, OtherPartsOfTheAddressMapAreFaults) {
     for (const std::uint32_t address :
-         {0x00000000U, 0x3FFFFFFCU, 0x40001000U, 0x40010000U, 0x40020000U, 0x40020100U, 0x40020200U,
-          0x4002FFFCU, 0x40032000U, 0x80000000U, 0xFFFFFFFCU}) {
+         {0x00000000U, 0x3FFFFFFCU, 0x40002000U, 0x4000FFFCU, 0x40011000U, 0x40020000U, 0x40020100U,
+          0x40020200U, 0x4002FFFCU, 0x40032000U, 0x80000000U, 0xFFFFFFFCU}) {
         EXPECT_FALSE(read_is_legal(address)) << std::hex << address;
         EXPECT_FALSE(write_is_legal(address)) << std::hex << address;
     }
@@ -198,6 +202,24 @@ TEST_P(EachProfile, OptionsReplaceIdentityOnly) {
     EXPECT_EQ(device->read(at(REG_HW_CAPS)), primary() ? 0x2010FF04 : 0x0202FF02);
 }
 
+// HW_CAPS changes as it is read. The window still has the sizes of the profile.
+TEST_P(EachProfile, HwCapsCanBeReplaced) {
+    PowerOn options;
+    options.hw_caps = 0x01010103;
+    const auto device = power_on(options);
+    EXPECT_EQ(device->read(at(REG_HW_CAPS)), 0x01010103);
+    static_cast<void>(device->read(setting(primary() ? 0x57C : 0x48C)));
+    device->set_host_enable(queues() - 1, true);
+    EXPECT_FALSE(has_fault(recording_.take()));
+    static_cast<void>(device->read(setting(primary() ? 0x580 : 0x490)));
+    EXPECT_TRUE(has_fault(recording_.take()));
+
+    options.interface_version = std::uint8_t{1};
+    recording_.restart();
+    const auto both = make_device(GetParam(), options, recording_);
+    EXPECT_EQ(recording_.take(), (Entries{cpu_start(0, 0), fault(0)}));
+}
+
 TEST_P(EachProfile, RetainedRamIsSeededAndWritable) {
     constexpr std::uint32_t kLast = RETAINED_BASE + RETAINED_SIZE - 4;
     const auto contents = [this](std::uint64_t seed) {
@@ -226,7 +248,11 @@ TEST_P(EachProfile, RetainedRamIsSeededAndWritable) {
 
 // DEV-03 and DEV-06, with every register at a value that a CPU start could spoil.
 TEST_P(EachProfile, CpuStartChangesOnlyWhatIsListed) {
-    const auto device = power_on(with_time(7));
+    PowerOn options = with_time(7);
+    options.tbl_gen = 40;
+    const auto device = power_on(options);
+    device->write(at(REG_TBL_CTL), 1);
+    device->write(at(REG_TBL_CTL), 2);
     device->write(at(REG_TIMER_CMP), 1'000'000);
     device->write(at(REG_TIMER_ON), 1);
     device->write(at(REG_FW_STATE), 1);
@@ -269,7 +295,8 @@ TEST_P(EachProfile, CpuStartChangesOnlyWhatIsListed) {
     change(REG_CC_STATE, 0x00090001);
     change(REG_CC_SEQ, 1);
     change(REG_MB_STATE, 0x00140001);
-    change(REG_TBL_OLDEST, 0xFFFFFFFF);
+    change(REG_TBL_GEN, 41);
+    change(REG_TBL_OLDEST, 40);
 
     static_cast<void>(recording_.take());
     device->restart_cpu(3);

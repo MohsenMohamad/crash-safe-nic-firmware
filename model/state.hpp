@@ -4,6 +4,8 @@
 #include <cstdint>
 
 #include "interface/registers.h"
+#include "interface/settings.h"
+#include "model/settings.hpp"
 
 namespace nic {
 
@@ -42,8 +44,16 @@ struct State {
     std::uint32_t host_status = 0;
     std::uint32_t cc_state = 0;
     std::uint32_t cc_seq = 0;
+    std::array<std::uint8_t, COMMAND_SIZE> command{};  ///< The control command window.
     std::uint32_t mb_state = 0;
     std::uint32_t queues_enabled = 0;  ///< Q_HOST, one bit for each queue.
+
+    /// Packets use the active bank. The other one is the shadow while a transaction is
+    /// open, and otherwise the bank of the generation before.
+    std::array<Bank, 2> banks{};
+    std::uint32_t active_bank = 0;
+    bool transaction_open = false;
+    std::uint32_t tbl_gen = 0;
     bool old_generation_held = false;  ///< Injection.
 
     std::array<std::uint32_t, RETAINED_SIZE / sizeof(std::uint32_t)> retained{};

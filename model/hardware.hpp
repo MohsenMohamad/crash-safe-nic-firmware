@@ -6,11 +6,12 @@
 
 #include "interface/observation.hpp"
 #include "interface/testbench.hpp"
+#include "model/settings.hpp"
 #include "model/state.hpp"
 
 namespace nic {
 
-/// The device of docs/spec/device-interface.md, as far as stage 1 has it. It
+/// The device of docs/spec/device-interface.md, as far as stage 2 has it. It
 /// owns time, events and CPU starts, and records what happens. It never repairs
 /// or explains what the firmware does.
 ///
@@ -67,6 +68,7 @@ class Hardware {
     struct Fixed {
         std::uint32_t hw_id = 0;
         std::uint32_t hw_caps = 0;
+        Sizes sizes;
         std::uint32_t queue_count = 0;
         std::uint32_t first_time_us = 0;
     };
@@ -80,11 +82,18 @@ class Hardware {
     [[nodiscard]] std::optional<std::uint32_t> load(std::uint32_t address) const;
     [[nodiscard]] std::optional<std::uint32_t> load_register(std::uint32_t offset) const;
     [[nodiscard]] std::optional<std::uint32_t> load_queue_register(std::uint32_t offset) const;
+    [[nodiscard]] std::optional<std::uint32_t> load_setting(std::uint32_t offset) const;
+    [[nodiscard]] std::uint32_t load_command(std::uint32_t offset) const;
     // False in the same cases.
     [[nodiscard]] bool store(std::uint32_t address, std::uint32_t value);
     [[nodiscard]] bool store_register(std::uint32_t offset, std::uint32_t value);
+    [[nodiscard]] bool store_setting(std::uint32_t offset, std::uint32_t value);
     void take_effect(Access& access);
     void change_misuse(std::uint32_t err_sticky);
+
+    [[nodiscard]] Bank& shadow() { return state_.banks.at(1 - state_.active_bank); }
+    void control_table(std::uint32_t command);
+    void finish_command(std::uint32_t value);
 
     [[nodiscard]] bool timer_reached() const;
     void fire_timer_if_reached();
