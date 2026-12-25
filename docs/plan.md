@@ -14,8 +14,8 @@ results.
 | `firmware/boot/` | Boot stage of the image update extension |
 | `model/` | Device model |
 | `adapter/` | Vhost-user connection, guest clock, ordered access to guest rings |
-| `host/` | Random host, reference model, replay and shrinking |
-| `tests/unit`, `tests/directed` | GoogleTest: single functions of `adapter/`, witnesses of every level |
+| `host/` | Checks of the record, random host, reference model, replay and shrinking |
+| `tests/unit`, `tests/checks`, `tests/directed` | GoogleTest: single functions of `adapter/`, self-tests of `host/checks`, witnesses of every level |
 | `firmware/tests`, `model/tests` | Tests of the authors. They close no row |
 | `tests/cbmc` | Bounded checks |
 | `tests/guest`, `tests/selftest`, `tests/capability` | pytest: Linux guest, the test package itself, the installed tools |
