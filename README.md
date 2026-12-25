@@ -52,10 +52,10 @@ Meanwhile the card keeps moving packets at its last settings.
 | Exhaustive exploration | Try every event order in a reduced small configuration |
 | Random host | Up to 30% illegal requests, damaged rings, counter wraparound, stuck DMA |
 | Bounded proofs | CBMC on the parsers and the record commit |
-| Planted bugs | 205 deliberate defects, each tied to the check that must catch it |
+| Planted bugs | 219 deliberate defects, each tied to the check that must catch it |
 | Real Linux | Ping, reload, pause and reconfigure while the firmware restarts |
 
-The plan has 161 rules and 296 exact test scenarios, and every rule is
+The plan has 161 rules and 315 exact test scenarios, and every rule is
 [traced](docs/verification/trace.csv) to the scenarios that show it.
 
 ## Early evidence
