@@ -254,6 +254,9 @@ std::vector<Cause> causes() {
         {.event = EVENT_QUEUE,
          .first = [](Device& d) { d.set_host_enable(0, true); },
          .second = [](Device& d) { d.set_host_enable(kLastQueue, true); }},
+        {.event = EVENT_CTRL,
+         .first = [](Device& d) { d.post_command(bytes(2)); },
+         .second = [](Device& d) { d.write(at(REG_CC_DONE), 1); }},
         {.event = EVENT_TABLE,
          .first = [](Device& d) { d.hold_old_generation(true); },
          .second = [](Device& d) { d.hold_old_generation(false); }},
@@ -314,15 +317,12 @@ TEST_F(Events, LossTakesOneChangeWhenItHappens) {
     }
 }
 
-// The slots cannot be emptied in stage 1, so each has one change only.
-TEST_F(Events, LossOfASlotEvent) {
-    device_->lose_next(EVENT_CTRL);
+// The mailbox slot cannot be emptied before stage 6, so it has one change only.
+TEST_F(Events, LossOfARequestEvent) {
     device_->lose_next(EVENT_MBOX);
-    device_->post_command(bytes(2));
     device_->post_request(bytes(20));
     EXPECT_EQ(pending_and_lost(recording_.take()),
-              (Entries{event(kStart, EVENT_CTRL, Observed::lost),
-                       event(kStart, EVENT_MBOX, Observed::lost)}));
+              Entries{event(kStart, EVENT_MBOX, Observed::lost)});
     EXPECT_EQ(peek(REG_EV_PENDING), 0);
 }
 

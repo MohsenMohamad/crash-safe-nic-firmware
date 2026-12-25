@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "interface/registers.h"
+#include "interface/settings.h"
 #include "interface/testbench.hpp"
 #include "model/tests/recording.hpp"
 
@@ -50,7 +51,14 @@ class Copy : public testing::Test {
         hardware.lose_next(EVENT_LINK);
         hardware.set_host_enable(3, true);
         hardware.hold_old_generation(true);
-        hardware.post_command(std::vector<std::uint8_t>(7));
+        hardware.hold_old_generation(false);
+        // A second generation in use, and a transaction left open.
+        access(hardware, {.address = at(REG_TBL_CTL), .value = 1, .write = true});
+        access(hardware, {.address = setting(SET_PAIRS), .value = 2, .write = true});
+        access(hardware, {.address = at(REG_TBL_CTL), .value = 2, .write = true});
+        access(hardware, {.address = at(REG_TBL_CTL), .value = 1, .write = true});
+        access(hardware, {.address = setting(SET_VLAN + 4), .value = 0x18, .write = true});
+        hardware.post_command(std::vector<std::uint8_t>(7, 0x1A));
         hardware.post_request(std::vector<std::uint8_t>(21));
         hardware.advance_to(20'000'050);
     }
@@ -62,9 +70,16 @@ class Copy : public testing::Test {
         for (std::uint32_t offset = 0; offset < RETAINED_SIZE; offset += 4) {
             access(hardware, {.address = RETAINED_BASE + offset});
         }
+        for (std::uint32_t offset = 0; offset < 0x490; offset += 4) {
+            access(hardware, {.address = setting(offset)});
+        }
+        access(hardware, {.address = COMMAND_BASE + 4});
+        access(hardware, {.address = at(REG_TBL_CTL), .value = 2, .write = true});
+        access(hardware, {.address = setting(SET_VLAN + 4)});
+        access(hardware, {.address = at(REG_CC_DONE), .value = 1, .write = true});
         hardware.set_link(false, 0);
         hardware.set_link(true, 1);
-        hardware.hold_old_generation(false);
+        hardware.hold_old_generation(true);
         hardware.request_reset();
         hardware.advance_to(1'000'000'000);
         access(hardware, {.address = at(REG_BOOT_COUNT)});

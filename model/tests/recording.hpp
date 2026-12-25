@@ -13,6 +13,7 @@
 
 #include "interface/observation.hpp"
 #include "interface/registers.h"
+#include "interface/settings.h"
 #include "interface/testbench.hpp"
 
 namespace nic {
@@ -21,6 +22,7 @@ constexpr std::uint32_t at(std::uint32_t offset) { return REGISTER_BASE + offset
 constexpr std::uint32_t queue_at(std::uint32_t queue, std::uint32_t offset) {
     return at(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + offset);
 }
+constexpr std::uint32_t setting(std::uint32_t offset) { return SETTINGS_BASE + offset; }
 constexpr std::uint32_t bit(std::uint32_t number) { return std::uint32_t{1} << number; }
 
 inline PowerOn with_time(std::uint32_t time_us) {
@@ -70,6 +72,12 @@ inline std::string_view name(Observed kind) {
             return "fault";
         case Observed::closed:
             return "closed";
+        case Observed::classify_begin:
+            return "classify_begin";
+        case Observed::classify_end:
+            return "classify_end";
+        case Observed::config_read:
+            return "config_read";
     }
     return "?";
 }
