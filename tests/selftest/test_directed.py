@@ -1,9 +1,7 @@
 """The witnesses report NOT_RUN by name until the firmware and the device model
 exist, and a row that nobody tests does not pass."""
 
-import json
 import shutil
-import subprocess
 
 import pytest
 
@@ -67,16 +65,16 @@ def test_every_row_is_not_run_without_a_candidate(project, libraries, missing):
     assert exit_code(results) == 2
 
 
-def test_the_other_presets_do_not_list_the_rows(project):
-    directory = project(SAMPLE.format(libraries="firmware model machine"))
-    subprocess.run(["cmake", "--preset", "gcc"], cwd=directory, check=True)
-    listing = subprocess.run(
-        ["ctest", "--test-dir", "build/gcc", "--show-only=json-v1"],
-        cwd=directory,
-        check=True,
-        capture_output=True,
-    )
-    assert json.loads(listing.stdout)["tests"] == []
+def test_the_jobs_of_ci_need_every_row_of_a_closed_stage(project, monkeypatch):
+    """A build that leaves out a row of a closed stage is no verdict."""
+    directory = project(CANDIDATE.replace("{tests}", '"W_LOP_01.SevenEvents"'))
+    shutil.copytree(jobs.ROOT / "docs/verification", directory / "docs/verification")
+    monkeypatch.chdir(directory)
+    for preset in ("gcc", "clang", "sanitize"):
+        results = jobs.build_and_test(preset, [])
+        missing = {r.test for r in results if r.reason == "row without a test"}
+        assert missing == set(directed.rows(1, core_only=False)) - {"W-LOP-01"}
+        assert exit_code(results) == 2
 
 
 def run_candidate(directory, tests, wanted):

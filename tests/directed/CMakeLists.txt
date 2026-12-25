@@ -1,6 +1,6 @@
 # The witnesses of docs/verification/witnesses.md. They need the firmware and the
-# device model. Every preset compiles them, but only `candidate` links them, and
-# only when all three libraries exist (docs/automation.md, Results). So add this
+# device model. Every preset compiles them. The presets that set DIRECTED_TESTS link
+# them, when all three libraries exist (docs/automation.md, Results). So add this
 # directory behind the directories that define them.
 find_package(GTest REQUIRED)
 include(GoogleTest)
