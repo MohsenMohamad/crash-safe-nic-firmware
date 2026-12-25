@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from nict import defects, directed, lint, rv32, structure, tables, trace
+from nict import defects, directed, lint, rv32, structure, tables, tidy, trace
 from nict.results import (
     InfrastructureError,
     Result,
@@ -146,6 +146,13 @@ def run_gate(_: Sequence[str]) -> list[Result]:
     return job_verdicts(tables.listed_jobs(), needs)
 
 
+def tidy_job(name: str) -> Job:
+    return Job(
+        run=lambda _: tidy.run_tidy(name, run_steps),
+        tools=("cmake", "ninja", "clang-21", "clang++-21", "clang-tidy-21"),
+    )
+
+
 JOBS = {
     "lint": Job(
         run=lint.run_lint,
@@ -176,8 +183,9 @@ JOBS = {
     ),
     "clang": Job(
         run=lambda selection: build_and_test("clang", selection),
-        tools=("cmake", "ctest", "ninja", "clang-21", "clang++-21", "clang-tidy-21"),
+        tools=("cmake", "ctest", "ninja", "clang-21", "clang++-21"),
     ),
+    "tidy": tidy_job("tidy"),
     "sanitize": Job(
         run=lambda selection: build_and_test("sanitize", selection),
         tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"),
@@ -210,13 +218,14 @@ JOBS = {
 
 # What closes a stage besides the rows of the witness and detector tables.
 STAGE_JOBS = {
-    0: ("lint", "selftest", "capability", "gcc", "clang", "sanitize", "guest-smoke"),
+    0: ("lint", "selftest", "capability", "gcc", "clang", "tidy", "sanitize", "guest-smoke"),
     1: (
         "lint",
         "selftest",
         "capability",
         "gcc",
         "clang",
+        "tidy",
         "sanitize",
         "static",
         "rv32",
@@ -227,9 +236,9 @@ STAGE_JOBS = {
 
 
 def run_job(name: str, selection: Sequence[str]) -> list[Result]:
-    if name not in JOBS:
+    job = tidy_job(name) if tidy.PART.fullmatch(name) else JOBS.get(name)
+    if job is None:
         return [Result(test=name, state=State.ERROR, reason="unknown job, or not built yet")]
-    job = JOBS[name]
     missing = [tool for tool in job.tools if shutil.which(tool) is None]
     if missing:
         reason = f"missing tool: {', '.join(missing)}"

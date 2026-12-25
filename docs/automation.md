@@ -130,7 +130,8 @@ storage](https://docs.github.com/en/actions/reference/limits).
 | --- | --- |
 | `lint` | Format, Python, shell and Ansible lint, document links, version table, register header, actions lockfile |
 | `capability`, `selftest` | [Capability tests](toolchain.md#capability-tests), [acceptance checks](#acceptance-checks) |
-| `gcc`, `clang` | Build, L1 to L3. `clang` adds clang-tidy |
+| `gcc`, `clang` | Build, L1 to L3 |
+| `tidy-<n>` | clang-tidy, each job on its share of the files |
 | `sanitize` | L1 to L3 and the change seed set of L4, with ASan and UBSan |
 | `static` | L0, cppcheck, `-fanalyzer`, L6 |
 | `rv32` | Build, [size and stack limits](plan.md#limits-of-the-rv32-image). From stage 7 on, instruction limits and one comparison with the native build |
@@ -142,6 +143,7 @@ storage](https://docs.github.com/en/actions/reference/limits).
 - **AUT-41** The fix of a random failure adds its shrunk replay file to the T1 suites.
 - **AUT-43** `defects-part` runs all core defects and one seventh of the extended ones, so a week covers all.
 - **AUT-44** Each pull request run writes a summary to the job page: tests, coverage change, size, stack and, from stage 7 on, instruction counts. Growth of size, stack or instructions above 2% of the committed `firmware/rv32/baseline.toml` fails. A pull request that raises the baseline states a reason.
+- **AUT-45** Every file that is compiled is checked by exactly one of the jobs `tidy-<n>` in `ci/jobs.txt`. Another job there makes the shares smaller. `ci/run.sh tidy` checks all files.
 - **AUT-42** T2 runs the qualification seed set and new seeds derived from its run number.
 
 `gate` is the only check that blocks a merge. A red T2 or T3 blocks closing a

@@ -1,10 +1,14 @@
 # The jobs of the change tier (T1), one per line. `gate` fails unless each of
-# them succeeded. A step adds its jobs here when it builds them.
+# them succeeded. A step adds its jobs here when it builds them. The files that
+# clang-tidy checks are shared among all jobs `tidy-<n>` of this list.
 lint
 selftest
 capability
 gcc
 clang
+tidy-1
+tidy-2
+tidy-3
 sanitize
 static
 rv32
