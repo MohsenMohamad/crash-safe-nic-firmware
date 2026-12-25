@@ -29,6 +29,9 @@ REPORTS = Path("build/reports")
 PYTEST_VERDICTS = (0, 1)
 CTEST_VERDICTS = (0, 8)
 
+# A job of CI that takes longer has to be made faster (AUT-46).
+SLOW_SECONDS = 8 * 60
+
 # A guest has two emulated CPUs, and a hosted runner has four.
 GUEST_WORKERS = ("-n", "3")
 
@@ -297,6 +300,11 @@ def report(title: str, results: Sequence[Result], seconds: float) -> None:
     for problem in problems:
         print(f"{problem.state} {problem.test}: {problem.reason}")
     notes = [r.note for r in results if r.note]
+    if seconds > SLOW_SECONDS and title in tables.listed_jobs():
+        slow = f"{title} took more than {SLOW_SECONDS // 60} minutes, see AUT-46"
+        notes.append(f"WARNING: {slow}")
+        if "GITHUB_ACTIONS" in os.environ:
+            print(f"::warning::{slow}")
     for note in notes:
         print(note)
     print(line, flush=True)

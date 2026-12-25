@@ -19,6 +19,7 @@ if [[ -z "${NICT_IN_CONTAINER:-}" ]]; then
     docker run --rm --init --network none \
         --user "$(id -u):$(id -g)" --env HOME=/tmp \
         --env NICT_IN_CONTAINER=1 --env NICT_NEEDS --env NICT_SUMMARY=build/summary.md \
+        --env GITHUB_ACTIONS \
         --volume "$PWD:/work" "$image" /work/ci/run.sh "$@" || code=$?
     # Docker reports its own failures as 125 and more.
     ((code <= 2)) || { echo "ERROR: the container ended with code $code" >&2; code=2; }

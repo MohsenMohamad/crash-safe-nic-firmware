@@ -171,6 +171,21 @@ def test_gate_without_any_input_is_an_error(monkeypatch):
     assert exit_code(jobs.run_gate([])) == 2
 
 
+def test_a_slow_job_of_ci_warns(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("NICT_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    # `stage 1` runs all jobs one after the other, so it has no such limit.
+    for title, seconds, warned in (
+        ("gcc", 481, True),
+        ("gcc", 480, False),
+        ("stage 1", 481, False),
+    ):
+        jobs.report(title, [Result(test="one", state=State.PASS)], seconds)
+        printed = capsys.readouterr().out
+        assert (f"::warning::{title} took more than 8 minutes" in printed) == warned
+        assert ("WARNING" in (tmp_path / "summary.md").read_text()) == warned
+
+
 def test_no_result_is_an_error():
     assert exit_code([]) == 2
     assert exit_code([Result(test="one", state=State.PASS)]) == 0
