@@ -26,7 +26,7 @@ project.
 | Clang, clang-tidy, clang-format | 21.1.8 | Second compiler, coverage with MC/DC, fuzzing with libFuzzer, lint | Distribution default. Clang 22 adds nothing needed here |
 | libstdc++ | 15.2.0 | C++ library for both compilers | One library, so both builds behave alike |
 | riscv64-unknown-elf-gcc | 14.2.0 | RV32 firmware | Packaged bare-metal compiler with RV32 support code |
-| CMake, Ninja, CTest | 4.2.3, 1.13.2 | Builds, presets, test discovery | One preset per build variant |
+| CMake, CTest, Ninja | 4.2.3, 4.2.3, 1.13.2 | Builds, presets, test discovery | One preset per build variant |
 | GoogleTest | 1.17.0 | Firmware and model tests | One framework for C and C++, with parameters and XML output |
 | CBMC | 6.6.0 | Bounded check of C functions | Covers all inputs up to a bound |
 | cppcheck | 2.19.0 | Static analysis of C | Independent of both compilers |
@@ -37,6 +37,8 @@ project.
 | pytest, xdist, timeout | 9.0.2, 3.8.0, 2.4.0 | Guest tests | Fixtures match virtual machine lifetimes |
 | Hypothesis | 6.151.5 | Self-tests of the Python mailbox client | Shrinks failing inputs |
 | mypy, ruff | 1.19.1, 0.17.8 | Python types and lint | ruff is not in the archive. It is installed by hash |
+| zizmor | 1.33.1 | Security lint of the workflows | Named by the [standards](standards.md). Not in the archive, installed by hash |
+| gh-actions-lock | 0.5.1 | Writes and checks the actions lockfile | GitHub's own tool. Installed by hash |
 | ansible-core, ansible-lint | 2.20.1, 26.1.1 | Own runner setup | Declarative, needs no agent |
 | ShellCheck, SQLite | 0.11.0, 3.46.1 | Shell lint, results store | No server |
 
@@ -57,7 +59,7 @@ lcov, because `llvm-cov` already reports line and branch coverage.
 | Base image, project image | Digest |
 | Ubuntu packages | Exact version and snapshot date, `apt-get --snapshot` |
 | Guest kernel package | Snapshot date and SHA-256 |
-| ruff | Version and hash in a requirements file |
+| ruff, zizmor, gh-actions-lock | Version and hash |
 | GitHub Actions | Commit, recorded in `.github/workflows/actions.lock` |
 
 `tools/versions.toml` is the only list of versions that programs read. The table
@@ -101,11 +103,13 @@ fails.
 | CAP-09 | pytest, xdist, timeout | One passing test | Unknown marker, empty selection, killed worker, test over its limit |
 | CAP-10 | QEMU | `vhost-user-test-device-pci` lists `vq_size`, `num_vqs`, `config_size`, `virtio-id` | Unknown property refused |
 | CAP-11 | Unicorn | RV32IMC code reaches device callbacks and stops after exactly `n` instructions | Unmapped access gives an error |
-| CAP-12 | Unicorn | Rewritten code executes after `uc_ctl_remove_cache` | The same without that call runs the old code |
+| CAP-12 | Unicorn | Code that a device access rewrites executes after `uc_ctl_remove_cache` | The same without that call runs the old code |
 | CAP-13 | Guest image | Boots, loads `virtio_net`, answers the agent | Image without the agent ends as ERROR at the boot deadline |
 | CAP-14 | Hypothesis, mypy, ruff, ShellCheck, clang-format | Clean sample | One planted fault each |
 | CAP-15 | Ansible | Second run of a sample role reports `changed=0` | An append task reports a change |
 | CAP-17 | libFuzzer | Runs a harness for a fixed number of inputs | A planted fault behind a two-byte comparison |
+| CAP-18 | zizmor | A minimal workflow | A pull request title expanded inside a script |
+| CAP-19 | gh-actions-lock | The lockfile of this repository | An action version that is not in the lockfile |
 | CAP-16 | SQLite | Valid row stored in a STRICT table | Text in an integer column refused |
 
 Known limits, which these tests check again:
@@ -117,6 +121,8 @@ Known limits, which these tests check again:
 | AddressSanitizer | Silent on an overflow inside one structure | UBSan always runs with it |
 | CBMC | C11 by default. In 6.6.0 its compiler wrapper `goto-cc` rejects C23 attributes | Run `cbmc --c23` on source files |
 | Unicorn | Accepts misaligned RAM access. Has no interrupt model | `-mstrict-align`. No claim about interrupts |
+| Unicorn | Stale code is executed only within one run. Every new run translates again | CAP-12 rewrites the code during a run |
+| pytest | Version 9 ignores `--strict-markers` in `addopts` and only warns | `strict_markers = true` in `pyproject.toml` |
 
 ## Firmware language: C23
 
@@ -180,6 +186,7 @@ subinterpreters, template strings, `compression.zstd`.
 | `-Wall -Wextra -Werror` | All | A warning is a failure |
 | `-Wconversion -Wshadow` | All | Lost bits, hidden names |
 | `-Wsign-conversion -Wundef -Wvla -Wmissing-prototypes -Wswitch-enum -Wcast-align` | Firmware | Subset rules above, missing enum cases |
+| `-Wimplicit-fallthrough` | Firmware | Unmarked cases do not compile. Clang does not include it in `-Wextra` |
 | `-Wsuggest-override -Wnon-virtual-dtor` | C++ | Interface mistakes |
 | `-ffreestanding` | Firmware | No hosted library assumed |
 | `-march=rv32imc_zicsr -mabi=ilp32 -mstrict-align` | RV32 | Target CPU, no misaligned access |
