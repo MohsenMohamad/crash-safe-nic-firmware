@@ -145,6 +145,7 @@ storage](https://docs.github.com/en/actions/reference/limits).
 - **AUT-44** Each pull request run writes a summary to the job page: tests, coverage change, size, stack and, from stage 7 on, instruction counts. Growth of size, stack or instructions above 2% of the committed `firmware/rv32/baseline.toml` fails. A pull request that raises the baseline states a reason.
 - **AUT-45** Every file that is compiled is checked by exactly one of the jobs `tidy-<n>` in `ci/jobs.txt`. Another job there makes the shares smaller. `ci/run.sh tidy` checks all files.
 - **AUT-46** A T1 job that takes more than 8 minutes shows a warning on its page, and is made faster before the next stage starts. Hosted machines differ by a factor of almost two, so a job of 8 minutes can already use up the budget.
+- **AUT-47** A job `tidy-<n>` leaves out a file that passed before, unless its source, a header, the command, the rules or the image has changed. `main` never uses a result from a pull request, because GitHub [keeps their caches apart](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching). The daily run and `ci/run.sh tidy` check every file.
 - **AUT-42** T2 runs the qualification seed set and new seeds derived from its run number.
 
 `gate` is the only check that blocks a merge. A red T2 or T3 blocks closing a

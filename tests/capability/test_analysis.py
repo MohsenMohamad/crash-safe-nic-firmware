@@ -1,5 +1,6 @@
-"""CAP-05, CAP-06, CAP-14, CAP-18 and CAP-19."""
+"""CAP-05, CAP-06, CAP-14, CAP-18, CAP-19 and CAP-22."""
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -116,6 +117,38 @@ def test_cap_06_static_analysis(tool, tmp_path, analyzer):
         planted = tool(*command)
         assert planted.returncode != 0, fault
         assert re.search(reasons[fault], planted.stdout), planted.stdout
+
+
+def test_cap_22_ctcache(tool, tmp_path):
+    """The real clang-tidy leaves a line in a file each time it checks."""
+    counter = tmp_path / "clang-tidy"
+    counter.write_text(
+        '#!/bin/sh\ncase "$*" in *--dump-config*) ;; *) echo >> checked ;; esac\n'
+        'exec clang-tidy-21 "$@"\n'
+    )
+    counter.chmod(0o755)
+    settings = {"KEEP_COMMENTS": "1", "HASH_INCLUDED_FILES": "1", "DIR": str(tmp_path / "cache")}
+    env = os.environ | {f"CTCACHE_{name}": value for name, value in settings.items()}
+    check = "--config={Checks: '-*,bugprone-macro-parentheses', WarningsAsErrors: '*', "
+    check += "HeaderFilterRegex: '.*'}"
+    command = ["clang-tidy-cache", counter, check, "sample.c", "--", "clang-21", "-c", "sample.c"]
+    command += ["-o", "sample.o"]
+    macro = "#define TWICE(x) x * 2"
+    for faulty in ("sample.c", "sample.h"):
+        (tmp_path / "sample.h").write_text("#pragma once\n")
+        (tmp_path / "sample.c").write_text('#include "sample.h"\n')
+        with (tmp_path / faulty).open("a") as file:
+            file.write(f"{macro} // NOLINT\n")
+        (tmp_path / "checked").write_text("")
+        for _ in range(2):
+            clean = tool(*command, env=env)
+            assert clean.returncode == 0, clean.stdout
+        assert (tmp_path / "checked").read_text() == "\n"
+        text = (tmp_path / faulty).read_text()
+        (tmp_path / faulty).write_text(text.replace(" // NOLINT", ""))
+        planted = tool(*command, env=env)
+        assert planted.returncode != 0
+        assert "[bugprone-macro-parentheses" in planted.stdout
 
 
 # Tool, file name, command, clean text, planted text, expected reason.

@@ -29,6 +29,7 @@ project.
 | CMake, CTest, Ninja | 4.2.3, 4.2.3, 1.13.2 | Builds, presets, test discovery | One preset per build variant |
 | GoogleTest | 1.17.0 | Firmware and model tests | One framework for C and C++, with parameters and XML output |
 | CBMC | 6.6.0 | Bounded check of C functions | Covers all inputs up to a bound |
+| ctcache | c56963d2ae8f | Results of clang-tidy for files that did not change | The version is the start of its SHA-256. Release 1.2.0 cannot hash comments in macros, so a later commit is installed by hash |
 | cppcheck | 2.19.0 | Static analysis of C | Independent of both compilers |
 | Unicorn | 2.1.4 | Executes the RV32 firmware | A library, so the model controls every device access |
 | QEMU | 10.2.1 | Runs the Linux guest | Its generic vhost-user device has a `vq_size` setting. The Linux driver needs it |
@@ -60,7 +61,7 @@ lcov, because `llvm-cov` already reports line and branch coverage.
 | Project image | Hash of its inputs, which is its tag |
 | Ubuntu packages | Exact version and snapshot date, `apt-get --snapshot` |
 | Guest kernel package | Snapshot date and SHA-256 |
-| ruff, zizmor, gh-actions-lock | Version and hash |
+| ruff, zizmor, gh-actions-lock, ctcache | Version and hash |
 | GitHub Actions | Commit, recorded in `.github/workflows/actions.lock` |
 
 `tools/versions.toml` is the only list of versions that programs read. The table
@@ -100,6 +101,7 @@ fails.
 | CAP-04 | Sanitizers | Clean program exits 0 | Heap overflow, and an array overflow inside one structure |
 | CAP-05 | CBMC | Correct length check verified for all 32-bit counts | Same check with a 32-bit wrap, and a loop beyond its bound |
 | CAP-06 | cppcheck, `-fanalyzer`, clang-tidy | C23 sample accepted | Out-of-bounds index, null dereference, returned stack address, one each |
+| CAP-22 | ctcache | A file that passed is not checked again | A `NOLINT` comment that is removed, in the file or in a header |
 | CAP-07 | `llvm-cov` | Counts are not zero | A branch and an MC/DC condition known to be missed are reported missed |
 | CAP-08 | CTest, GoogleTest | One passing test | Failing test, empty selection |
 | CAP-09 | pytest, xdist, timeout | One passing test | Unknown marker, empty selection, killed worker, test over its limit |
@@ -124,6 +126,7 @@ Known limits, which these tests check again:
 | CTest, pytest | A run with only skipped tests exits 0 | The job runner counts executed tests, see [automation](automation.md#results) |
 | AddressSanitizer | Silent on an overflow inside one structure | UBSan always runs with it |
 | CBMC | C11 by default. In 6.6.0 its compiler wrapper `goto-cc` rejects C23 attributes | Run `cbmc --c23` on source files |
+| ctcache | By default it does not notice a removed `NOLINT`. It never notices another clang-tidy | `tools/nict/tidy.py` turns on both settings for comments and `ci/run.sh` keeps one cache for each image |
 | Unicorn | Accepts misaligned RAM access. Has no interrupt model | `-mstrict-align`. No claim about interrupts |
 | Unicorn | `wfi` ends a run with the program counter behind it | The runner takes this as the wait of the loop and continues there |
 | Unicorn | Stale code is executed only within one run. Every new run translates again | CAP-12 rewrites the code during a run |

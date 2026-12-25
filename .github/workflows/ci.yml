@@ -58,6 +58,14 @@ jobs:
           fail-on-cache-miss: true
       - &load
         run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
+      # What clang-tidy accepted before (AUT-47). GitHub keeps what a pull request saves
+      # away from main. The daily run restores nothing, and saves what it finds.
+      - if: startsWith(github.job, 'tidy-')
+        uses: actions/cache@v6.1.0
+        with:
+          path: build/cache
+          key: ${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ github.event_name != 'schedule' && format('{0}-', github.job) || '' }}
       - run: ci/run.sh "$GITHUB_JOB"
       - if: always()
         run: cat build/summary.md >> "$GITHUB_STEP_SUMMARY"

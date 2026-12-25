@@ -152,7 +152,7 @@ def run_gate(_: Sequence[str]) -> list[Result]:
 def tidy_job(name: str) -> Job:
     return Job(
         run=lambda _: tidy.run_tidy(name, run_steps),
-        tools=("cmake", "ninja", "clang-21", "clang++-21", "clang-tidy-21"),
+        tools=("cmake", "ninja", "clang-21", "clang++-21", "clang-tidy-21", "clang-tidy-cache"),
     )
 
 
