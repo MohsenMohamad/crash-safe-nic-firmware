@@ -17,3 +17,5 @@ end. A decision that replaces an old one names it.
 | 10 | 2026-12-25 | libFuzzer is used | CBMC is bounded, and the random host is not guided by coverage | CBMC and random tests only |
 | 11 | 2026-12-25 | `-Wimplicit-fallthrough` is set for all C compilers | Clang accepts an unmarked fall-through with `-Wall -Wextra`. The capability test of the C subset showed it | Rely on GCC alone |
 | 12 | 2026-12-25 | ruff, zizmor and gh-actions-lock are pinned by hash in `tools/versions.toml` | One list of versions, as the toolchain requires | A separate requirements file, which could differ |
+| 13 | 2026-12-25 | A driver reload is an unbind and a bind in sysfs, and the guest image has no modules | `CONFIG_VIRTIO_NET=y` in the pinned Ubuntu kernel, so there is no module to remove | Another guest kernel. It would not be the stock one |
+| 14 | 2026-12-25 | dash is the shell of the guest | The shell of BusyBox prefers its own small `ip` over the installed one | Full paths in every test |

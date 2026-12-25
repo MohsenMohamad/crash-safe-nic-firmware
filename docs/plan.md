@@ -42,7 +42,7 @@ A check that is missing, skipped or timed out leaves the gate open.
 | Step | Content |
 | --- | --- |
 | 0a | Container, build presets, one unit test, CI with `lint`, `gcc` and `clang` |
-| 0b | Guest image. `tools/guest/build.sh` packs the pinned kernel, its needed modules, BusyBox, `ip`, `ethtool` and a serial agent into an initramfs. The agent runs one command at a time and returns output and exit code |
+| 0b | Guest image. `tools/guest/build.sh` packs the pinned kernel, BusyBox, dash, `ip`, `ethtool` and a serial agent into an initramfs. It needs no module, because this kernel has `virtio_net` built in. The agent has its own serial line, runs one command at a time and returns output and exit code |
 | 0c | Device process with fixed answers and no firmware. It answers ARP and ping as 10.0.0.2. The guest is 10.0.0.1/24 |
 
 The vhost-user protocol is written in the project, because only the messages of
@@ -53,13 +53,18 @@ without hardware virtualization:
 qemu-system-x86_64 -M q35,memory-backend=m -m 512 -accel tcg -cpu max -smp 2
   -object memory-backend-memfd,id=m,size=512M,share=on
   -kernel vmlinuz -initrd guest.img -append "console=ttyS0 panic=-1"
-  -nographic -no-reboot -nic none -chardev socket,id=c,path=nic.sock
+  -display none -monitor none -no-reboot -nic none -serial file:console.log
+  -chardev socket,id=agent,fd=N -serial chardev:agent
+  -chardev socket,id=c,path=nic.sock
   -device vhost-user-test-device-pci,chardev=c,virtio-id=1,num_vqs=9,vq_size=256,config_size=24
 ```
 
-Gate: the guest loads `virtio_net`, 100 of 100 pings pass, `ip link set address`
-arrives as command 1/1, and traffic works after a driver reload. The capability
-tests of the installed tools pass, including their negative cases.
+Gate: the stock `virtio_net` driver binds to the device, 100 of 100 pings pass,
+`ip link set address` arrives as command 1/1, and traffic works after a driver
+reload. The capability tests of the installed tools pass, including their
+negative cases. *Reload* means unbind and bind in sysfs here and in later stages,
+because a built-in driver cannot be removed. Both run the driver's own remove and
+probe functions, as removing and inserting a module does.
 
 If this gate fails, the project stops and the host interface is redesigned.
 

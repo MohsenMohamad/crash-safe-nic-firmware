@@ -1,6 +1,7 @@
 """The checks of the lint job that are written in this project."""
 
 import pytest
+
 from nict import tables
 from nict.lint import broken_links, version_differences, workflow_problems
 from nict.results import InfrastructureError

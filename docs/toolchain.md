@@ -104,7 +104,7 @@ fails.
 | CAP-10 | QEMU | `vhost-user-test-device-pci` lists `vq_size`, `num_vqs`, `config_size`, `virtio-id` | Unknown property refused |
 | CAP-11 | Unicorn | RV32IMC code reaches device callbacks and stops after exactly `n` instructions | Unmapped access gives an error |
 | CAP-12 | Unicorn | Code that a device access rewrites executes after `uc_ctl_remove_cache` | The same without that call runs the old code |
-| CAP-13 | Guest image | Boots, loads `virtio_net`, answers the agent | Image without the agent ends as ERROR at the boot deadline |
+| CAP-13 | Guest image | Boots, binds `virtio_net`, answers the agent | Image without the agent ends as ERROR at the boot deadline |
 | CAP-14 | Hypothesis, mypy, ruff, ShellCheck, clang-format | Clean sample | One planted fault each |
 | CAP-15 | Ansible | Second run of a sample role reports `changed=0` | An append task reports a change |
 | CAP-17 | libFuzzer | Runs a harness for a fixed number of inputs | A planted fault behind a two-byte comparison |

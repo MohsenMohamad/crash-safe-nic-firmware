@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import pytest
+
 from nict import jobs, tables
 from nict.results import InfrastructureError, Result, State, exit_code, job_verdicts, pytest_id
 
