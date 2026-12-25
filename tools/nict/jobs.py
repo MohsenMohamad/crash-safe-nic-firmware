@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,6 +28,9 @@ REPORTS = Path("build/reports")
 # pytest: 0 all passed, 1 some failed. CTest: 0 all passed, 8 some failed.
 PYTEST_VERDICTS = (0, 1)
 CTEST_VERDICTS = (0, 8)
+
+# A guest has two emulated CPUs, and a hosted runner has four.
+GUEST_WORKERS = ("-n", "3")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -96,16 +99,43 @@ def check(name: str, command: Sequence[str]) -> Result:
     return Result(test=name, state=State.FAIL, reason=f"exit code {finished.returncode}")
 
 
-def build_and_test(preset: str, selection: Sequence[str]) -> list[Result]:
+def run_steps(steps: Mapping[str, Sequence[str]]) -> list[Result]:
+    """Runs one after the other and stops at the first failure."""
     results = []
-    for step, command in (
-        ("configure", ["cmake", "--preset", preset]),
-        ("build", ["cmake", "--build", "--preset", preset]),
-    ):
-        results.append(check(f"{preset}: {step}", command))
+    for step, command in steps.items():
+        results.append(check(step, command))
         if results[-1].state is not State.PASS:
-            return results
+            break
+    return results
+
+
+def build_and_test(preset: str, selection: Sequence[str]) -> list[Result]:
+    results = run_steps(
+        {
+            f"{preset}: configure": ["cmake", "--preset", preset],
+            f"{preset}: build": ["cmake", "--build", "--preset", preset],
+        }
+    )
+    if results[-1].state is not State.PASS:
+        return results
     return results + run_ctest(preset, selection)
+
+
+def run_guest_tests(name: str, arguments: Sequence[str]) -> list[Result]:
+    """Builds the device process and the guest image for tests that boot Linux."""
+    build = ["cmake", "--build", "--preset", "gcc", "--target", "fixed_device"]
+    results = run_steps(
+        {
+            "device: configure": ["cmake", "--preset", "gcc"],
+            "device: build": build,
+            "guest image: build": ["tools/guest/build.sh", "build/guest"],
+        }
+    )
+    if results[-1].state is not State.PASS:
+        return results
+    # A failed test leaves its directory as evidence, a passed one leaves nothing.
+    evidence = [f"--basetemp={REPORTS}/{name}", "-o", "tmp_path_retention_policy=failed"]
+    return results + run_pytest(name, [*GUEST_WORKERS, *evidence, *arguments])
 
 
 def run_gate(_: Sequence[str]) -> list[Result]:
@@ -127,8 +157,8 @@ JOBS = {
         ),
     ),
     "selftest": Job(
-        run=lambda selection: run_pytest("selftest", ["tests/selftest", *selection]),
-        tools=("cmake", "ctest", "ninja", "g++-15"),
+        run=lambda selection: run_guest_tests("selftest", ["tests/selftest", *selection]),
+        tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15", "git", "qemu-system-x86_64"),
     ),
     "capability": Job(
         run=lambda selection: run_pytest(
@@ -144,6 +174,14 @@ JOBS = {
     "clang": Job(
         run=lambda selection: build_and_test("clang", selection),
         tools=("cmake", "ctest", "ninja", "clang-21", "clang++-21", "clang-tidy-21"),
+    ),
+    "sanitize": Job(
+        run=lambda selection: build_and_test("sanitize", selection),
+        tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"),
+    ),
+    "guest-smoke": Job(
+        run=lambda selection: run_guest_tests("guest-smoke", selection or ["tests/guest"]),
+        tools=("cmake", "ninja", "gcc-15", "g++-15", "qemu-system-x86_64"),
     ),
     "gate": Job(run=run_gate, tools=()),
 }

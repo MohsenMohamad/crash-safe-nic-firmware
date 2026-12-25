@@ -5,6 +5,7 @@
 #   tools/guest/build.sh <directory>    writes vmlinuz and guest.img
 set -euo pipefail
 source_directory=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$1"
 output=$(cd "$1" && pwd)
 packages=/opt/guest
 
