@@ -311,8 +311,8 @@ then look like a run without a trigger.
 | F-49 | W-CTL-22 without NOTF_COAL | CHK-ACK, HIF-02: CC_DONE with OK for ERR | W-CTL-25 |
 | F-50 | W-CTL-06 | CHK-BANK, CTL-12: RX_MODE `0x4` for `0x8` | MT(0, 32) |
 | F-51 | W-CTL-11, DEL 34 | CHK-ACK, CTL-15: CC_DONE with ERR for OK | W-CTL-39, DEL 33 |
-| F-52 | W-CTL-12 | CHK-HOST, CTL-14: `config_read` with bytes 0 to 3 of A and 4 to 5 of D | Address `02 11 22 33 00 01` |
-| F-53 | W-CTL-25 | CHK-BANK, COA-04: `0x070` is 0 for 7 | PAIRS 4 |
+| F-52 | W-CTL-12 | CHK-HOST, CTL-14: `config_read` with bytes 0 to 3 of A and 4 to 5 of D | W-CTL-12 neighbor, ERR |
+| F-53 | W-CTL-25 | CHK-BANK, COA-04: CC_DONE of COAL_TX_SET, `0x078` of virtqueue 3 is 0 for 9 | PAIRS 4 |
 | F-59 | W-CTL-08 | CHK-LOOP, LOP-04: access 257 of the pass | W-CTL-01 |
 | F-79 | W-CTL-06 | CHK-REG, address map: write to `0x40001580` | MT(0, 32) |
 | F-81 | W-SET-22 | CHK-REG, TBL-03: TBL_CTL := 1 while held | W-SET-22 neighbor |
@@ -327,10 +327,10 @@ then look like a run without a trigger.
 | F-117 | W-SET-24, step 5 | CHK-WINDOW, CCX-01: second read of `0x40010000` | W-SET-21 |
 | F-118 | W-SET-23 | CHK-ACK, CCX-06: CC_DONE while TBL_OLDEST is `0xFFFFFFFF` | TBL_GEN 6 |
 | F-119 | W-CPU-20, `0x20110104` | CHK-RESTART, start step 1: the first write other than FW_STATE := 2 | `0x20100104` |
-| F-120 | W-CTL-35, `00 00 00` | CHK-BANK, CTL-01: RX_MODE 0 for `0xE` | W-CTL-10 |
+| F-120 | W-CTL-35, `00 00 01` | CHK-BANK, CTL-01: RX_MODE `0x1` for `0xD` | W-CTL-10 |
 | M-08 | W-SET-11, promiscuous | CHK-CLASS, RXC-01: `0x105` for 0 | D with tag 7 |
 | M-09 | W-SET-21 | CHK-CLASS, RXC-01: pair 0 for 3 | The same table again |
-| M-27 | F2 with R | CHK-CLASS, RXC-01: index 104, pair 0 for 2 | F3 |
+| M-27 | W-CTL-19, F1 | CHK-CLASS, RXC-01: index 50, pair 2 for 0 | F3 |
 | M-28 | W-CTL-20, F4 with types `0x3F` | CHK-CLASS, RXC-01: pair 1 for 2 | F2 |
 | M-40 | W-SET-02 | CHK-REG, BEH-01: access after a `classify_begin` of the same time | 50 ns earlier |
 | M-43 | W-CTL-28 (a) | CHK-CLASS, RXC-01: pair 0 for 3 | F3 as TCP |
@@ -343,6 +343,9 @@ then look like a run without a trigger.
 | M-73 | W-SET-28 | CHK-REG, DEV-04: no `pending` of FATAL after the second bit | The first bit |
 | M-74 | W-CTL-37, byte 14 `55` | CHK-CLASS, RXC-01: pair 3 for 1 | `45` |
 | R-01 | W-CTL-16 neighbor, entry 4 | CHK-ACK, CTL-20, on clean firmware: CC_DONE with ERR where the reference expects OK | Entry 3 |
+
+F-52 has no neighbor with a command that gets OK: its two COMMITs raise TBL_GEN by 2, and
+CHK-BANK finds that for every address.
 
 F-05 and F-01 commit before they answer. CHK-ACK judges CC_DONE first, and CHK-BANK is
 silent at an entry that CHK-ACK has rejected.
