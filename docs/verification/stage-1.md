@@ -177,13 +177,15 @@ what a row expects.
 ## Defects
 
 The *change* is what qualification builds. The *entry* is the first one at which
-the check must fail.
+the check must fail. The rule before it is the one that the check reports. The
+[table](detectors.md#firmware-defects) of all defects names the rules that the
+change breaks.
 
 | ID | Change | Test and trigger | Check, rule and entry | Neighbor |
 | --- | --- | --- | --- | --- |
 | F-11 | The LINK handler reads LINK_STATE and LINK_RATE, then clears the bit | W-RAC-12 LINK, change after the clear | CHK-LOOP, DEV-05: the clear of run 8 | W-RAC-12 MBOX, judged after the clear start |
 | F-36 | The age of the sweep is not compared | W-LOP-07, loss | CHK-TIME, LOP-06: first feed at age 50,000 µs or more | W-LOP-07 without the loss |
-| F-37 | A rotating run serves the pending event with the highest number | W-LOP-02 three | CHK-LOOP, LOP-02: the clear of run 16, MBOX for QUEUE | W-LOP-02, only QUEUE |
+| F-37 | A rotating run serves the pending event with the lowest number, as every other run does | W-LOP-02 three | CHK-LOOP, LOP-02: the clear of run 32, QUEUE for TIMER | W-LOP-02, only QUEUE |
 | F-44 | The time of the last feed is a file-scope variable of `core` | W-FWK-01 | CHK-BUILD, FWK-01: a second writable object | A constant table |
 | F-45 | The sweep reads QUEUE_PENDING before Q_STATE and Q_HOST | W-LOP-11, queue 3 enabled right before the sweep reads its Q_HOST | CHK-LOOP, LOP-05: the end of the sweep pass, or QUEUE_PENDING := `0x1FF` for `0x008` in the next one | A sweep without a change |
 | F-73 | TIMER comes before TABLE in the priority | W-LOP-01, both pending after the start | CHK-LOOP, LOP-01: the clear of run 5, TIMER for TABLE | L1 only: one of the two pending |
@@ -192,11 +194,17 @@ the check must fail.
 | F-105 | The sweep reads LINK_STATE and LINK_RATE and ignores them | W-LOP-14 LINK, loss | CHK-TIME with CHK-LOOP [masked](detectors.md#qualification-rules), LOP-05: first entry more than 15 ms after the loss | W-LOP-14 MBOX |
 | F-106 | FW_STATE := 1 comes before FEAT_OFFER | W-CPU-17, power-on | CHK-HOST, HIF-01: the write to FW_STATE | W-CPU-17, judged from the second start |
 | F-109 | `trace` calls a function of `health` | W-FWK-04 | CHK-BUILD, FWK-04: the call or its include | `health` calls `trace` |
-| M-35 | A clear also removes a bit that was set after it at the same time | W-RAC-12 LINK, change after the clear | CHK-REG, DEV-04: the next read of EV_PENDING, `0x00` for `0x80` | W-RAC-12 (b), one access later |
+| M-35 | A clear also removes a bit that was set after it at the same time | W-RAC-12 LINK, change after the clear | CHK-REG, register contents: the next read of EV_PENDING, `0x00` for `0x80` | W-RAC-12 (b), one access later |
 
 *Judged after* a point means that the neighbor reports only what happens behind it.
 The part before it contains the trigger of the defect itself, and the row next to
 it judges that part.
+
+F-37 does not show in run 16. The first rotating run after a start goes on behind
+LINK, and of QUEUE, TIMER and MBOX this is QUEUE, which also has the lowest number.
+Run 32 goes on behind QUEUE and serves TIMER. A run that serves the highest number
+would show in run 16, but that is another defect: TIMER and MBOX would not both
+starve.
 
 F-105 needs the mask, because a level that differs already obliges the sweep
 (LOP-05). CHK-LOOP knows it at the end of that pass, long before the 15 ms end.

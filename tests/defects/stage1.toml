@@ -29,7 +29,7 @@ trigger = "W_LOP_02.QueueTimerAndMbox"
 neighbor = "W_LOP_02.NeighborOnlyQueue"
 check = "CHK-LOOP"
 rule = "LOP-02"
-field = "event served in run 16"
+field = "event served in run 32"
 
 [F-44]
 trigger = "W-FWK-01"
