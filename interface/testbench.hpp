@@ -22,7 +22,8 @@ struct PowerOn {
     std::uint64_t retained_seed = 0;                ///< Contents of the retained RAM.
     std::uint8_t state_fill = 0xA5;  ///< Overwrites the state structure before each CPU start.
     /// Replaces HW_CAPS as it is read. The device keeps the sizes of its profile.
-    /// Not together with interface_version.
+    /// Not together with interface_version: that is recorded as a fault right behind the
+    /// first cpu_start.
     std::optional<std::uint32_t> hw_caps = std::nullopt;
     std::uint32_t tbl_gen = 0;  ///< First value of TBL_GEN.
     std::uint32_t cc_seq = 0;   ///< First value of CC_SEQ. The first command gets the next one.
@@ -30,7 +31,8 @@ struct PowerOn {
 
 /// What the host, the link and the fault injection do. Each call acts at once.
 /// A call that changes a level sets the event bit by DEV-04. An impossible call,
-/// such as a queue that does not exist, is recorded as a fault.
+/// such as a queue that does not exist, is recorded as a fault and changes nothing
+/// else. So a refused frame gets no number. What such a call returns has no meaning.
 ///
 /// receive, read_config and active_word belong to stage 2. They have a body so that a
 /// device model of stage 1 still compiles, and end the program there.
