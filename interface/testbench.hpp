@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <span>
@@ -20,11 +21,19 @@ struct PowerOn {
     std::optional<std::uint8_t> interface_version;  ///< Replaces the version in HW_CAPS.
     std::uint64_t retained_seed = 0;                ///< Contents of the retained RAM.
     std::uint8_t state_fill = 0xA5;  ///< Overwrites the state structure before each CPU start.
+    /// Replaces HW_CAPS as it is read. The device keeps the sizes of its profile.
+    /// Not together with interface_version.
+    std::optional<std::uint32_t> hw_caps = std::nullopt;
+    std::uint32_t tbl_gen = 0;  ///< First value of TBL_GEN.
+    std::uint32_t cc_seq = 0;   ///< First value of CC_SEQ. The first command gets the next one.
 };
 
 /// What the host, the link and the fault injection do. Each call acts at once.
 /// A call that changes a level sets the event bit by DEV-04. An impossible call,
 /// such as a queue that does not exist, is recorded as a fault.
+///
+/// receive, read_config and active_word belong to stage 2. They have a body so that a
+/// device model of stage 1 still compiles, and end the program there.
 class Stimulus {
   public:
     Stimulus() = default;
@@ -40,7 +49,7 @@ class Stimulus {
     /// specification promises nothing. The device accepts it all the same.
     virtual void set_link(bool up, std::uint32_t rate_kbit) = 0;
     virtual void set_host_enable(std::uint32_t queue, bool enabled) = 0;
-    /// Impossible while a reset is requested.
+    /// Impossible while a reset is requested or DRIVER_OK is set.
     virtual void set_driver_ok(std::uint64_t negotiated_features) = 0;
     virtual void request_reset() = 0;
     /// Fills the control command slot, which must be empty: class, command, data.
@@ -49,7 +58,29 @@ class Stimulus {
     /// Fills the mailbox request slot, which must be empty. 20 to 256 bytes.
     virtual void post_request(std::span<const std::uint8_t> bytes) = 0;
 
-    /// Injection. As long as it is on, TBL_OLDEST reads one less than TBL_GEN.
+    /// A frame of up to 65,535 bytes arrives at `arrival_ns`, which is not in the past.
+    /// Classification starts then and ends `classify_ns` later, 0 included. Returns the
+    /// number of the frame. Frames count from 0 in the order of the calls. Frames that
+    /// arrive at one time start in this order, and frames that end at one time end in it.
+    /// A start and an end at one time follow BEH-01, so with 0 both come after the
+    /// firmware access.
+    virtual std::uint64_t receive(std::span<const std::uint8_t> /*bytes*/,
+                                  std::uint64_t /*arrival_ns*/, std::uint64_t /*classify_ns*/) {
+        std::abort();
+    }
+    /// The host reads the configuration space, 24 bytes at one instant. The record gets
+    /// six `config_read` entries, the lowest offset first.
+    virtual void read_config() { std::abort(); }
+    /// A word of the active settings bank, by its offset in interface/settings.h. It
+    /// takes no time and leaves no entry.
+    [[nodiscard]] virtual std::uint32_t active_word(std::uint32_t /*offset*/) const {
+        std::abort();
+    }
+
+    /// Injection. As long as it is on, TBL_OLDEST reads one less than the oldest
+    /// generation that a frame holds, or than TBL_GEN if none does. Impossible to
+    /// switch on while a transaction is open. A real device gets there only by COMMIT,
+    /// so a test does not switch it on between a read of TBL_OLDEST and BEGIN.
     virtual void hold_old_generation(bool on) = 0;
     /// Injection. Sets bits of ERR_STICKY.
     virtual void set_misuse(std::uint32_t bits) = 0;
@@ -76,12 +107,13 @@ struct Access {
 
 /// Is asked around every firmware access, so that a test can place an event
 /// between any two. For an access at time t the order is:
-///  1. Everything that is due up to t, by BEH-01.
+///  1. Everything that is due up to t, by BEH-01, except frames that arrive at t.
 ///  2. before(). A CPU restart here means that the access does not happen.
 ///  3. The access takes effect.
 ///  4. after(), still at time t. A CPU restart here follows the access. It is
 ///     also called for a write that restarts the CPU itself.
-///  5. Time moves to t + 100 ns, also if the CPU has restarted.
+///  5. Frames that arrive at t, also those sent in before() or after().
+///  6. Time moves to t + 100 ns, also if the CPU has restarted.
 /// A test therefore writes `[x → y]` as after(x) or as before(y).
 class Scheduler {
   public:

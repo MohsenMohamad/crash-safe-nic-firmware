@@ -23,7 +23,7 @@ in Linux 6.8 or QEMU 10.2. Sources are in [references](references.md).
 | 60 | RSS | RSS_CONFIG |
 
 - **HIF-01** (D) The device offers exactly these features.
-- **HIF-02** (D) A command whose feature was not negotiated returns ERR and changes nothing.
+- **HIF-02** (D) A command whose feature is not in FEAT_DRIVER returns ERR and changes nothing.
 - **HIF-03** (D) A driver that leaves out any of VERSION_1, CTRL_VQ and MQ is unsupported: the firmware starts no queue and reports a FEATURES event.
 
 HIF-03 exists because virtio moves the control queue to index 2 when neither MQ
@@ -114,13 +114,16 @@ Everything else returns ERR.
 - **CTL-17** (V) Once the status byte of VQ_PAIRS_SET is visible, no frame enters an RX queue pair at or above the new count until a later command allows it.
 - **CTL-18** (D) Arithmetic on host-supplied counts cannot wrap.
 
+The filter lists are stored in the order of the command, duplicates included. An
+entry may be any address, also zero or one of the other kind.
+
 Overflow returns OK because Linux only logs ERR and would then lose traffic (L).
 
 ### RSS_CONFIG
 
 | Offset | Field | Valid when |
 | ---: | --- | --- |
-| 0 | `hash_types` u32 | Subset of `0x3F` |
+| 0 | `hash_types` u32 | Subset of `0x3F`. Bits 0 to 5: IPv4, TCPv4, UDPv4, IPv6, TCPv6, UDPv6 |
 | 4 | `indirection_table_mask` u16 | `T` − 1, where `T` is a power of two from 1 to 128 |
 | 6 | `unclassified_queue` u16 | Less than `P` |
 | 8 | `table[T]` u16 each | Every entry less than `P` |
@@ -169,11 +172,29 @@ Steps run in order. The first rejection decides.
 2. Promiscuous mode accepts everything and skips step 5.
 3. Unicast is accepted if it equals the MAC address or a unicast entry, or in unicast overflow mode.
 4. Multicast is accepted if it equals a multicast entry, or in all-multicast or multicast overflow mode.
-5. If CTRL_VLAN was negotiated and the frame carries an 802.1Q tag (type `0x8100`), its identifier must be in the filter. Untagged frames pass. A frame shorter than 18 bytes counts as untagged.
+5. If CTRL_VLAN was negotiated and the frame carries an 802.1Q tag (type `0x8100`), its identifier, the low 12 bits of the two bytes behind the type, must be in the filter. Untagged frames pass. A frame shorter than 18 bytes counts as untagged.
 6. With RSS on, the queue pair comes from RSS. With RSS off and `n` pairs it is `H mod n`, where `H` is the Toeplitz hash with the Microsoft example key and all six hash types enabled. A frame without a hash type goes to pair 0.
 
 - **RXC-01** (D) Classification follows exactly these steps.
-- **RXC-02** (D) A frame uses the settings generation that is active when its classification starts.
+- **RXC-02** (D) A frame uses the settings generation that is active when its classification starts. The link state and FEAT_DRIVER count at the same moment.
+
+A frame has these hash types. The [length and link](behavior.md#packet-accounting)
+tests come before, so it has 14 to 1,518 bytes here.
+
+| Type | The frame has it if |
+| --- | --- |
+| IPv4 | The type field is `0x0800`. At least 20 bytes follow, the version is 4, the header length is 20 or more, the total length is not below it, and the frame holds the complete header |
+| IPv6 | The type field is `0x86DD`. At least 40 bytes follow, and the version is 6 |
+| TCP, UDP | It has an IP type, the protocol field is 6 or 17, it is no fragment, and the packet holds the 4 bytes of the ports |
+
+The type field is the one behind the tag if there is a tag. A second tag is not
+looked past, so such a frame has no type. For IPv6 the protocol field is `next
+header` of the fixed header. A packet ends at the end of the frame or where its
+length field says, whichever is first. A fragment has the more-fragments bit or an
+offset other than 0. Checksums are not examined.
+
+The hash input is source address, destination address, source port and destination
+port, as they stand in the packet. An IP type uses the addresses only.
 
 Virtio requires steering by flow when several pairs are enabled without RSS, and
 leaves the method open (V). It recommends that a flow follows its last transmit

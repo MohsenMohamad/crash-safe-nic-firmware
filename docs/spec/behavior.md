@@ -92,7 +92,7 @@ The frame check sequence is outside this contract.
 
 ## Time and order
 
-- **BEH-01** Events with the same virtual timestamp are applied in this order: host writes, DMA completions, timer expiry, watchdog expiry, firmware pass, packet arrival.
+- **BEH-01** Events with the same virtual timestamp are applied in this order: host writes, DMA completions and ends of classification, timer expiry, watchdog expiry, firmware pass, packet arrival.
 - **BEH-02** Under the test clock, a given build, profile and replay file produce the same register trace on every run.
 - **BEH-05** Under the guest clock, virtual time follows the monotonic clock of the machine that runs the device model. It advances in steps of at most 1 ms and never goes back. After each step the due events are applied in the order of BEH-01, and the firmware runs until no event is pending, at most 128 passes. A lag above 100 ms is cut to 100 ms, and the cut time is recorded.
 
@@ -111,9 +111,10 @@ happen and takes no time.
 While the CPU waits, time moves to the next event. In the RV32 build, 1,000,000
 instructions without a device access count as an expired watchdog. Between two
 device accesses the test scheduler may apply any other event. BEH-01 orders only
-events that fall due by themselves. A CPU restart may be injected at any device
-access, and in the RV32 build also between any two instructions. The test chooses
-its start cause. The default is 2.
+events that fall due by themselves. A packet that arrives at the time of an access
+therefore comes after that access, and packets of one time arrive in the order in
+which they were sent. A CPU restart may be injected at any device access, and in
+the RV32 build also between any two instructions. The test chooses its start cause. The default is 2.
 
 Every deadline in this specification assumes that no CPU restart happens inside
 it. After a restart the deadline starts again.
