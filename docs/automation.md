@@ -100,6 +100,9 @@ missing, no longer applies or does not build is an ERROR.
 CTest and pytest exit 0 if every test was skipped. The job therefore counts the
 results in the XML reports.
 
+CTest runs one test per CPU at the same time. So a test does not write a file or use
+a port that another test can use, and its result does not depend on the wall clock.
+
 ### Artifacts
 
 | File | Content |
