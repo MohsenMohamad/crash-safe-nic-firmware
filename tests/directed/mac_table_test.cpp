@@ -51,7 +51,7 @@ TEST_F(W_CTL_01, WorkedExampleTwice) {
                              {0x48C, 0x0100}},
                             when);
     }
-    trigger(driver.bench().commits().size() == 2, "two commands were executed");
+    trigger(driver.bench().commands() == 2, "two commands were in the slot");
     driver.finish();
 }
 
@@ -59,7 +59,7 @@ TEST_F(W_CTL_01, NeighborLength) {
     Driver driver;
     driver.expect_rejected(without_last_byte(worked_example()), "27 bytes");
     driver.expect_rejected(joined({worked_example(), {0}}), "29 bytes");
-    trigger(driver.bench().answers().size() == 2, "two commands were answered");
+    trigger(driver.bench().commands() == 2, "two commands were in the slot");
     driver.finish();
 }
 
@@ -69,14 +69,14 @@ class WrappingCount : public Row {
     void expect_error(const Bytes& bytes) {
         Driver driver;
         driver.expect_rejected(bytes, "the count wraps");
-        trigger(driver.bench().answers().size() == 1, "the command was answered");
+        trigger(driver.bench().commands() == 1, "the command was in the slot");
         driver.finish();
     }
     void expect_same_without_wrap() {
         Driver driver;
         driver.expect_accepted(worked_example(), "the counts are right");
         driver.expect_words({{SET_UNICAST_COUNT, 1}, {SET_MULTICAST_COUNT, 2}});
-        trigger(driver.bench().commits().size() == 1, "the command was executed");
+        trigger(driver.bench().commands() == 1, "the command was in the slot");
         driver.finish();
     }
 };
@@ -107,7 +107,7 @@ class W_CTL_05 : public Row {
         driver.expect_accepted(bytes, "the list");
         driver.expect_words({{SET_RX_MODE, mode}});
         expect_lists(driver, unicast, multicast);
-        trigger(driver.bench().commits().size() == 1, "the command was executed");
+        trigger(driver.bench().commands() == 1, "the command was in the slot");
         driver.finish();
     }
 };
@@ -128,7 +128,7 @@ TEST_F(W_CTL_06, MulticastOverflow) {
     driver.expect_accepted(mac_table(0, 33), "33 addresses");
     driver.expect_words({{SET_RX_MODE, 0x8}, {SET_UNICAST_COUNT, 0}, {SET_MULTICAST_COUNT, 0}});
     EXPECT_EQ(driver.frame(to(kA, packet(Flow::f3))), kMode);
-    trigger(driver.bench().commits().size() == 1, "the command was executed");
+    trigger(driver.bench().commands() == 1, "the command was in the slot");
     driver.finish();
 }
 
@@ -137,7 +137,7 @@ TEST_F(W_CTL_06, NeighborFull) {
     driver.expect_accepted(mac_table(0, 32), "32 addresses");
     driver.expect_words({{SET_RX_MODE, 0}});
     expect_lists(driver, 0, 32);
-    trigger(driver.bench().commits().size() == 1, "the command was executed");
+    trigger(driver.bench().commands() == 1, "the command was in the slot");
     driver.finish();
 }
 
@@ -150,7 +150,7 @@ TEST_F(W_CTL_07, SecondCountAroundTheEndOfTheCopy) {
         driver.expect_words({{SET_RX_MODE, 0x4}});
         expect_lists(driver, 0, 32);
     }
-    trigger(driver.bench().commits().size() == 3, "three commands were executed");
+    trigger(driver.bench().commands() == 3, "three commands were in the slot");
     driver.finish();
 }
 
@@ -159,7 +159,7 @@ TEST_F(W_CTL_07, NeighborInsideTheCopy) {
     driver.expect_accepted(mac_table(16, 32), "16");
     driver.expect_words({{SET_RX_MODE, 0}});
     expect_lists(driver, 16, 32);
-    trigger(driver.bench().commits().size() == 1, "the command was executed");
+    trigger(driver.bench().commands() == 1, "the command was in the slot");
     driver.finish();
 }
 
@@ -174,7 +174,8 @@ class W_CTL_08 : public Row {
         driver.expect_accepted(bytes, "the list");
         driver.expect_words(
             {{SET_RX_MODE, mode}, {SET_UNICAST_COUNT, 0}, {SET_MULTICAST_COUNT, 0}});
-        trigger(seen == slot, "CC_STATE has the length of the command");
+        EXPECT_EQ(seen, slot) << "CC_STATE";
+        trigger(driver.bench().commands() == 1, "the command was in the slot");
         driver.finish();
     }
 };
@@ -197,7 +198,7 @@ TEST_F(W_CTL_31, TruncatedCommandEmptiesBothLists) {
     expect_lists(driver, 2, 2);
     driver.expect_accepted(mac_table(682, 0), "4,102 bytes");
     driver.expect_words({{SET_RX_MODE, 0xC}, {SET_UNICAST_COUNT, 0}, {SET_MULTICAST_COUNT, 0}});
-    trigger(driver.bench().commits().size() == 2, "two commands were executed");
+    trigger(driver.bench().commands() == 2, "two commands were in the slot");
     driver.finish();
 }
 
@@ -205,7 +206,7 @@ TEST_F(W_CTL_31, NeighborWithoutCtrlRx) {
     Driver driver{{.features = without_feature(18), .options = {}}};
     driver.expect_rejected(mac_table(682, 0), "4,102 bytes without CTRL_RX");
     driver.expect_words({{SET_RX_MODE, 0}});
-    trigger(driver.bench().answers().size() == 1, "the command was answered");
+    trigger(driver.bench().commands() == 1, "the command was in the slot");
     driver.finish();
 }
 
@@ -219,7 +220,7 @@ TEST_F(W_CTL_34, LongListWithAWrongLength) {
     }
     driver.expect_rejected(with(mac_table(681, 0), 2, {0xAA, 0x02, 0x00, 0x00}), "count 682");
     driver.expect_rejected(with(mac_table(681, 0), 2, {0xFF, 0xFF, 0xFF, 0xFF}), "largest count");
-    trigger(driver.bench().answers().size() == 6, "six commands were answered");
+    trigger(driver.bench().commands() == 6, "six commands were in the slot");
     driver.finish();
 }
 
@@ -227,7 +228,7 @@ TEST_F(W_CTL_34, NeighborRightLength) {
     Driver driver;
     driver.expect_accepted(mac_table(51, 0), "316 bytes");
     driver.expect_accepted(mac_table(52, 32), "514 bytes");
-    trigger(driver.bench().commits().size() == 2, "two commands were executed");
+    trigger(driver.bench().commands() == 2, "two commands were in the slot");
     driver.finish();
 }
 
@@ -244,7 +245,7 @@ TEST_F(W_CTL_35, EveryBitAlone) {
         modes.push_back(driver.word(SET_RX_MODE));
     }
     EXPECT_EQ(modes, (Values{0xC, 0xD, 0xF, 0xE, 0xC, 0x8, 0x0}));
-    trigger(modes.size() > 2 && modes[2] == 0xF, "all four bits were set");
+    trigger(driver.bench().commands() == list.size(), "every command was in the slot");
     driver.finish();
 }
 
@@ -252,7 +253,7 @@ TEST_F(W_CTL_35, NeighborPromiscuousAlone) {
     Driver driver;
     driver.expect_accepted(set_promiscuous(1), "PROMISC 1");
     driver.expect_words({{SET_RX_MODE, 0x1}});
-    trigger(driver.bench().commits().size() == 1, "the command was executed");
+    trigger(driver.bench().commands() == 1, "the command was in the slot");
     driver.finish();
 }
 

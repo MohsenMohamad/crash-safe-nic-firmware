@@ -43,8 +43,9 @@ TEST_P(W_CPU_20_Refused, FeedsOnly) {
     for (int call = 0; call < 20; ++call) {
         bench.machine().run_pass();
     }
+    trigger(bench.journal().starts().size() == 1, "a start with sizes without room");
     EXPECT_EQ(writes(bench.start().sequence), (Values{spec::reg(REG_FW_STATE)}));
-    trigger(bench.value(spec::reg(REG_FW_STATE)) == 2U, "the start has failed");
+    EXPECT_EQ(bench.value(spec::reg(REG_FW_STATE)), 2U);
     EXPECT_FALSE(bench.start().passes.empty());
     for (const auto& pass : bench.start().passes) {
         for (const std::uint32_t address : writes(pass)) {
@@ -60,7 +61,8 @@ INSTANTIATE_TEST_SUITE_P(Sizes, W_CPU_20_Accepted, testing::Values(0x20100104, 0
 TEST_P(W_CPU_20_Accepted, NeighborStarts) {
     Bench bench{sizes()};
     bench.clear_start();
-    trigger(bench.value(spec::reg(REG_FW_STATE)) == 1U, "the start sequence is complete");
+    trigger(bench.journal().starts().size() == 1, "a start with sizes that fit");
+    EXPECT_EQ(bench.value(spec::reg(REG_FW_STATE)), 1U);
     bench.finish();
 }
 

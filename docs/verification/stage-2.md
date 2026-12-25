@@ -293,6 +293,10 @@ A check that rejects one of these is wrong:
 The *entry* is the first one at which the check must fail. The table names only what the
 [detectors](detectors.md) leave open.
 
+The trigger of a row is what the test did: a command in the slot, a COMMIT at its time, a
+generation that is held. It never depends on the right answer, because a wrong one would
+then look like a run without a trigger.
+
 | ID | Test and trigger | Check, rule and entry | Neighbor |
 | --- | --- | --- | --- |
 | F-01 | W-CTL-03 | CHK-ACK, CTL-18: CC_DONE `0x00000001` for `0x00010001` | W-CTL-01 |

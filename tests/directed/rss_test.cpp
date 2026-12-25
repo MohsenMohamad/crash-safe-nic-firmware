@@ -54,11 +54,11 @@ std::vector<Bytes> all_flows() {
     return frames;
 }
 
-/// A row that ends when each command has its answer.
+/// A row that needs nothing but its commands.
 class RssRow : public Row {
   protected:
-    void finish(Driver& driver, std::size_t answers) {
-        trigger(driver.bench().answers().size() == answers, "every command was answered");
+    void finish(Driver& driver, std::size_t commands) {
+        trigger(driver.bench().commands() == commands, "every command was in the slot");
         driver.finish();
     }
 };

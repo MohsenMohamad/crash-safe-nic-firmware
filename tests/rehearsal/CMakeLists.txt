@@ -20,14 +20,16 @@ gtest_discover_tests(rehearse TEST_PREFIX rehearsal.
     TEST_FILTER "-W_LOP_03.QueueAndMbox*:W_LOP_07.*:GATE_01.*")
 
 # The defects of docs/verification/stage-2.md: the row that must find each one, and the
-# check and the rule of the first violation. F-112 needs a build with sanitizers and
+# check and the rule of the first violation. The trigger must be there with the defect
+# too. F-112 needs a build with sanitizers and
 # R-01 another reference model, so both wait for the qualification.
 # With the same defect the neighbor, if one is named, passes.
 function(finds defect row violation)
   add_test(NAME defect.${defect}
       COMMAND rehearse --defect=${defect} --gtest_filter=${row}*)
   set_tests_properties(defect.${defect} PROPERTIES
-      PASS_REGULAR_EXPRESSION "FIRST CHECK ${violation} ")
+      PASS_REGULAR_EXPRESSION "FIRST CHECK ${violation} "
+      FAIL_REGULAR_EXPRESSION "TRIGGER missing")
   if(ARGN)
     add_test(NAME defect.${defect}.neighbor
         COMMAND rehearse --defect=${defect} --gtest_filter=${ARGN}*)
