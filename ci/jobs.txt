@@ -5,3 +5,5 @@ selftest
 capability
 gcc
 clang
+sanitize
+guest-smoke

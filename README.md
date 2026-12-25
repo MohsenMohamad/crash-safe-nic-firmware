@@ -7,9 +7,10 @@ restart at *any* moment. The card is a C++ model, and an unmodified Linux guest
 is meant to use it as its real network card. Python tests, random testing and CI
 do their best to break it.
 
-> **Status: specification complete, implementation not started.**
-> This repository holds the design and the test plan. There is no firmware here yet.
-> The next step is [stage 0](docs/plan.md#stage-0-riskiest-assumption-first).
+> **Status: stage 0 is done. There is no firmware here yet.**
+> An unmodified Linux guest binds its stock driver to a device process with fixed
+> answers and pings it. `ci/run.sh stage 0` repeats the proof.
+> The next step is [stage 1](docs/plan.md#stage-1-loop).
 
 ```mermaid
 flowchart LR
@@ -82,7 +83,7 @@ in this repository.
 ## Roadmap
 
 - [x] Specification, implementation plan and verification plan
-- [ ] Stage 0: container, CI, Linux guest talks to a fixed-answer device
+- [x] Stage 0: container, CI, Linux guest talks to a fixed-answer device
 - [ ] Stages 1 to 4: loop, settings, queues, restart. **First complete milestone**
 - [ ] Stages 5 and 6: full Linux guest suite, management, bandwidth control. **All core features**
 - [ ] Stages 7 and 8: 32-bit RISC-V build, full campaign. **Core project complete**

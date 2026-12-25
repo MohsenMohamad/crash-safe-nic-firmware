@@ -43,7 +43,7 @@ A check that is missing, skipped or timed out leaves the gate open.
 | --- | --- |
 | 0a | Container, build presets, one unit test, CI with `lint`, `gcc` and `clang` |
 | 0b | Guest image. `tools/guest/build.sh` packs the pinned kernel, BusyBox, dash, `ip`, `ethtool` and a serial agent into an initramfs. It needs no module, because this kernel has `virtio_net` built in. The agent has its own serial line, runs one command at a time and returns output and exit code |
-| 0c | Device process with fixed answers and no firmware. It answers ARP and ping as 10.0.0.2. The guest is 10.0.0.1/24 |
+| 0c | [Device process with fixed answers](#fixed-answer-device) and no firmware. The gate test with a guest |
 
 The vhost-user protocol is written in the project, because only the messages of
 the [mapping](spec/host-interface.md#vhost-user-mapping) are needed. QEMU runs
@@ -66,7 +66,29 @@ negative cases. *Reload* means unbind and bind in sysfs here and in later stages
 because a built-in driver cannot be removed. Both run the driver's own remove and
 probe functions, as removing and inserting a module does.
 
+`ci/run.sh guest-smoke` runs the gate test with the guest. `selftest` plants a
+lost ping reply, a wrong MAC byte, a device that is silent after the reload, a
+killed QEMU and a crashed device, and expects the intended check to catch each.
+
 If this gate fails, the project stops and the host interface is redesigned.
+
+### Fixed-answer device
+
+`adapter/fixed_device` offers the features and the configuration space of the
+[host interface](spec/host-interface.md) and answers ARP and ping as 10.0.0.2.
+The guest is 10.0.0.1/24. It writes what it observes to a file, one JSON object
+per line. Stage 3 replaces it with the device model and the firmware. The message
+parser, the guest memory, the rings and the order functions stay.
+
+It misleads the guest in these ways, so nothing but this gate may rely on it:
+
+- Every control command returns OK and changes nothing. Filters, VLANs, RSS, queue pairs and coalescing have no effect, and every frame arrives on queue pair 0.
+- MAC_ADDR_SET does not change the configuration space, so the guest sees the factory address again after a reload.
+
+VHU-01, VHU-03 and VHU-06 are complete. VHU-04 and VHU-05 have nothing to wait for,
+because no DMA is ever in flight and no setting exists. For the same reason VHU-08
+unmaps at once. VHU-02 waits for the firmware in stage 3. The rows `W-VHU-*`
+belong to stages 3 and 5 and are not claimed here.
 
 ## Stage 1: loop
 

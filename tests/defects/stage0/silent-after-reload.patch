@@ -1,0 +1,29 @@
+--- a/adapter/fixed_device.cpp
++++ b/adapter/fixed_device.cpp
+@@ -279,6 +279,7 @@
+     queue.failed = false;
+     if (state.queue == kControlQueue) {
+         // VHU-05: base 0 means that the driver starts again.
++        silent_ = driver_ready_ && value == 0;
+         driver_ready_ = driver_ready_ && value != 0;
+         record_(std::format(R"({{"event":"control_queue_base","value":{}}})", value));
+     }
+@@ -374,7 +375,7 @@
+             continue;
+         }
+         const auto answer = answer_as_peer(std::span{bytes}.subspan(kNetHeader));
+-        if (!answer) {
++        if (!answer || silent_) {
+             continue;
+         }
+         const bool delivered = deliver(answer->frame);
+--- a/adapter/fixed_device.hpp
++++ b/adapter/fixed_device.hpp
+@@ -81,6 +81,7 @@
+     /// VHU-06: the driver is ready once all queues were host-enabled.
+     bool driver_ready_ = false;
+     bool supported_ = false;
++    bool silent_ = false;
+ };
+ 
+ }  // namespace nic

@@ -11,6 +11,7 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -cppcoreguidelines-avoid-magic-numbers,
   -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+  -cppcoreguidelines-pro-type-vararg,
   -misc-include-cleaner,
   -modernize-use-trailing-return-type,
   -readability-identifier-length,
@@ -18,5 +19,6 @@ Checks: >
 WarningsAsErrors: "*"
 HeaderFilterRegex: "(adapter|model|firmware|host|tests)/"
 CheckOptions:
+  misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
   readability-function-cognitive-complexity.Threshold: 25
   readability-function-cognitive-complexity.IgnoreMacros: true

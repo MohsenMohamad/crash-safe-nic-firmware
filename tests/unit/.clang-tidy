@@ -1,0 +1,10 @@
+# What GoogleTest needs: fixtures have protected members, and clang-tidy does not
+# see that ASSERT_TRUE checks an optional. An exception during start-up fails the
+# test program, as it should.
+InheritParentConfig: true
+Checks: >
+  -bugprone-unchecked-optional-access,
+  -cert-err58-cpp,
+  -cppcoreguidelines-non-private-member-variables-in-classes,
+  -cppcoreguidelines-use-enum-class,
+  -misc-non-private-member-variables-in-classes

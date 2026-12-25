@@ -19,3 +19,5 @@ end. A decision that replaces an old one names it.
 | 12 | 2026-12-25 | ruff, zizmor and gh-actions-lock are pinned by hash in `tools/versions.toml` | One list of versions, as the toolchain requires | A separate requirements file, which could differ |
 | 13 | 2026-12-25 | A driver reload is an unbind and a bind in sysfs, and the guest image has no modules | `CONFIG_VIRTIO_NET=y` in the pinned Ubuntu kernel, so there is no module to remove | Another guest kernel. It would not be the stock one |
 | 14 | 2026-12-25 | dash is the shell of the guest | The shell of BusyBox prefers its own small `ip` over the installed one | Full paths in every test |
+| 15 | 2026-12-25 | The device takes virtio numbers from its own header. The unit tests drive it with a C file that uses the Linux headers | Two sources can disagree and show a mistake. `linux/virtio_ring.h` and `linux/virtio_net.h` do not compile as C++ | Linux headers on both sides |
+| 16 | 2026-12-25 | Each guest test of stage 0 boots its own guest | A boot takes seconds, and no test can inherit the state of another. AUT-11 follows by itself | One guest per module, as the suite of stage 5 will have |
