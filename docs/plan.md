@@ -167,9 +167,45 @@ Tests write the command slot of the device model directly until stage 3.
 | 2c | Receive classification and the reference model |
 | 2d | Random host with replay files and shrinking |
 
-Gate: the CBMC checks pass at the bounds of the [verification
-plan](verification/plan.md). The random host reaches every bin of the coverage
-crosses X-01 and X-03 on its seed list.
+Gate: the CBMC checks of the settings pass at the bounds of the [verification
+plan](verification/plan.md#bounded-model-checking). The random host reaches every
+bin of the coverage crosses X-01 and X-03 at least 10 times in each profile where it
+exists, summed over the [change set](verification/plan.md#random-host).
+
+Order: contract, frozen expectations with the reference model and the bounded
+checks, then firmware, device model and random host in parallel, then qualification.
+The [handoffs](handoff/README.md) give the scope of each.
+
+### What exists in stage 2
+
+| Part | In stage 2 | Later |
+| --- | --- | --- |
+| Module `settings` | Edits the open bank, BEGIN, COMMIT | 3: DEFAULTS |
+| Module `ctrl` | All six steps of the [execution](spec/firmware.md#control-command-execution), in CTRL and TABLE passes, for all ten commands, with trace records 4 and 5 | |
+| Module `dev` | The two table sizes in step 1 of the start sequence | 3: reconcilers, reset |
+| Sweep | *Not equal while a command waits* for TABLE, *empty after CC_DONE* for CTRL | 3: queues, a waiting reset |
+| Other modules, handlers and start steps | As in [stage 1](#what-exists-in-stage-1) | |
+| Registers and memory of the device | Added: CC_DONE, TBL_CTL, the settings window, the control command window, bits 1 and 3 of ERR_STICKY set by the device itself | 3: RESET_DONE, queue registers, counters. 4: EVT_HEAD, event ring. 6: MB_DONE, mailbox |
+| Receive path of the device | From the arrival to the end of classification. The result is a queue pair, or LENGTH, LINK, MODE or VLAN | 3: delivery, QUEUE, NO_BUFFER and the other reasons, counters |
+| Host side | Slot written directly, configuration space read, packets | 3: rings, notifications |
+
+DEFAULTS works in the device, and no firmware uses it before stage 3. A write of
+TBL_CTL with an unlisted value is ignored.
+
+**Slot.** `post_command` fills the slot as a fetch would do later. It raises CC_SEQ,
+sets CTRL and touches no guest memory. The status byte is the value in CC_DONE, and
+*visible to the host* means the access that writes it. The call stays as an injection
+in later stages, while the control queue is not in RUN.
+
+**Packets.** The test gives each frame its bytes, its arrival and the length of its
+classification. The frame holds its generation until the classification ends, because
+delivery does not exist yet. So a slow classification is a real reason for the wait in
+step 4 or 5. The injected old generation of stage 1 stays available.
+
+**Restart.** The device discards an open transaction (DEV-03) and keeps bank, slot and
+TBL_GEN. The firmware forgets a waiting execution and starts it again from the slot.
+This follows from the rules and exists from stage 2 on. The proof belongs to stage 4,
+with the restart sweep. Stage 2 claims nothing about it.
 
 ## Stage 3: queues
 

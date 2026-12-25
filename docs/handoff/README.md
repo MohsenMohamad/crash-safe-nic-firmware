@@ -1,22 +1,32 @@
 # Handoffs
 
-One file for each role of the stage in work. The [verification
+One file for each role of a stage. The stage in work is 2. The files of stage 1 stay
+as the record of what each role was told. The [verification
 plan](../verification/plan.md#independence) says why the roles are separate.
 Everyone may read `docs/spec`, `docs/plan.md`, `docs/standards.md`,
 `docs/decisions.md`, `docs/toolchain.md`, `docs/automation.md` and `interface/`.
 
-| Path | [Verification](stage-1-verification.md) | [Firmware](stage-1-firmware.md) | [Device model](stage-1-model.md) | [Qualification](stage-1-qualification.md) |
-| --- | --- | --- | --- | --- |
-| `docs/verification/` | Read | **No** | **No** | Read |
-| `tests/`, `host/` | Write | **No** | **No** | Read |
-| `tools/nict/structure.py` | Write | **No** | **No** | Read |
-| `firmware/` | **No** | Write | **No** | Read |
-| `model/` | **No** | **No** | Write | Read |
-| Handoffs of other roles | Read | **No** | **No** | Read |
+| Path | [Verification](stage-2-verification.md) | [Random host](stage-2-random-host.md) | [Firmware](stage-2-firmware.md) | [Device model](stage-2-model.md) | [Qualification](stage-2-qualification.md) |
+| --- | --- | --- | --- | --- | --- |
+| `docs/verification/plan.md`, `witnesses.md` | Read | Read | **No** | **No** | Read |
+| The rest of `docs/verification/` | Read | **No** | **No** | **No** | Read |
+| `host/reference`, `host/checks` | Write | Read | **No** | **No** | Read |
+| `host/random` | **No** | Write | **No** | **No** | Read |
+| `tests/` | Write | **No** | **No** | **No** | Read |
+| `tools/nict/structure.py` | Write | **No** | **No** | **No** | Read |
+| `firmware/` | **No** | **No** | Write | **No** | Read |
+| `model/` | **No** | **No** | **No** | Write | Read |
+| Handoffs of other roles | Read | **No** | **No** | **No** | Read |
 
 *No* also covers branches, pull requests, reports and CI logs that show such a
 file. The tree is public, so this is a rule of conduct and not a lock. A role that
 has opened a forbidden file says so in its report.
+
+Stage 2 runs in this order. A step starts when the one before it is on `main`.
+
+1. Verification.
+2. Device model, firmware and random host, each in its own session at the same time. The device model is merged before the firmware.
+3. Qualification.
 
 ## For every role
 
@@ -24,5 +34,6 @@ has opened a forbidden file says so in its report.
 - The specification decides. If it allows two results, stop this item, finish the rest and report the rule, two event orders that differ and both results.
 - `interface/` changes only through the contract role. A missing declaration is a question, not a reason for a private header.
 - Values such as periods, magics and codes come from the specification. No role copies them from another one.
+- Work out every bound, size and literal again by hand before you rely on it, also those in a handoff. A wrong one is a finding.
 - Before a pull request is handed over, `lint` and the affected jobs pass in the pinned container.
 - End with READY or HOLD, the commands that ran, what did not run, and every open question.
