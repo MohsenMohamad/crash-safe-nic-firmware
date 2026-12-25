@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from nict import jobs
+from nict.lint import tracked_files
 from nict.results import State, exit_code
 
 GATE = "tests/guest/test_stage0_gate.py"
@@ -30,21 +31,19 @@ def processes_in(directory):
 
 
 @pytest.fixture
-def run_gate(tmp_path):
+def run_gate(tmp_path, monkeypatch):
     """Runs tests of the gate with a device that is built from a patched copy of
     the sources. Returns the results and the directories that the run left."""
 
+    monkeypatch.chdir(jobs.ROOT)
+
     def run(patch, tests):
         source = tmp_path / "source"
-        parts = [
-            str(path.parent.relative_to(jobs.ROOT))
-            for pattern in ("*/CMakeLists.txt", "tests/*/CMakeLists.txt")
-            for path in jobs.ROOT.glob(pattern)
-        ]
-        for name in (*parts, "CMakeLists.txt", "CMakePresets.json"):
-            original, copy = jobs.ROOT / name, source / name
+        # All of it, because every new folder can become a part of the build.
+        for name in tracked_files():
+            copy = source / name
             copy.parent.mkdir(parents=True, exist_ok=True)
-            (shutil.copytree if original.is_dir() else shutil.copy)(original, copy)
+            shutil.copy(jobs.ROOT / name, copy)
         for command in (
             ["git", "apply", jobs.ROOT / "tests/defects/stage0" / patch],
             ["cmake", "--preset", "gcc"],

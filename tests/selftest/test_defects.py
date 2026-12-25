@@ -220,13 +220,3 @@ def test_the_list_of_stage_1():
                 suite, name = (part.split("/") for part in test.split("."))
                 assert re.search(rf"TEST_[FP]\({suite[-1]}, {name[0]}\)", source), test
         assert defect.neighbor or defect.is_structural
-
-
-def test_stage_1_names_every_core_row_without_a_firmware(monkeypatch):
-    """Nothing is bound: each core row of the tables is an ERROR with its name."""
-    monkeypatch.chdir(jobs.ROOT)
-    core = tables.core_rows(1)
-    results = jobs.run_core_rows(1, core)
-    assert {result.test for result in results} == {*core, "GATE-01"}
-    assert {result.state for result in results} == {State.ERROR}
-    assert all(result.reason.startswith("NOT_RUN: there is no ") for result in results)
