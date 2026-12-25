@@ -14,7 +14,11 @@
     {
       "name": "gcc",
       "inherits": "base",
-      "cacheVariables": { "CMAKE_C_COMPILER": "gcc-15", "CMAKE_CXX_COMPILER": "g++-15" }
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "gcc-15",
+        "CMAKE_CXX_COMPILER": "g++-15",
+        "DIRECTED_TESTS": "ON"
+      }
     },
     {
       "name": "clang",
@@ -23,7 +27,8 @@
         "CMAKE_C_COMPILER": "clang-21",
         "CMAKE_CXX_COMPILER": "clang++-21",
         "CMAKE_C_CLANG_TIDY": "clang-tidy-21",
-        "CMAKE_CXX_CLANG_TIDY": "clang-tidy-21"
+        "CMAKE_CXX_CLANG_TIDY": "clang-tidy-21",
+        "DIRECTED_TESTS": "ON"
       }
     },
     {
@@ -36,8 +41,7 @@
     },
     {
       "name": "candidate",
-      "inherits": "gcc",
-      "cacheVariables": { "DIRECTED_TESTS": "ON" }
+      "inherits": "gcc"
     }
   ],
   "buildPresets": [

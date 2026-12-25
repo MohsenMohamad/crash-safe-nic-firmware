@@ -118,7 +118,10 @@ def build_and_test(preset: str, selection: Sequence[str]) -> list[Result]:
     )
     if results[-1].state is not State.PASS:
         return results
-    return results + run_ctest(preset, selection)
+    tests = run_ctest(preset, selection)
+    # The rows of a closed stage stay part of every build of the change tier.
+    closed = [] if selection else directed.rows(trace.LAST_CLOSED_STAGE, core_only=False)
+    return results + tests + directed.missing_tests(closed, [test.test for test in tests])
 
 
 def run_guest_tests(name: str, arguments: Sequence[str]) -> list[Result]:
@@ -189,7 +192,7 @@ JOBS = {
         run=rv32.run_rv32,
         tools=("cmake", "ninja", "riscv64-unknown-elf-gcc", "riscv64-unknown-elf-readelf"),
     ),
-    # Not jobs of CI: before a stage is qualified, it has nothing to run on.
+    # Not jobs of CI: `gcc`, `clang` and `sanitize` run the rows of closed stages.
     "directed": Job(
         run=lambda selection: directed.run_directed(selection, run_ctest),
         tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"),

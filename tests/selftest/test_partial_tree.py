@@ -166,8 +166,7 @@ def test_the_structure_rows_need_only_the_firmware(enter, tree):
 
 
 @pytest.mark.parametrize("tree", TREES)
-def test_the_jobs_of_ci_do_not_list_the_rows(enter, tree):
-    """Before the qualification no green job may suggest that a row ran."""
+def test_the_jobs_of_ci_have_the_rows_as_soon_as_all_parts_exist(enter, tree):
     enter(tree)
     for preset in ("gcc", "clang", "sanitize"):
         subprocess.run(["cmake", "--preset", preset], check=True)
@@ -176,4 +175,6 @@ def test_the_jobs_of_ci_do_not_list_the_rows(enter, tree):
             check=True,
             capture_output=True,
         )
-        assert json.loads(listing.stdout)["tests"] == []
+        # Nothing is built here, so the program stands for its tests.
+        tests = [test["name"] for test in json.loads(listing.stdout)["tests"]]
+        assert tests == (["directed_tests_NOT_BUILT"] if tree == "not-qualified" else [])
