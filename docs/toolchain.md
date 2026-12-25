@@ -29,6 +29,7 @@ project.
 | CMake, CTest, Ninja | 4.2.3, 4.2.3, 1.13.2 | Builds, presets, test discovery | One preset per build variant |
 | GoogleTest | 1.17.0 | Firmware and model tests | One framework for C and C++, with parameters and XML output |
 | CBMC | 6.6.0 | Bounded check of C functions | Covers all inputs up to a bound |
+| ccache | 4.12.3 | Objects of files that did not change | Distribution default. It hashes the source, the headers and the command |
 | ctcache | c56963d2ae8f | Results of clang-tidy for files that did not change | The version is the start of its SHA-256. Release 1.2.0 cannot hash comments in macros, so a later commit is installed by hash |
 | cppcheck | 2.19.0 | Static analysis of C | Independent of both compilers |
 | Unicorn | 2.1.4 | Executes the RV32 firmware | A library, so the model controls every device access |
@@ -101,6 +102,7 @@ fails.
 | CAP-04 | Sanitizers | Clean program exits 0 | Heap overflow, and an array overflow inside one structure |
 | CAP-05 | CBMC | Correct length check verified for all 32-bit counts | Same check with a 32-bit wrap, and a loop beyond its bound |
 | CAP-06 | cppcheck, `-fanalyzer`, clang-tidy | C23 sample accepted | Out-of-bounds index, null dereference, returned stack address, one each |
+| CAP-23 | ccache | The same command takes the object from the cache | A changed header, and a warning that is an error |
 | CAP-22 | ctcache | A file that passed is not checked again | A `NOLINT` comment that is removed, in the file or in a header |
 | CAP-07 | `llvm-cov` | Counts are not zero | A branch and an MC/DC condition known to be missed are reported missed |
 | CAP-08 | CTest, GoogleTest | One passing test | Failing test, empty selection |
@@ -170,7 +172,7 @@ The bare-metal package has no C library. Firmware supplies `memcpy`, `memmove`,
 | Not used | Reason |
 | --- | --- |
 | Concepts for runner or clock | The replay file selects the runner at run time, so a virtual interface fits |
-| Modules, `import std` | Extra build setup without a need |
+| Modules, `import std` | Extra build setup without a need. CMake does not look for them, because its flags for modules keep ccache from working |
 | `std::mdspan`, `std::stacktrace` | First is absent from libstdc++ 15. Second needs an extra library, and sanitizers print stacks |
 | Coroutines, `std::generator`, `std::flat_map` | No problem here needs them |
 

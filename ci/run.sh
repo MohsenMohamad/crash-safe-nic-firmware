@@ -24,6 +24,7 @@ if [[ -z "${NICT_IN_CONTAINER:-}" ]]; then
         --user "$(id -u):$(id -g)" --env HOME=/tmp --env USER=nict \
         --env NICT_IN_CONTAINER=1 --env NICT_NEEDS --env NICT_SUMMARY=build/summary.md \
         --env GITHUB_ACTIONS --env "NICT_CACHE=/work/$cache" \
+        --env "CCACHE_DIR=/work/$cache/ccache" --env CCACHE_MAXSIZE=500M \
         --volume "$PWD:/work" "$image" /work/ci/run.sh "$@" || code=$?
     # Docker reports its own failures as 125 and more.
     ((code <= 2)) || { echo "ERROR: the container ended with code $code" >&2; code=2; }

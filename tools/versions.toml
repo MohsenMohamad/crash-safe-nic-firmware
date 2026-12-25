@@ -20,6 +20,7 @@ snapshot = "20261224T000000Z"
 "Ninja" = { version = "1.13.2", probe = "ninja --version" }
 "GoogleTest" = { version = "1.17.0", probe = "pkg-config --modversion gtest" }
 "CBMC" = { version = "6.6.0", probe = "cbmc --version" }
+"ccache" = { version = "4.12.3", probe = "ccache --version" }
 "ctcache" = { version = "c56963d2ae8f", probe = "sha256sum /usr/local/bin/clang-tidy-cache" }
 "cppcheck" = { version = "2.19.0", probe = "cppcheck --version" }
 "Unicorn" = { version = "2.1.4", probe = "python3 -c 'import unicorn; print(unicorn.__version__)'" }
@@ -47,6 +48,7 @@ ansible-lint = "26.1.1-2"
 busybox-static = "1:1.37.0-7ubuntu1"
 ca-certificates = "20261130ubuntu0.26.04.1"
 cbmc = "6.6.0-4ubuntu2"
+ccache = "4.12.3-1"
 clang-21 = "1:21.1.8-6ubuntu1"
 clang-format-21 = "1:21.1.8-6ubuntu1"
 clang-tidy-21 = "1:21.1.8-6ubuntu1"

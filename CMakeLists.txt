@@ -7,6 +7,8 @@ set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# No file is a module, and ccache does not store what is compiled with their flags.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 # docs/toolchain.md gives the reason for each flag.
 add_library(project_flags INTERFACE)
