@@ -1,0 +1,12 @@
+--- a/adapter/fixed_device.cpp
++++ b/adapter/fixed_device.cpp
+@@ -377,7 +377,8 @@
+         if (!answer) {
+             continue;
+         }
+-        const bool delivered = deliver(answer->frame);
++        const bool lost = answer->echo && answer->echo->sequence == 57;
++        const bool delivered = lost || deliver(answer->frame);
+         if (answer->echo) {
+             record_(std::format(
+                 R"({{"event":"echo_request","identifier":{},"sequence":{},"delivered":{}}})",

@@ -1,0 +1,14 @@
+--- a/adapter/fixed_device.cpp
++++ b/adapter/fixed_device.cpp
+@@ -398,7 +398,10 @@
+         if (readable_size(**chain) < virtio::kControlHeader || writable_size(**chain) < 1) {
+             return std::unexpected(RingError::size);
+         }
+-        const auto command = read_bytes(**chain, kMaxRecordedCommand);
++        auto command = read_bytes(**chain, kMaxRecordedCommand);
++        if (command[0] == 1 && command[1] == 1) {
++            command.back() = 0;
++        }
+         record_(
+             std::format(R"({{"event":"control","class":{},"command":{},"length":{},"data":"{}"}})",
+                         command[0], command[1], readable_size(**chain) - virtio::kControlHeader,
