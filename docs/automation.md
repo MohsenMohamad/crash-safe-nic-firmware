@@ -136,6 +136,9 @@ storage](https://docs.github.com/en/actions/reference/limits).
 | T2 nightly | Daily at 02:17 UTC on `main` | `random` (L4), `sweep` (restart sweep), `explore` (L5), `rv32-full` (L7), `guest-full` (L8), `performance` (L9), `coverage`, `defects-part`, `fuzz` (from stage 2), `report` | 3 h |
 | T3 weekly | Weekly or manual, own runner | `stress` seed set, `soak` (guest suite repeated for 1 h), `defects-full`, `mutation` (from stage 8), `newest` (newest compilers and guest kernel, never blocks) | 6 h |
 
+Of the jobs of T2, `random` and `fuzz` exist so far. They are a part of the daily run of
+`ci.yml`. `random` runs the qualification set, and `gate` does not wait for them.
+
 | T1 job | Checks |
 | --- | --- |
 | `lint` | Format, Python, shell and Ansible lint, document links, version table, register and settings headers, actions lockfile |

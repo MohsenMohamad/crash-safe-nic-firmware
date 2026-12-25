@@ -45,7 +45,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    steps:
+    steps: &steps
       - &checkout
         uses: actions/checkout@v7.0.1
         with:
@@ -89,6 +89,17 @@ jobs:
   rv32: *job
   trace: *job
   guest-smoke: *job
+
+  # The daily run on main has more time. `gate` does not wait for these two.
+  random: &daily
+    if: github.event_name == 'schedule'
+    needs: image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps: *steps
+  fuzz: *daily
 
   # The only check that a merge needs (AUT-40).
   gate:

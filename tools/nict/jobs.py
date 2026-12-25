@@ -10,7 +10,18 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from nict import bounded, defects, directed, lint, rv32, structure, tables, tidy, trace
+from nict import (
+    bounded,
+    defects,
+    directed,
+    lint,
+    random_host,
+    rv32,
+    structure,
+    tables,
+    tidy,
+    trace,
+)
 from nict.results import (
     InfrastructureError,
     Result,
@@ -132,6 +143,14 @@ def build_and_test(preset: str, selection: Sequence[str]) -> list[Result]:
     return results + tests + directed.missing_tests(closed, [test.test for test in tests])
 
 
+def run_sanitize(selection: Sequence[str]) -> list[Result]:
+    """The tests, and behind them the change set of the random host."""
+    results = build_and_test("sanitize", selection)
+    if selection or any(result.state is not State.PASS for result in results):
+        return results
+    return results + random_host.run_set("change", Path("build/sanitize"))
+
+
 def run_guest_tests(name: str, arguments: Sequence[str]) -> list[Result]:
     """Builds the device process and the guest image for tests that boot Linux."""
     build = ["cmake", "--build", "--preset", "gcc", "--target", "fixed_device"]
@@ -209,7 +228,7 @@ JOBS = {
     "tidy": tidy_job("tidy"),
     "cbmc": bounded_job("cbmc"),
     "sanitize": Job(
-        run=lambda selection: build_and_test("sanitize", selection),
+        run=run_sanitize,
         tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"),
     ),
     "trace": Job(run=trace.run_trace, tools=()),
@@ -230,6 +249,15 @@ JOBS = {
     "defects": Job(
         run=defects.run_defects,
         tools=("cmake", "ninja", "gcc-15", "g++-15", "clang-21", "cppcheck", "git", "readelf"),
+    ),
+    # Jobs of the daily run only.
+    "random": Job(
+        run=lambda selection: random_host.run_random(selection, run_steps),
+        tools=("cmake", "ninja", "gcc-15", "g++-15"),
+    ),
+    "fuzz": Job(
+        run=lambda selection: random_host.run_fuzz(selection, run_steps),
+        tools=("cmake", "ninja", "clang-21", "clang++-21"),
     ),
     "guest-smoke": Job(
         run=lambda selection: run_guest_tests("guest-smoke", selection or ["tests/guest"]),
