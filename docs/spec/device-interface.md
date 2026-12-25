@@ -2,7 +2,8 @@
 
 This is the boundary between firmware and device model. Registers are 32-bit and
 little-endian and accept only aligned 32-bit access. Reserved bits read 0 and
-ignore writes. An access to an unlisted offset fails the running test.
+ignore writes. These accesses fail the running test: an unlisted offset, an
+unaligned address, a write to a read-only place and a read of a write-only one.
 
 A write of an unlisted value is ignored, and an unlisted Q_CMD code is an
 illegal command. Power-on values are 0 unless a table states another. W1C means
@@ -27,7 +28,7 @@ device access.
 | Offset | Name | Access | Power-on | Meaning |
 | --- | --- | --- | --- | --- |
 | `0x000` | HW_ID | R | `0x4E494331` | Model identity |
-| `0x004` | HW_CAPS | R | profile | Bits 7:0 `P`, 15:8 interface version = 1, 23:16 unicast entries, 31:24 multicast entries |
+| `0x004` | HW_CAPS | R | profile | Bits 7:0 `P`, 15:8 interface version = 1, 23:16 unicast entries, 31:24 multicast entries. The address map has room for `P` from 1 to 4, 16 unicast and 32 multicast entries |
 | `0x008` | START_CAUSE | R | 0 | 0 power-on, 1 watchdog, 2 software, 3 panic |
 | `0x00C` | BOOT_COUNT | R | 1 | CPU starts since power-on |
 | `0x010` | SW_RESTART | W | | `0x52535430` restarts the CPU with cause 2. Other values are ignored |
@@ -47,7 +48,7 @@ device access.
 | `0x070`, `0x074` | FEAT_DRIVER | R | 0 | Negotiated features, valid with DRIVER_OK |
 | `0x078` | LINK_STATE | R | 1 | Bit 0 up |
 | `0x07C` | LINK_RATE | R | profile | kbit/s. Keeps the last rate while the link is down |
-| `0x080` | HOST_STATUS | RW | 0 | Configuration space `status`. A changed value notifies the host once if DRIVER_OK is set |
+| `0x080` | HOST_STATUS | RW | 0 | Configuration space `status`. Bit 0 link up, the others are reserved. A changed value notifies the host once if DRIVER_OK is set |
 | `0x0A0` | CC_STATE | R | 0 | Bit 0 FULL, bit 1 TRUNCATED, 31:16 bytes in the window including class and command |
 | `0x0A4` | CC_SEQ | R | 0 | Number of the command in the slot. Rises by 1 at every fetch into the slot |
 | `0x0A8` | CC_DONE | W | | Bits 15:0 low half of CC_SEQ, 23:16 status byte |
@@ -67,7 +68,7 @@ QUEUE_PENDING are those before it.
 
 | Bit | Event | Level it refers to |
 | ---: | --- | --- |
-| 0 | FATAL | ERR_STICKY not 0 |
+| 0 | FATAL | ERR_STICKY |
 | 1 | HOST | HOST_STATE |
 | 2 | QUEUE | Any bit in QUEUE_PENDING. Read-only here |
 | 3 | CTRL | CC_STATE.FULL |
@@ -79,6 +80,10 @@ QUEUE_PENDING are those before it.
 - **DEV-04** The hardware sets a bit at every change of the level. Setting a set bit has no further effect.
 - **DEV-05** Firmware clears a bit first and reads the level afterwards. For QUEUE the bits are those of QUEUE_PENDING, and the levels are Q_STATE and Q_HOST.
 - **DEV-06** A CPU start clears TIMER and sets every other event bit and every queue bit.
+
+The level of FATAL, HOST and LINK is the value of the named registers. So a second
+bit in ERR_STICKY sets FATAL again, and so does clearing one. The extra pass finds
+0, or the bits that are left.
 
 DEV-05 prevents a lost change. If firmware read the level first, a change
 between the read and the clear would be erased.
