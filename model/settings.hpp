@@ -27,6 +27,10 @@ struct Bank {
     [[nodiscard]] std::uint32_t word(std::uint32_t offset) const {
         return words.at(offset / sizeof(std::uint32_t));
     }
+    /// Of the byte arrays, with byte 0 lowest in its word.
+    [[nodiscard]] std::uint8_t byte(std::uint32_t offset) const {
+        return static_cast<std::uint8_t>(word(offset) >> (8 * (offset % sizeof(std::uint32_t))));
+    }
     [[nodiscard]] std::uint32_t& word(std::uint32_t offset) {
         return words.at(offset / sizeof(std::uint32_t));
     }

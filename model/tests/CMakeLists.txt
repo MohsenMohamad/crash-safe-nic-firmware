@@ -2,8 +2,8 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
-add_executable(model_tests device_test.cpp events_test.cpp hardware_test.cpp settings_test.cpp
-                           slot_test.cpp timer_test.cpp
+add_executable(model_tests classifier_test.cpp device_test.cpp events_test.cpp hardware_test.cpp
+                           packets_test.cpp settings_test.cpp slot_test.cpp timer_test.cpp
                            watchdog_test.cpp)
 target_link_libraries(model_tests PRIVATE model GTest::gtest_main)
 gtest_discover_tests(model_tests TEST_PREFIX model.)

@@ -99,6 +99,8 @@ class NativeMachine final : public Stimulated<Machine> {
                 hardware().end_wait();
                 return true;
             }
+            // No pass comes at this time, so the arrivals do.
+            hardware().start_frames();
             hardware().advance_to(std::min(limit_ns, hardware().next_due_ns()));
         }
         return false;

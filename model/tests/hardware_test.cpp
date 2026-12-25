@@ -12,6 +12,7 @@
 #include "interface/registers.h"
 #include "interface/settings.h"
 #include "interface/testbench.hpp"
+#include "model/tests/frames.hpp"
 #include "model/tests/recording.hpp"
 
 namespace nic {
@@ -59,6 +60,11 @@ class Copy : public testing::Test {
         access(hardware, {.address = at(REG_TBL_CTL), .value = 1, .write = true});
         access(hardware, {.address = setting(SET_VLAN + 4), .value = 0x18, .write = true});
         hardware.post_command(std::vector<std::uint8_t>(7, 0x1A));
+        // Frames in classification at the copy, and one that has not arrived.
+        hardware.receive(frame_of(Ipv4{}), 10'000'000, 11'000'000);
+        hardware.receive(to_address({0x02, 0x11, 0x22, 0x33, 0x44, 0x55}), 20'000'010, 40'000'000);
+        hardware.receive(frame_of(Ipv6{}), 25'000'000, 1'000);
+        hardware.lose_next(EVENT_TABLE);
         hardware.post_request(std::vector<std::uint8_t>(21));
         hardware.advance_to(20'000'050);
     }
@@ -77,6 +83,10 @@ class Copy : public testing::Test {
         access(hardware, {.address = at(REG_TBL_CTL), .value = 2, .write = true});
         access(hardware, {.address = setting(SET_VLAN + 4)});
         access(hardware, {.address = at(REG_CC_DONE), .value = 1, .write = true});
+        hardware.receive(Frame(3), hardware.now_ns() + 7, 5);
+        hardware.read_config();
+        hardware.advance_to(hardware.now_ns() + 50'000'000);
+        access(hardware, {.address = at(REG_TBL_OLDEST)});
         hardware.set_link(false, 0);
         hardware.set_link(true, 1);
         hardware.hold_old_generation(true);

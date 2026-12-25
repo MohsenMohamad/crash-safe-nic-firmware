@@ -27,6 +27,14 @@ class Stimulated : public Interface {
     void request_reset() final { hardware_.request_reset(); }
     void post_command(std::span<const std::uint8_t> bytes) final { hardware_.post_command(bytes); }
     void post_request(std::span<const std::uint8_t> bytes) final { hardware_.post_request(bytes); }
+    std::uint64_t receive(std::span<const std::uint8_t> bytes, std::uint64_t arrival_ns,
+                          std::uint64_t classify_ns) final {
+        return hardware_.receive(bytes, arrival_ns, classify_ns);
+    }
+    void read_config() final { hardware_.read_config(); }
+    [[nodiscard]] std::uint32_t active_word(std::uint32_t offset) const final {
+        return hardware_.active_word(offset);
+    }
     void hold_old_generation(bool on) final { hardware_.hold_old_generation(on); }
     void set_misuse(std::uint32_t bits) final { hardware_.set_misuse(bits); }
     void raise_event(std::uint32_t event) final { hardware_.raise_event(event); }

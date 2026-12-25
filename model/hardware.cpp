@@ -4,12 +4,14 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <random>
 #include <span>
 
 #include "interface/registers.h"
 #include "interface/settings.h"
+#include "model/classifier.hpp"
 #include "model/settings.hpp"
 
 namespace nic {
@@ -46,6 +48,16 @@ constexpr std::uint32_t kSlotFull = 1U << 0U;
 constexpr std::uint32_t kCommandTruncated = 1U << 1U;
 constexpr std::uint32_t kSlotBytesShift = 16;
 constexpr std::uint32_t kQueueDisabled = 0;
+
+constexpr std::size_t kLargestFrame = 65'535;   // That a test can send.
+constexpr std::uint32_t kCtrlVlan = 1U << 19U;  // In the low word of FEAT_DRIVER.
+
+// Fixed fields of the configuration space.
+constexpr std::uint32_t kUnknownSpeed = 0xFFFFFFFF;
+constexpr std::uint32_t kUnknownDuplex = 0xFF;
+constexpr std::uint32_t kKeyBytes = 40;
+constexpr std::uint32_t kTableEntries = 128;
+constexpr std::uint32_t kHashTypes = 0x3F;
 
 // TBL_CTL.
 constexpr std::uint32_t kBegin = 1;
@@ -118,28 +130,33 @@ bool Hardware::timer_reached() const {
 }
 
 std::uint64_t Hardware::next_due_ns() const {
-    if (!state_.timer_on) {
-        return state_.watchdog_due_ns;
+    std::uint64_t due = state_.watchdog_due_ns;
+    if (state_.timer_on) {
+        const std::uint32_t ticks = timer_reached() ? 0 : state_.timer_cmp - time_us();
+        due = std::min(
+            due, ticks == 0 ? state_.now_ns : ((state_.now_ns / kNsPerUs) + ticks) * kNsPerUs);
     }
-    if (timer_reached()) {
-        return state_.now_ns;
+    if (!state_.classifications.empty()) {
+        due = std::min(due, state_.classifications.begin()->first.time_ns);
     }
-    const std::uint32_t ticks = state_.timer_cmp - time_us();
-    const std::uint64_t timer_due_ns = ((state_.now_ns / kNsPerUs) + ticks) * kNsPerUs;
-    return std::min(timer_due_ns, state_.watchdog_due_ns);
+    if (!state_.arrivals.empty()) {
+        due = std::min(due, state_.arrivals.begin()->first.time_ns);
+    }
+    return due;
 }
 
 void Hardware::advance_to(std::uint64_t time_ns) {
     for (std::uint64_t due = next_due_ns(); due < time_ns; due = next_due_ns()) {
         state_.now_ns = due;
         settle();
+        start_frames();
     }
     state_.now_ns = time_ns;
 }
 
-/// The timer comes before the watchdog. Both are timer expiries for BEH-01, and
-/// the registers end up the same in either order.
+/// The order of BEH-01.
 void Hardware::settle() {
+    end_classifications();
     fire_timer_if_reached();
     if (state_.watchdog_due_ns <= state_.now_ns) {
         start_cpu(kWatchdog);
@@ -354,7 +371,9 @@ std::uint32_t Hardware::ev_pending() const {
 std::uint32_t Hardware::all_queues() const { return bit(fixed_.queue_count) - 1; }
 
 std::uint32_t Hardware::oldest_generation() const {
-    return state_.old_generation_held ? state_.tbl_gen - 1 : state_.tbl_gen;
+    const std::uint32_t held =
+        state_.holders.at(1 - state_.active_bank) != 0 ? state_.tbl_gen - 1 : state_.tbl_gen;
+    return state_.old_generation_held ? held - 1 : held;
 }
 
 // --- Settings bank and command slot
@@ -403,6 +422,9 @@ void Hardware::control_table(std::uint32_t command) {
         state_.active_bank = 1 - state_.active_bank;
         ++state_.tbl_gen;
         state_.transaction_open = false;
+        if (oldest_generation() != state_.tbl_gen) {
+            level_changed(EVENT_TABLE);
+        }
     } else {
         shadow() = reset_settings(shadow());
     }
@@ -426,6 +448,51 @@ void Hardware::finish_command(std::uint32_t value) {
     state_.cc_state = 0;
     state_.command.fill(kUndefinedByte);
     level_changed(EVENT_CTRL);
+}
+
+// --- Received frames
+
+void Hardware::start_frames() {
+    while (!state_.arrivals.empty() && state_.arrivals.begin()->first.time_ns <= state_.now_ns) {
+        const auto frame = state_.arrivals.extract(state_.arrivals.begin());
+        const std::uint64_t number = frame.key().frame;
+        // RXC-02: this moment decides everything about the frame.
+        const std::uint32_t result =
+            classify(frame.mapped().bytes, state_.banks.at(state_.active_bank), fixed_.sizes,
+                     {.link_up = state_.link_state == kLinkUp,
+                      .vlan_negotiated = (state_.features_negotiated[0] & kCtrlVlan) != 0});
+        state_.classifications.emplace(
+            Due{.time_ns = state_.now_ns + frame.mapped().classify_ns, .frame = number},
+            Classification{.bank = state_.active_bank, .result = result});
+        ++state_.holders.at(state_.active_bank);
+        record(Observed::classify_begin, static_cast<std::uint32_t>(number), state_.tbl_gen);
+        // BEH-01: an end at this time comes before the next arrival.
+        end_classifications();
+    }
+}
+
+void Hardware::end_classifications() {
+    while (!state_.classifications.empty() &&
+           state_.classifications.begin()->first.time_ns <= state_.now_ns) {
+        const auto frame = state_.classifications.extract(state_.classifications.begin());
+        const std::uint32_t oldest = oldest_generation();
+        --state_.holders.at(frame.mapped().bank);
+        record(Observed::classify_end, static_cast<std::uint32_t>(frame.key().frame),
+               frame.mapped().result);
+        oldest_generation_moved(oldest);
+    }
+}
+
+/// The level of TABLE is whether TBL_OLDEST equals TBL_GEN, not the value of the register.
+void Hardware::oldest_generation_moved(std::uint32_t before) {
+    const std::uint32_t oldest = oldest_generation();
+    if (oldest == before) {
+        return;
+    }
+    record_register(Observed::level, REG_TBL_OLDEST, oldest);
+    if ((oldest == state_.tbl_gen) != (before == state_.tbl_gen)) {
+        level_changed(EVENT_TABLE);
+    }
 }
 
 // --- Events
@@ -600,6 +667,42 @@ void Hardware::post_request(std::span<const std::uint8_t> bytes) {
     level_changed(EVENT_MBOX);
 }
 
+std::uint64_t Hardware::receive(std::span<const std::uint8_t> bytes, std::uint64_t arrival_ns,
+                                std::uint64_t classify_ns) {
+    if (bytes.size() > kLargestFrame || arrival_ns < state_.now_ns ||
+        classify_ns > std::numeric_limits<std::uint64_t>::max() - arrival_ns) {
+        fault();
+        return state_.frames;
+    }
+    state_.arrivals.emplace(
+        Due{.time_ns = arrival_ns, .frame = state_.frames},
+        Arrival{.bytes = {bytes.begin(), bytes.end()}, .classify_ns = classify_ns});
+    return state_.frames++;
+}
+
+void Hardware::read_config() {
+    const Bank& active = state_.banks.at(state_.active_bank);
+    const std::array<std::uint32_t, 6> words{
+        active.word(SET_MAC_LOW),
+        active.word(SET_MAC_HIGH) | (state_.host_status << 16U),
+        fixed_.sizes.pairs,  // And MTU 0.
+        kUnknownSpeed,
+        kUnknownDuplex | (kKeyBytes << 8U) | (kTableEntries << 16U),
+        kHashTypes,
+    };
+    for (std::uint32_t i = 0; i < words.size(); ++i) {
+        record(Observed::config_read, i * 4, words.at(i));
+    }
+}
+
+/// 0 for a word that the profile does not have, because this call leaves no entry.
+std::uint32_t Hardware::active_word(std::uint32_t offset) const {
+    if (offset % sizeof(std::uint32_t) != 0 || !stored_bits(offset, fixed_.sizes)) {
+        return 0;
+    }
+    return state_.banks.at(state_.active_bank).word(offset);
+}
+
 void Hardware::hold_old_generation(bool on) {
     if (on == state_.old_generation_held) {
         return;
@@ -608,9 +711,9 @@ void Hardware::hold_old_generation(bool on) {
         fault();
         return;
     }
+    const std::uint32_t oldest = oldest_generation();
     state_.old_generation_held = on;
-    record_register(Observed::level, REG_TBL_OLDEST, oldest_generation());
-    level_changed(EVENT_TABLE);
+    oldest_generation_moved(oldest);
 }
 
 void Hardware::set_misuse(std::uint32_t bits) {
