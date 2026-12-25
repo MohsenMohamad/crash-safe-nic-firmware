@@ -112,13 +112,13 @@ TEST_F(Loop, QueueServesThePendingQueuesOnly) {
     EXPECT_EQ(serve(EVENT_QUEUE), expected);
 }
 
-TEST_F(Loop, CtrlReadsTheSlotAndItsNumber) {
-    device.reg(REG_CC_STATE) = 0x000A0001;
+// A command in the slot is executed. command_test.cpp has these passes.
+TEST_F(Loop, CtrlReadsAnEmptySlotAndItsNumber) {
     device.reg(REG_CC_SEQ) = 7;
     device.raise(EVENT_CTRL);
     const std::vector<Access> expected = {
         writes(REG_EV_PENDING, 1U << EVENT_CTRL),
-        reads(REG_CC_STATE, 0x000A0001),
+        reads(REG_CC_STATE, 0),
         reads(REG_CC_SEQ, 7),
     };
     EXPECT_EQ(serve(EVENT_CTRL), expected);

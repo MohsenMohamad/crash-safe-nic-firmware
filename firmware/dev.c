@@ -24,19 +24,25 @@ enum : uint32_t {
                     | (1U << 28U), /* 60 RSS */
 };
 
-uint32_t dev_check_hardware(void) {
+bool dev_check_hardware(struct settings_sizes* sizes) {
     const uint32_t identity = hal_read(REG_HW_ID);
     const uint32_t capabilities = hal_read(REG_HW_CAPS);
     const uint32_t pairs = capabilities & 0xFFU;
     const uint32_t version = (capabilities >> 8U) & 0xFFU;
+    const uint32_t unicast = (capabilities >> 16U) & 0xFFU;
+    const uint32_t multicast = capabilities >> 24U;
     if ((identity != MODEL_IDENTITY) || (version != INTERFACE_VERSION)) {
-        return 0;
+        return false;
     }
-    /* No profile has another number of pairs, and there is no room for more. */
-    if ((pairs == 0U) || (pairs > QUEUE_MAX_PAIRS)) {
-        return 0;
+    /* The address map has no room for more, and offsets are computed from these. */
+    if ((pairs == 0U) || (pairs > QUEUE_MAX_PAIRS) || (unicast > SETTINGS_MAX_UNICAST) ||
+        (multicast > SETTINGS_MAX_MULTICAST)) {
+        return false;
     }
-    return (2U * pairs) + 1U;
+    sizes->pairs = pairs;
+    sizes->unicast = unicast;
+    sizes->multicast = multicast;
+    return true;
 }
 
 void dev_offer_features(void) {

@@ -1,19 +1,22 @@
 #pragma once
 
 // A device that answers from a table of words. It knows the bits that a write of 1
-// clears and what a CPU start changes, and nothing else: time, events and levels
-// change only when a test says so.
+// clears, what a CPU start changes, the settings bank with its transactions, and the
+// slot of the control commands. Everything else, such as time and the levels of the
+// other events, changes only when a test says so.
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "interface/registers.h"
+#include "interface/settings.h"
 
 // The address of a register.
 constexpr std::uint32_t address_of(std::uint32_t offset) { return REGISTER_BASE + offset; }
@@ -28,6 +31,9 @@ struct Access {
 
 // Shows an access in the message of a failed comparison.
 void PrintTo(const Access& access, std::ostream* out);
+
+// The words of one settings bank, by their offsets in interface/settings.h.
+using Bank = std::map<std::uint32_t, std::uint32_t>;
 
 class ScriptedDevice {
   public:
@@ -45,6 +51,24 @@ class ScriptedDevice {
     void set_time(std::uint32_t now) { reg(REG_TIME_US) = now; }
     void raise(std::uint32_t event) { reg(REG_EV_PENDING) |= 1U << event; }
     void raise_queue(std::uint32_t queue);
+
+    // Every listed word of the active bank. The constructor fills them with values that
+    // differ, so that a missing or an extra write shows.
+    [[nodiscard]] Bank& settings() { return active_; }
+    [[nodiscard]] bool is_transaction_open() const { return shadow_.has_value(); }
+
+    // Puts a command into the slot. The bytes behind its end have no defined value.
+    void post(std::span<const std::uint8_t> command, bool truncated = false);
+    // The status byte of every CC_DONE that the device accepted.
+    [[nodiscard]] const std::vector<std::uint32_t>& statuses() const { return statuses_; }
+
+    // From now on a received packet holds the active generation, until release().
+    void hold() { held_ = true; }
+    void release();
+
+    // Accesses that no test may see: unlisted or unaligned settings and command words,
+    // and writes to the command window.
+    [[nodiscard]] const std::vector<Access>& faults() const { return faults_; }
 
     // A CPU start (DEV-03, DEV-06) with the state structure full of `pattern`, up
     // to the end of the start sequence. Returns false if the CPU stopped before.
@@ -68,7 +92,18 @@ class ScriptedDevice {
     bool access(Access& access);
 
   private:
+    void access_settings(Access& access);
+    void access_command(Access& access);
+    void control_table(std::uint32_t value);
+    void complete(std::uint32_t value);
+
     std::map<std::uint32_t, std::uint32_t> words_;
+    Bank active_;
+    std::optional<Bank> shadow_;
+    bool held_ = false;
+    std::vector<std::uint8_t> window_ = std::vector<std::uint8_t>(COMMAND_SIZE, 0xEE);
+    std::vector<std::uint32_t> statuses_;
+    std::vector<Access> faults_;
     std::vector<Access> accesses_;
     std::optional<std::size_t> left_;
     Hook hook_;
@@ -78,6 +113,7 @@ class ScriptedDevice {
 Access reads(std::uint32_t offset, std::uint32_t value);
 Access writes(std::uint32_t offset, std::uint32_t value);
 Access reads_queue(std::uint32_t queue, std::uint32_t offset, std::uint32_t value);
+Access writes_settings(std::uint32_t offset, std::uint32_t value);
 Access reads_retained(std::uint32_t offset, std::uint32_t value);
 Access writes_retained(std::uint32_t offset, std::uint32_t value);
 
