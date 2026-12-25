@@ -7,10 +7,13 @@ restart at *any* moment. The card is a C++ model, and an unmodified Linux guest
 is meant to use it as its real network card. Python tests, random testing and CI
 do their best to break it.
 
-> **Status: stage 0 is done. The firmware loop of stage 1 is written, but not qualified.**
+> **Status: stages 0 and 1 are done.**
 > An unmodified Linux guest binds its stock driver to a device process with fixed
-> answers and pings it. `ci/run.sh stage 0` repeats the proof.
-> The next steps are the device model and the gate of [stage 1](docs/plan.md#stage-1-loop).
+> answers and pings it. The firmware loop runs on the card model. It serves all
+> eight kinds of event in a fair order, and it finds again every lost event except
+> a lost timer event. It does not carry out any request of the host yet.
+> `ci/run.sh stage 0` and `ci/run.sh stage 1` repeat the proofs.
+> The next step is [stage 2](docs/plan.md#stage-2-settings), the settings.
 
 ```mermaid
 flowchart LR
@@ -66,7 +69,7 @@ in this repository.
 | --- | --- |
 | 618,000 random steps with frequent CPU restarts | No failure |
 | Restart at each of 19,022 device accesses | No difference in the result |
-| Real Linux guest, 1,500 pings during 297 restarts, small prototype only | None lost |
+| Real Linux guest, 1,500 pings during almost 300 restarts, small prototype only | None lost |
 | Directed scenarios, 32 on the large and 29 on the small configuration | 2 failed on each: the trial firmware did not follow one late bandwidth rule |
 
 ## Find your way
@@ -84,7 +87,8 @@ in this repository.
 
 - [x] Specification, implementation plan and verification plan
 - [x] Stage 0: container, CI, Linux guest talks to a fixed-answer device
-- [ ] Stages 1 to 4: loop, settings, queues, restart. **First complete milestone**
+- [x] Stage 1: firmware loop with fair event service, on the card model
+- [ ] Stages 2 to 4: settings, queues, restart. **First complete milestone**
 - [ ] Stages 5 and 6: full Linux guest suite, management, bandwidth control. **All core features**
 - [ ] Stages 7 and 8: 32-bit RISC-V build, full campaign. **Core project complete**
 - [ ] Extension: crash-safe firmware update
