@@ -1,6 +1,6 @@
 #include "host/random/tests/stand_in_card.hpp"
 
-#include <unistd.h>
+#include <sys/auxv.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -127,8 +127,8 @@ StandInCard::StandInCard(Profile profile, const PowerOn& options, Observer& obse
     active_[SET_MAC_LOW / kWord] = kFactoryLow;
     active_[SET_MAC_HIGH / kWord] = kFactoryHigh;
     settings_ = checks::decode(active_, limits_).settings;
-    Random random{options.retained_seed +
-                  (flaw == Flaw::process_id ? static_cast<std::uint64_t>(getpid()) : 0)};
+    // AT_RANDOM is an address on the first stack. A child by fork has the same one.
+    Random random{options.retained_seed + (flaw == Flaw::address ? ::getauxval(AT_RANDOM) : 0)};
     for (std::uint32_t i = 0; i < RETAINED_SIZE / kWord; ++i) {
         retained_.push_back(random.word());
     }

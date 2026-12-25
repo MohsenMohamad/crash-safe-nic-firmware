@@ -29,9 +29,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-/// The exit code after an exception of the work. The sanitizers end with 1.
-constexpr int kException = 3;
-
 struct Process {
     std::size_t work = 0;
     pid_t id = 0;
@@ -58,10 +55,13 @@ void send(int descriptor, std::string_view text) {
 [[noreturn]] void work_and_exit(const Work& work, int descriptor) {
     int code = 0;
     try {
-        work([&](std::string_view text) { send(descriptor, text); });
+        if (::dup2(descriptor, STDOUT_FILENO) < 0) {
+            fail("dup2");
+        }
+        work([](std::string_view text) { send(STDOUT_FILENO, text); });
     } catch (const std::exception& error) {
         std::println(stderr, "{}", error.what());
-        code = kException;
+        code = kExceptionCode;
     }
     std::_Exit(code);
 }
@@ -110,7 +110,7 @@ void set_end(WorkResult& result, const Process& process, std::chrono::millisecon
         result.reason = WTERMSIG(status) == SIGALRM
                             ? std::string{"a step did not end before its deadline"}
                             : std::format("crash: ended by signal {}", WTERMSIG(status));
-    } else if (WEXITSTATUS(status) == kException) {
+    } else if (WEXITSTATUS(status) == kExceptionCode) {
         result.end = End::exception;
         result.reason = "the test bench threw an exception, which is on stderr";
     } else if (WEXITSTATUS(status) != 0) {
@@ -120,6 +120,18 @@ void set_end(WorkResult& result, const Process& process, std::chrono::millisecon
 }
 
 }  // namespace
+
+Work program(std::vector<std::string> words) {
+    return [words = std::move(words)](const auto& /*send*/) mutable {
+        std::vector<char*> arguments;
+        for (std::string& word : words) {
+            arguments.push_back(word.data());
+        }
+        arguments.push_back(nullptr);
+        ::execv(arguments.front(), arguments.data());
+        fail("execv");
+    };
+}
 
 std::vector<WorkResult> run_workers(std::span<const Work> works, std::size_t processes,
                                     std::chrono::milliseconds limit) {

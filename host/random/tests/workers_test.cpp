@@ -57,6 +57,15 @@ TEST(Workers, NameTheReasonAndKeepWhatWasSent) {
     EXPECT_EQ(results.at(3).end, End::done);
 }
 
+TEST(Workers, StartAnotherProgram) {
+    const std::vector<Work> works = {program({"/bin/sh", "-c", "echo hello; exit 7"}),
+                                     program({"/no/such/program"})};
+    const auto results = run_workers(works, 2, milliseconds{60'000});
+    EXPECT_EQ(results.at(0).output, "hello\n");
+    EXPECT_EQ(results.at(0).reason, "crash: exit code 7");
+    EXPECT_EQ(results.at(1).end, End::exception);
+}
+
 TEST(Workers, StopAtTheTimeLimit) {
     const std::vector<Work> works = {[](const auto& send) {
         send("begun");

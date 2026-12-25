@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -11,6 +12,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "host/random/campaign.hpp"
@@ -43,6 +45,12 @@ class Scale {
     Scale& operator=(Scale&&) = delete;
 };
 
+std::string name_of(Flaw flaw) {
+    const auto* const found =
+        std::ranges::find(kFlaws, flaw, &std::pair<std::string_view, Flaw>::second);
+    return std::string{found->first};
+}
+
 /// Runs the command with a directory of its own, because tests run side by side.
 class CommandLine : public testing::Test {
   protected:
@@ -66,7 +74,8 @@ class CommandLine : public testing::Test {
         const std::vector<std::string_view> arguments{words.begin(), words.end()};
         std::ostringstream out;
         Result result;
-        result.code = run_command_line(arguments, with(flaw), out);
+        result.code = run_command_line(
+            arguments, {.make = with(flaw), .start = {RANDOM_REHEARSAL, name_of(flaw)}}, out);
         result.output = out.str();
         return result;
     }
@@ -86,14 +95,17 @@ class CommandLine : public testing::Test {
 };
 
 /// The run is not long enough for the minimums, so it is an ERROR in itself.
-TEST_F(CommandLine, GivesEqualFilesForSeed17InTwoProcesses) {
+TEST_F(CommandLine, GivesEqualRecordsForSeed17InTwoPrograms) {
     const Result result = run(Flaw::none, {"--seeds", "17", "--steps", "1500", "--record"});
     EXPECT_FALSE(result.says("first failure: seed")) << result.output;
-    const std::string record = read(file("small-17", kRecordFile));
-    EXPECT_FALSE(record.empty());
-    EXPECT_EQ(record, read(file("small-17-again", kRecordFile)));
-    const auto replay = parse_replay(record);
+    const auto replay = parse_replay(read(file("small-17", kRecordFile)));
     ASSERT_TRUE(replay) << replay.error();
+    // Here the second program is another one, so its build ID differs.
+    auto repeated = parse_replay(read(file("small-17-again", kRecordFile)));
+    ASSERT_TRUE(repeated) << repeated.error();
+    EXPECT_NE(repeated->identity.build, replay->identity.build);
+    repeated->identity = replay->identity;
+    EXPECT_EQ(*repeated, *replay);
     EXPECT_EQ(replay->ending, Ending::pass);
     // And the file gives this record again.
     const Result again = command(Flaw::none, {"replay", file("small-17", kRecordFile)});
@@ -101,8 +113,8 @@ TEST_F(CommandLine, GivesEqualFilesForSeed17InTwoProcesses) {
     EXPECT_TRUE(again.says("1500 steps")) << again.output;
 }
 
-TEST_F(CommandLine, FindsAnotherRecordInAnotherProcess) {
-    const Result result = run(Flaw::process_id, {"--seeds", "17", "--steps", "50"});
+TEST_F(CommandLine, FindsARecordThatDependsOnTheAddressLayout) {
+    const Result result = run(Flaw::address, {"--seeds", "17", "--steps", "50"});
     EXPECT_EQ(result.code, 2);
     EXPECT_TRUE(result.says("another record in another process")) << result.output;
 }

@@ -21,7 +21,7 @@ inline constexpr auto kFlaws = std::to_array<std::pair<std::string_view, Flaw>>(
     {"gap_in_record", Flaw::gap_in_record},
     {"crash", Flaw::crash},
     {"hang", Flaw::hang},
-    {"process_id", Flaw::process_id},
+    {"address", Flaw::address},
 });
 
 /// Makes stand-ins with this flaw.
