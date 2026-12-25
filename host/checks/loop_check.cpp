@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -17,6 +18,7 @@
 #include "host/checks/sweep.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
+#include "interface/settings.h"
 
 namespace nic::checks {
 namespace {
@@ -118,13 +120,58 @@ void LoopCheck::check_access(const Observation& entry, const Timeline& before) {
         fail(entry, "LOP-04", "accesses of the pass", "256 at most", "257");
     }
     if (entry.kind != Observed::write) {
+        if (before.stage >= 2) {
+            check_repeated_read(entry, before.cpu);
+        }
         return;
+    }
+    if (before.stage >= 2) {
+        check_execution(entry, before);
     }
     if (before.cpu.served()) {
         check_later_write(entry, before);
     } else {
         check_first_write(entry, before);
     }
+}
+
+/// LOP-03: a handler does not wait for the hardware. A register that is read again and
+/// again shows it.
+void LoopCheck::check_repeated_read(const Observation& entry, const PassView& cpu) {
+    constexpr std::ptrdiff_t kMost = 4;
+    if (entry.address < REGISTER_BASE || entry.address >= SETTINGS_BASE ||
+        entry.address == spec::reg(REG_TIME_US) || entry.address == spec::reg(REG_EV_PENDING) ||
+        entry.address == spec::reg(REG_QUEUE_PENDING)) {
+        return;
+    }
+    const auto earlier = std::ranges::count_if(cpu.accesses(), [&](const Access& access) {
+        return !access.write && access.address == entry.address;
+    });
+    if (earlier >= kMost) {
+        fail(entry, "LOP-03", std::format("reads of {} in the pass", hex(entry.address)),
+             "4 at most", std::to_string(earlier + 1));
+    }
+}
+
+/// Only an execution changes the settings: in the CTRL pass that starts it, or in a
+/// TABLE pass if it waits (decision 43).
+void LoopCheck::check_execution(const Observation& entry, const Timeline& before) {
+    const bool settings =
+        entry.address == spec::reg(REG_TBL_CTL) ||
+        (entry.address >= SETTINGS_BASE && entry.address - SETTINGS_BASE < 0x1000);
+    const bool completion = before.device.completes_command(entry);
+    if (!settings && !completion) {
+        return;
+    }
+    const auto served = before.cpu.served();
+    if ((served == EVENT_CTRL && before.command.started_in_this_pass()) ||
+        (served == EVENT_TABLE && before.command.waits())) {
+        return;
+    }
+    fail(entry, "CCX-02", std::format("write of {}", hex(entry.address)),
+         "in the CTRL pass that starts a command, or in a TABLE pass while one waits",
+         served ? std::format("in another {} pass", event_names(spec::bit(*served)))
+                : std::string{"before an event is served"});
 }
 
 /// Nothing was served yet in this pass.

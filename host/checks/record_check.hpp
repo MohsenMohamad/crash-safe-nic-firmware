@@ -2,6 +2,9 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
+#include <string>
+#include <string_view>
 
 #include "host/checks/check.hpp"
 #include "host/checks/pass_view.hpp"
@@ -36,16 +39,21 @@ class RecordCheck final : public Check {
     void observe(const Observation& entry, const Timeline& before) override;
     /// Call it after the last entry, with the count of the scheduler.
     void finish(const Tally& seen);
+    /// A call of the test that no host, link or hardware can make.
+    void reject(std::string_view call, std::string_view expected, std::string actual);
 
   private:
     void check_order(const Observation& entry);
     void check_marks(const Observation& entry, Phase phase);
     void check_access(const Observation& entry, Phase phase);
+    void check_told(const Observation& entry, const Timeline& before);
 
     Cpu cpu_;
     Tally tally_;
     std::optional<Observation> last_;
     std::optional<std::uint64_t> last_access_ns_;
+    /// Generations whose bank a check needs and the bench has not shown.
+    std::set<std::uint32_t> unshown_;
 };
 
 }  // namespace nic::checks

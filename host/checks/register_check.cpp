@@ -1,18 +1,24 @@
 #include "host/checks/register_check.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "host/checks/check.hpp"
 #include "host/checks/device_view.hpp"
+#include "host/checks/host_view.hpp"
 #include "host/checks/limits.hpp"
 #include "host/checks/pass_view.hpp"
+#include "host/checks/record_check.hpp"
+#include "host/checks/settings_view.hpp"
 #include "host/checks/spec.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
+#include "interface/settings.h"
 
 namespace nic::checks {
 namespace {
@@ -21,7 +27,17 @@ bool is_access(Observed kind) { return kind == Observed::read || kind == Observe
 
 /// An entry of the device side, which may belong to the same instant as the last one.
 bool is_device_side(Observed kind) {
-    return kind == Observed::level || kind == Observed::pending || kind == Observed::lost;
+    switch (kind) {
+        case Observed::level:
+        case Observed::pending:
+        case Observed::lost:
+        case Observed::classify_begin:
+        case Observed::classify_end:
+        case Observed::config_read:
+            return true;
+        default:
+            return false;
+    }
 }
 
 /// The queue register at this address, as an offset from the base of its queue.
@@ -45,6 +61,9 @@ void RegisterCheck::observe(const Observation& entry, const Timeline& before) {
     const DeviceView& device = before.device;
     check_overdue(entry, before);
     check_wait(entry, before);
+    if (before.stage >= 2) {
+        check_stage_2(entry, before);
+    }
     if (!is_device_side(entry.kind) || entry.time_ns != now_ns_) {
         owed_ = {};
         given_ = {};
@@ -63,6 +82,7 @@ void RegisterCheck::observe(const Observation& entry, const Timeline& before) {
             } else if (entry.address == spec::reg(REG_PANIC)) {
                 restart_ = spec::kCausePanic;
             }
+            owe(device.events_caused_by(entry), 0);
             break;
         case Observed::level:
             check_level(entry, device);
@@ -178,8 +198,9 @@ void RegisterCheck::check_level(const Observation& entry, const DeviceView& devi
             break;
         }
         case REG_ERR_STICKY:
-            // The level is "ERR_STICKY not 0". One more bit need not set the event.
-            if (device.value(entry.address, entry.time_ns) == 0) {
+            // Decision 33 holds from stage 2 on. Before it the level was "ERR_STICKY not
+            // 0", and one more bit need not set the event.
+            if (device.stage() >= 2 || device.value(entry.address, entry.time_ns) == 0) {
                 set.events = spec::bit(EVENT_FATAL);
             }
             break;
@@ -220,8 +241,12 @@ void RegisterCheck::check_level(const Observation& entry, const DeviceView& devi
             }
             break;
     }
-    owed_.events |= set.events & ~given_.events;
-    owed_.queues |= set.queues & ~given_.queues;
+    owe(set.events, set.queues);
+}
+
+void RegisterCheck::owe(std::uint32_t events, std::uint32_t queues) {
+    owed_.events |= events & ~given_.events;
+    owed_.queues |= queues & ~given_.queues;
 }
 
 void RegisterCheck::check_bits(const Observation& entry, const DeviceView& device) {
@@ -236,6 +261,189 @@ void RegisterCheck::check_bits(const Observation& entry, const DeviceView& devic
     std::uint32_t& owed = queues ? owed_.queues : owed_.events;
     given |= entry.value;
     owed &= ~entry.value;
+}
+
+void RegisterCheck::check_stage_2(const Observation& entry, const Timeline& before) {
+    check_settled(entry, before);
+    check_shown_bank(entry, before);
+    check_frames_due(entry, before.host);
+    switch (entry.kind) {
+        case Observed::read:
+        case Observed::write:
+            check_access(entry, before);
+            break;
+        case Observed::level:
+            check_slot_level(entry, before);
+            break;
+        case Observed::pass_end:
+            if (before.device.settings().open()) {
+                fail(entry, "TBL-04", "transaction at the end of a pass", "none", "open");
+            }
+            break;
+        case Observed::classify_begin:
+        case Observed::classify_end:
+            check_frame(entry, before);
+            break;
+        default:
+            break;
+    }
+}
+
+/// The entries of one change have a free order. Behind them TBL_OLDEST is right.
+void RegisterCheck::check_settled(const Observation& entry, const Timeline& before) {
+    if (!started_ || (is_device_side(entry.kind) && entry.time_ns == now_ns_)) {
+        return;
+    }
+    const std::uint32_t expected =
+        before.device.oldest_held() - (before.host.holds_old_generation() ? 1U : 0U);
+    const auto actual = before.device.value(spec::reg(REG_TBL_OLDEST), now_ns_);
+    if (actual != expected) {
+        fail(entry, "TBL_OLDEST", "oldest generation held", hex(expected), hex(actual.value_or(0)));
+    }
+}
+
+void RegisterCheck::check_access(const Observation& entry, const Timeline& before) {
+    if (frame_began_ns_ == entry.time_ns) {
+        fail(entry, "BEH-01", "firmware access and arrival of a frame at one time",
+             "the access first", "the frame first");
+    }
+    const DeviceView& device = before.device;
+    if (entry.address >= COMMAND_BASE && entry.address - COMMAND_BASE < COMMAND_SIZE) {
+        check_command_window(entry, before.host);
+    }
+    if (entry.address >= SETTINGS_BASE && entry.address - SETTINGS_BASE < 0x1000 &&
+        !device.settings().listed(entry.address - SETTINGS_BASE)) {
+        fail(entry, "address map",
+             entry.kind == Observed::write ? "write to the settings window"
+                                           : "read of the settings window",
+             "a listed offset", hex(entry.address));
+    }
+    if (cpu_ == Cpu::firmware && entry.kind == Observed::write) {
+        check_misuse(entry, device);
+    }
+}
+
+void RegisterCheck::check_misuse(const Observation& entry, const DeviceView& device) {
+    // A refused CC_DONE belongs to CHK-ACK.
+    if (device.misuse_of(entry) == 0 || entry.address == spec::reg(REG_CC_DONE)) {
+        return;
+    }
+    if (entry.address == spec::reg(REG_TBL_CTL) && !device.settings().open() && entry.value == 1) {
+        fail(entry, "TBL-03", "BEGIN", "TBL_OLDEST equals TBL_GEN",
+             std::format("{} and {}", hex(device.value(spec::reg(REG_TBL_OLDEST), 0).value_or(0)),
+                         hex(device.generation())));
+        return;
+    }
+    fail(entry, "transaction", std::format("write of {}", hex(entry.address)),
+         device.settings().open() ? "no BEGIN in an open transaction" : "an open transaction",
+         device.settings().open() ? "BEGIN" : "none");
+}
+
+/// The bytes of the command. Those behind it are not defined.
+void RegisterCheck::check_command_window(const Observation& entry, const HostView& host) {
+    if (entry.kind != Observed::read || !host.command()) {
+        return;
+    }
+    const auto& bytes = host.command()->bytes;
+    const std::uint32_t offset = entry.address - COMMAND_BASE;
+    std::uint32_t mask = 0;
+    std::uint32_t expected = 0;
+    for (std::uint32_t i = 0; i < 4 && offset + i < bytes.size(); ++i) {
+        mask |= 0xFFU << (8 * i);
+        expected |= std::uint32_t{bytes[offset + i]} << (8 * i);
+    }
+    if (mask == 0) {
+        return;
+    }
+    sampled();
+    if ((entry.value & mask) != expected) {
+        fail(entry, "command window", std::format("read of {}", hex(entry.address)), hex(expected),
+             hex(entry.value & mask));
+    }
+}
+
+void RegisterCheck::check_slot_level(const Observation& entry, const Timeline& before) {
+    const auto& command = before.host.command();
+    if (!command) {
+        return;
+    }
+    const auto size = static_cast<std::uint32_t>(
+        std::min<std::size_t>(command->bytes.size(), kCommandBytes.largest));
+    const std::uint32_t state = full_slot(size) | (command->bytes.size() > size ? 2U : 0U);
+    const auto require = [&](std::uint32_t expected) {
+        if (entry.value != expected) {
+            fail(entry, "command slot", std::format("level of {}", hex(entry.address)),
+                 hex(expected), hex(entry.value));
+        }
+    };
+    if (entry.address == spec::reg(REG_CC_STATE)) {
+        require(state);
+    } else if (entry.address == spec::reg(REG_CC_SEQ)) {
+        require(before.device.value(entry.address, entry.time_ns).value_or(0) + 1);
+    }
+}
+
+/// Classifications begin and end at the times that the test gave.
+void RegisterCheck::check_frames_due(const Observation& entry, const HostView& host) {
+    for (const auto& [number, frame] : host.frames()) {
+        const std::uint64_t due = frame.generation ? frame.end_ns : frame.arrival_ns;
+        // At one time an end comes before the access, and an arrival behind it.
+        const bool before_access =
+            frame.generation && is_access(entry.kind) && frame.end_ns != frame.arrival_ns;
+        if (entry.time_ns > due || (before_access && entry.time_ns == due)) {
+            fail(entry, "BEH-01",
+                 std::format("{} of the classification of frame {}",
+                             frame.generation ? "end" : "start", number),
+                 std::format("at {} ns", due), "later");
+        }
+    }
+}
+
+void RegisterCheck::check_frame(const Observation& entry, const Timeline& before) {
+    sampled();
+    const bool begins = entry.kind == Observed::classify_begin;
+    if (begins) {
+        frame_began_ns_ = entry.time_ns;
+        if (entry.value != before.device.generation()) {
+            fail(entry, "RXC-02", std::format("generation of frame {}", entry.address),
+                 hex(before.device.generation()), hex(entry.value));
+        }
+    }
+    const auto& frames = before.host.frames();
+    const auto due = [&](const HostView::Frame& frame) {
+        return begins ? frame.arrival_ns : frame.end_ns;
+    };
+    // The earliest one, and at one time the lowest number.
+    const auto next = std::ranges::min_element(frames, {}, [&](const auto& item) {
+        const bool ready = begins != item.second.generation.has_value();
+        return std::pair{ready ? due(item.second) : ~std::uint64_t{0}, item.first};
+    });
+    if (next == frames.end() || next->first != entry.address ||
+        due(next->second) != entry.time_ns) {
+        fail(entry, "BEH-01", std::format("{} of a classification", begins ? "start" : "end"),
+             next == frames.end()
+                 ? std::string{"none"}
+                 : std::format("frame {} at {} ns", next->first, due(next->second)),
+             std::format("frame {} at {} ns", entry.address, entry.time_ns));
+    }
+}
+
+/// `active_word` shows what the writes have left in the active bank.
+void RegisterCheck::check_shown_bank(const Observation& entry, const Timeline& before) {
+    if (before.host.shown() == banks_seen_) {
+        return;
+    }
+    banks_seen_ = before.host.shown();
+    for (const std::uint32_t offset : settings_offsets(before.device.numbers())) {
+        const auto expected = before.device.settings().active(offset);
+        const std::uint32_t actual = before.host.words().at(offset / 4);
+        if (expected && actual != *expected) {
+            fail(entry, "register contents",
+                 std::format("active bank at {}", hex(SETTINGS_BASE + offset)), hex(*expected),
+                 hex(actual));
+            return;
+        }
+    }
 }
 
 }  // namespace nic::checks

@@ -28,6 +28,14 @@ std::string_view name(CheckId check) {
             return "CHK-HOST";
         case CheckId::restart:
             return "CHK-RESTART";
+        case CheckId::acknowledge:
+            return "CHK-ACK";
+        case CheckId::bank:
+            return "CHK-BANK";
+        case CheckId::window:
+            return "CHK-WINDOW";
+        case CheckId::classifier:
+            return "CHK-CLASS";
     }
     std::unreachable();
 }

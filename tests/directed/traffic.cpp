@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -221,6 +222,76 @@ Bytes tagged(Bytes frame, std::uint16_t control) {
 
 Bytes raw_frame(const Address& destination, const Bytes& rest) {
     return joined({bytes_of(destination), from_hex(kSource), rest});
+}
+
+Bytes with_options(Bytes frame) {
+    const Bytes options = {1, 1, 1, 1};
+    frame = with(std::move(frame), 14, {0x46, 0, 0, 44});
+    frame.insert(frame.begin() + 34, options.begin(), options.end());
+    return frame;
+}
+
+Bytes with_hop_by_hop(Bytes frame) {
+    const Bytes header = from_hex("06 00 01 04 00 00 00 00");
+    frame = with(std::move(frame), 18, {0, 28, 0});
+    frame.insert(frame.begin() + 54, header.begin(), header.end());
+    return frame;
+}
+
+std::vector<HeaderCase> header_cases() {
+    const Bytes t = packet(Flow::f3);
+    const Bytes x = packet(Flow::f6);
+    const Bytes longer = with(t, 14, {0x4B, 0, 0, 44});
+    std::vector<HeaderCase> cases = {
+        {"F3 as it is", t, 3},
+        {"F6 as it is", x, 3},
+        {"IPv4 version 3", with(t, 14, {0x35}), 1},
+        {"IPv4 version 5", with(t, 14, {0x55}), 1},
+        {"IPv4 version 6", with(t, 14, {0x65}), 1},
+        {"IPv6 version 5", with(x, 14, {0x50}), 1},
+        {"IPv6 version 4", with(x, 14, {0x40}), 1},
+        {"IPv6 version 7", with(x, 14, {0x70}), 1},
+        {"header length 16", with(t, 14, {0x44}), 1},
+        {"header length 44 in 58 bytes", cut_to(longer, 58), 2},
+        {"header length 44 in 57 bytes", cut_to(longer, 57), 1},
+        {"header length 44 and ports",
+         with(cut_to(with(longer, 17, {48}), 62), 58, {0xBC, 0x64, 0x08, 0xA9}), 3},
+        {"total length 19", with(t, 17, {19}), 1},
+        {"total length 20", with(t, 17, {20}), 2},
+        {"total length 23", with(t, 17, {23}), 2},
+        {"total length 24", with(t, 17, {24}), 3},
+        {"IPv4 in 33 bytes", cut_to(t, 33), 1},
+        {"IPv4 in 34 bytes", cut_to(t, 34), 2},
+        {"IPv4 in 37 bytes", cut_to(t, 37), 2},
+        {"IPv4 in 38 bytes", cut_to(t, 38), 3},
+        {"do not fragment", with(t, 20, {0x40, 0}), 3},
+        {"reserved flag", with(t, 20, {0x80, 0}), 3},
+        {"more fragments", with(t, 20, {0x20, 0}), 2},
+        {"fragment offset 1", with(t, 20, {0, 1}), 2},
+        {"largest fragment offset", with(t, 20, {0x1F, 0xFF}), 2},
+        {"payload length 0", with(x, 19, {0}), 2},
+        {"payload length 3", with(x, 19, {3}), 2},
+        {"payload length 4", with(x, 19, {4}), 3},
+        {"payload length 40", with(x, 19, {40}), 3},
+        {"IPv6 in 53 bytes", cut_to(x, 53), 1},
+        {"IPv6 in 54 bytes", cut_to(x, 54), 2},
+        {"IPv6 in 57 bytes", cut_to(x, 57), 2},
+        {"IPv6 in 58 bytes", cut_to(x, 58), 3},
+        {"next header 0", with(x, 20, {0}), 2},
+        {"next header 44", with(x, 20, {44}), 2},
+        {"IPv4 with the type of IPv6", with(t, 12, {0x86, 0xDD}), 1},
+        {"IPv6 with the type of IPv4", with(x, 12, {8, 0}), 1},
+        {"IPv4 with the type of ARP", with(t, 12, {8, 6}), 1},
+        {"tag of type 88 a8", with(tagged(t, 5), 12, {0x88, 0xA8}), 1},
+        {"one tag", tagged(t, 5), 3},
+        {"two tags", tagged(tagged(t, 5), 5), 1}};
+    for (const std::uint8_t protocol : Bytes{5, 6, 7, 16, 17, 18}) {
+        const std::uint32_t pair = protocol == kTcp || protocol == kUdp ? 3 : 2;
+        const std::string name = "protocol " + std::to_string(protocol);
+        cases.push_back({"IPv4 " + name, with(t, 23, {protocol}), pair});
+        cases.push_back({"IPv6 " + name, with(x, 20, {protocol}), pair});
+    }
+    return cases;
 }
 
 Bytes plain_frame(const Address& destination) { return raw_frame(destination, zeros(48)); }

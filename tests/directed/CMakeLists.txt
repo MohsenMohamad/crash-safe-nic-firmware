@@ -27,7 +27,9 @@ if(missing)
   return()
 endif()
 
-add_executable(directed_tests)
+# The firmware and the device model of stage 1.
+add_executable(directed_tests stage.cpp)
+target_compile_definitions(directed_tests PRIVATE BUILT_STAGE=1)
 # The machine calls the firmware, and the firmware calls the machine.
 target_link_libraries(directed_tests PRIVATE
     directed_objects "$<LINK_GROUP:RESCAN,machine,model,firmware>")

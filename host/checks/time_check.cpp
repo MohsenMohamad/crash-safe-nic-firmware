@@ -22,6 +22,9 @@ void TimeCheck::observe(const Observation& entry, const Timeline& before) {
         return;
     }
     check_lost(entry, before);
+    if (before.stage >= 2) {
+        check_command(entry, before);
+    }
     switch (entry.kind) {
         case Observed::cpu_start:
             fed_ = false;
@@ -60,6 +63,9 @@ void TimeCheck::check_lost(const Observation& entry, const Timeline& before) {
         waiting_ = 0;
         return;
     }
+    if (entry.kind == Observed::write) {
+        last_write_ = entry;
+    }
     if (waiting_ != 0) {
         check_limit(entry);
         if (entry.kind == Observed::write && before.cpu.phase() == Phase::pass &&
@@ -67,8 +73,54 @@ void TimeCheck::check_lost(const Observation& entry, const Timeline& before) {
             note_service(entry);
         }
     }
+    if (const auto lost = lost_ns_.at(EVENT_TABLE);
+        lost && entry.time_ns > *lost && before.command.waits() && !before.device.table_is_idle()) {
+        // What the lost event told is what the command waits for the end of.
+        lost_ns_.at(EVENT_TABLE).reset();
+        --waiting_;
+    }
     if (entry.kind == Observed::lost) {
-        note_loss(entry);
+        note_loss(entry, before);
+    }
+}
+
+/// CCX-04, and 15 ms if an event was lost. A command that changes settings has all the
+/// time that a frame holds an old generation.
+void TimeCheck::check_command(const Observation& entry, const Timeline& before) {
+    if (!before.device.table_is_idle()) {
+        table_idle_ns_.reset();
+    } else if (!table_idle_ns_) {
+        table_idle_ns_ = now_ns_;
+    }
+    now_ns_ = entry.time_ns;
+    if (entry.kind == Observed::cpu_start) {
+        command_loss_ns_.reset();
+    } else if (entry.kind == Observed::lost &&
+               (entry.value & (spec::bit(EVENT_CTRL) | spec::bit(EVENT_TABLE))) != 0) {
+        command_loss_ns_ = entry.time_ns;
+    }
+    const auto& command = before.host.command();
+    const auto& pending = before.host.model().pending();
+    if (!command || !pending || entry.kind == Observed::cpu_start) {
+        return;
+    }
+    // The entry of the loss may come before the one that shows the command.
+    const bool lost_event = command_loss_ns_ && *command_loss_ns_ >= command->posted_ns;
+    const bool waits_for_table = pending->verdict.ok();
+    if ((waits_for_table && !table_idle_ns_) || (lost_event && !limit_lost_events_)) {
+        return;
+    }
+    const std::uint64_t limit = lost_event ? spec::kLostEventLimitNs : spec::kCommandLimitNs;
+    const std::uint64_t due =
+        std::max({command->posted_ns, before.cpu.started_ns(),
+                  waits_for_table ? table_idle_ns_.value_or(0) : std::uint64_t{0}}) +
+        limit;
+    if (before.device.completes_command(entry)) {
+        sampled();
+    }
+    if (entry.time_ns > due) {
+        fail(entry, "CCX-04", "CC_DONE for the command in the slot", std::format("by {} ns", due),
+             "not written");
     }
 }
 
@@ -84,10 +136,20 @@ void TimeCheck::check_limit(const Observation& entry) {
     }
 }
 
-void TimeCheck::note_loss(const Observation& entry) {
-    const std::uint32_t bits = entry.address == spec::reg(REG_QUEUE_PENDING)
-                                   ? spec::bit(EVENT_QUEUE)
-                                   : entry.value & ~spec::bit(EVENT_TIMER);
+void TimeCheck::note_loss(const Observation& entry, const Timeline& before) {
+    std::uint32_t bits = entry.address == spec::reg(REG_QUEUE_PENDING)
+                             ? spec::bit(EVENT_QUEUE)
+                             : entry.value & ~spec::bit(EVENT_TIMER);
+    // A write that empties the slot or ERR_STICKY leaves nothing to do.
+    if (last_write_.time_ns == entry.time_ns && before.stage >= 2) {
+        if (last_write_.address == spec::reg(REG_CC_DONE) && !before.host.command()) {
+            bits &= ~spec::bit(EVENT_CTRL);
+        }
+        if (last_write_.address == spec::reg(REG_ERR_STICKY) &&
+            before.device.value(last_write_.address, entry.time_ns) == 0) {
+            bits &= ~spec::bit(EVENT_FATAL);
+        }
+    }
     for (std::uint32_t event = 0; event < EVENT_COUNT; ++event) {
         if ((bits & spec::bit(event)) != 0 && !lost_ns_.at(event)) {
             lost_ns_.at(event) = entry.time_ns;

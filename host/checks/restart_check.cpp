@@ -48,9 +48,10 @@ bool was_read(std::span<const Access> accesses, std::uint32_t address) {
 }
 
 std::string describe(const Observation& entry) {
-    static constexpr std::array<std::string_view, 12> kKinds = {
-        "cpu_start", "pass_begin", "pass_end", "wait_begin", "wait_end", "read",
-        "write",     "level",      "pending",  "lost",       "fault",    "closed"};
+    static constexpr std::array<std::string_view, 15> kKinds = {
+        "cpu_start", "pass_begin", "pass_end",       "wait_begin",   "wait_end",
+        "read",      "write",      "level",          "pending",      "lost",
+        "fault",     "closed",     "classify_begin", "classify_end", "config_read"};
     const auto kind = kKinds.at(std::to_underlying(entry.kind));
     return std::format("{} {} {} at {} ns", kind, hex(entry.address), hex(entry.value),
                        entry.time_ns);

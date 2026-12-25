@@ -174,6 +174,8 @@ TEST(Bench, AddsNothingToACleanRecord) {
 
 }  // namespace
 
+std::uint32_t directed::built_stage() { return 1; }
+
 namespace nic {
 
 std::unique_ptr<Machine> make_machine(Profile /*profile*/, const PowerOn& /*options*/,

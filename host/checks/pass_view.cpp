@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 
+#include "host/checks/command_view.hpp"
 #include "host/checks/device_view.hpp"
 #include "host/checks/spec.hpp"
 #include "host/checks/sweep.hpp"
@@ -36,7 +37,10 @@ std::uint32_t event_to_serve(std::uint32_t pending, std::uint64_t run, std::uint
     return behind == 0 ? lowest : static_cast<std::uint32_t>(std::countr_zero(behind));
 }
 
-void PassView::apply(const Observation& entry, const DeviceView& device) {
+void PassView::apply(const Observation& entry, const DeviceView& device,
+                     const CommandView& command) {
+    command_waits_ = command.waits();
+    completed_ |= device.completes_command(entry);
     switch (entry.kind) {
         case Observed::cpu_start:
             start(entry);
@@ -47,6 +51,7 @@ void PassView::apply(const Observation& entry, const DeviceView& device) {
             pass_time_.reset();
             served_.reset();
             served_queues_ = 0;
+            completed_ = false;
             break;
         case Observed::pass_end:
             end_pass(device);
@@ -157,7 +162,11 @@ bool PassView::sweeps() const {
 }
 
 SweepResult PassView::sweep(const DeviceView& device) const {
-    return judge_sweep(after_clear(), last_, device.numbers().queues());
+    LastService expected = last_;
+    if (command_waits_) {
+        expected.table_idle = 0;
+    }
+    return judge_sweep(after_clear(), expected, device.numbers().queues());
 }
 
 std::optional<std::uint32_t> PassView::next_sweep() const {
@@ -198,6 +207,13 @@ void PassView::end_pass(const DeviceView& device) {
         return;
     }
     remember_levels(device);
+    if (completed_) {
+        // The slot is empty now. If the command waited for the table, that is over.
+        last_.command_state = 0;
+        if (served_ == EVENT_TABLE) {
+            last_.table_idle = 1;
+        }
+    }
 }
 
 void PassView::remember_levels(const DeviceView& device) {
@@ -249,16 +265,18 @@ void PassView::remember_levels(const DeviceView& device) {
             break;
     }
     // Later stages empty a slot or change the table in the same pass. Then the
-    // firmware expects the new level, which the record does not show.
+    // firmware expects the new level. In a stage without these parts it is unknown.
     for (const Access& access : handler) {
         if (!access.write) {
             continue;
         }
-        if (access.address == spec::reg(REG_CC_DONE)) {
+        if (access.address == spec::reg(REG_MB_DONE)) {
+            last_.mailbox_state.reset();
+        } else if (device.stage() >= 2) {
+            continue;
+        } else if (access.address == spec::reg(REG_CC_DONE)) {
             last_.command_state.reset();
             last_.command_number.reset();
-        } else if (access.address == spec::reg(REG_MB_DONE)) {
-            last_.mailbox_state.reset();
         } else if (access.address == spec::reg(REG_TBL_CTL)) {
             last_.table_idle.reset();
         }

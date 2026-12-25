@@ -391,6 +391,11 @@ Settings apply(Bytes command, const Settings& before, const Limits& limits) {
     return settings;
 }
 
+ListCounts list_counts(Bytes command) {
+    const std::uint64_t unicast = number(command, 2, 4);
+    return {.unicast = unicast, .multicast = number(command, 6 + (6 * unicast), 4)};
+}
+
 const Model::Execution& Model::post(Bytes command, std::uint64_t features) {
     const Verdict verdict = judge(command, features, limits_);
     return pending_.emplace(verdict, verdict.ok() ? apply(command, settings_, limits_) : settings_);

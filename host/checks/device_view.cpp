@@ -1,5 +1,6 @@
 #include "host/checks/device_view.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -8,6 +9,7 @@
 #include "host/checks/spec.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
+#include "interface/settings.h"
 #include "interface/testbench.hpp"
 
 namespace nic::checks {
@@ -20,31 +22,63 @@ constexpr std::uint32_t capabilities(const spec::Numbers& numbers, std::uint32_t
     return numbers.pairs | (version << 8U) | (numbers.unicast << 16U) | (numbers.multicast << 24U);
 }
 
-bool matches(const PowerOn& options) {
+/// HW_CAPS as it is read.
+std::uint32_t shown_capabilities(const spec::Numbers& numbers, const PowerOn& options) {
+    return options.hw_caps.value_or(
+        capabilities(numbers, options.interface_version.value_or(spec::kInterfaceVersion)));
+}
+
+reference::Limits shown_limits(std::uint32_t capabilities) {
+    return {.pairs = capabilities & 0xFFU,
+            .unicast = (capabilities >> 16U) & 0xFFU,
+            .multicast = capabilities >> 24U};
+}
+
+/// Step 1 of the start sequence.
+bool matches(const PowerOn& options, std::uint32_t capabilities) {
+    const reference::Limits limits = shown_limits(capabilities);
     return options.hw_id.value_or(spec::kHwId) == spec::kHwId &&
-           options.interface_version.value_or(spec::kInterfaceVersion) == spec::kInterfaceVersion;
+           ((capabilities >> 8U) & 0xFFU) == spec::kInterfaceVersion && limits.pairs >= 1 &&
+           limits.pairs <= 4 && limits.unicast <= 16 && limits.multicast <= 32;
+}
+
+// TBL_CTL
+constexpr std::uint32_t kBegin = 1;
+constexpr std::uint32_t kCommit = 2;
+constexpr std::uint32_t kDefaults = 3;
+
+// ERR_STICKY
+constexpr std::uint32_t kTransactionMisuse = 1U << 1U;
+constexpr std::uint32_t kCompletionMisuse = 1U << 3U;
+
+bool in_settings(std::uint32_t address) {
+    return address >= SETTINGS_BASE && address - SETTINGS_BASE < 0x1000;
 }
 
 }  // namespace
 
-DeviceView::DeviceView(Profile profile, const PowerOn& options)
+DeviceView::DeviceView(Profile profile, const PowerOn& options, std::uint32_t stage)
     : numbers_{spec::numbers(profile)},
       first_time_us_{options.time_us},
-      identity_matches_{matches(options)},
+      limits_{shown_limits(shown_capabilities(numbers_, options))},
+      stage_{stage},
+      identity_matches_{matches(options, shown_capabilities(numbers_, options))},
       registers_(kRegisterBytes / kWord),
-      retained_(RETAINED_SIZE / kWord, Cell{.followed = true, .value = {}}) {
+      retained_(RETAINED_SIZE / kWord, Cell{.followed = true, .value = {}}),
+      settings_{numbers_} {
     set(REG_HW_ID, options.hw_id.value_or(spec::kHwId));
-    set(REG_HW_CAPS,
-        capabilities(numbers_, options.interface_version.value_or(spec::kInterfaceVersion)));
+    set(REG_HW_CAPS, shown_capabilities(numbers_, options));
     set(REG_LINK_STATE, 1);
     set(REG_LINK_RATE, numbers_.link_rate_kbit);
     for (const std::uint32_t offset :
          {REG_START_CAUSE, REG_BOOT_COUNT, REG_TIMER_CMP, REG_TIMER_ON, REG_FW_STATE,
           REG_ERR_STICKY, REG_HOST_STATE, REG_FEAT_OFFER_LOW, REG_FEAT_OFFER_HIGH,
-          REG_FEAT_DRIVER_LOW, REG_FEAT_DRIVER_HIGH, REG_HOST_STATUS, REG_CC_STATE, REG_CC_SEQ,
-          REG_MB_STATE, REG_TBL_GEN, REG_TBL_OLDEST}) {
+          REG_FEAT_DRIVER_LOW, REG_FEAT_DRIVER_HIGH, REG_HOST_STATUS, REG_CC_STATE, REG_MB_STATE}) {
         set(offset, 0);
     }
+    set(REG_CC_SEQ, options.cc_seq);
+    set(REG_TBL_GEN, options.tbl_gen);
+    set(REG_TBL_OLDEST, options.tbl_gen);
     for (std::uint32_t queue = 0; queue < numbers_.queues(); ++queue) {
         set(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_STATE, 0);
         set(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_HOST, 0);
@@ -91,6 +125,9 @@ std::optional<std::uint32_t> DeviceView::value(std::uint32_t address, std::uint6
         default:
             break;
     }
+    if (stage_ >= 2 && in_settings(address)) {
+        return settings_.window(address - SETTINGS_BASE);
+    }
     const Cell* found = cell(address);
     return found == nullptr ? std::nullopt : found->value;
 }
@@ -103,6 +140,9 @@ void DeviceView::apply(const Observation& entry) {
         case Observed::read:
             if (Cell* read = cell(entry.address); read != nullptr && read->followed) {
                 read->value = entry.value;
+            }
+            if (stage_ >= 2 && in_settings(entry.address)) {
+                settings_.learn(entry.address - SETTINGS_BASE, entry.value);
             }
             break;
         case Observed::write:
@@ -123,6 +163,12 @@ void DeviceView::apply(const Observation& entry) {
                 events_ |= entry.value & spec::kClearableEvents;
             }
             break;
+        case Observed::classify_begin:
+            held_[entry.address] = entry.value;
+            break;
+        case Observed::classify_end:
+            held_.erase(entry.address);
+            break;
         default:
             break;
     }
@@ -137,10 +183,15 @@ void DeviceView::start(const Observation& entry) {
     events_ = spec::kEventsAfterStart & spec::kClearableEvents;
     queues_ = numbers_.queue_mask();
     watchdog_due_ns_ = entry.time_ns + spec::kWatchdogNs;
+    settings_.discard();
 }
 
 void DeviceView::write(const Observation& entry) {
-    if (entry.address >= REGISTER_BASE && entry.address - REGISTER_BASE < kRegisterBytes) {
+    if (const std::uint32_t misuse = misuse_of(entry); misuse != 0) {
+        set(REG_ERR_STICKY, now(REG_ERR_STICKY) | misuse);
+    } else if (stage_ >= 2 && in_settings(entry.address)) {
+        settings_.write(entry.address - SETTINGS_BASE, entry.value);
+    } else if (entry.address >= REGISTER_BASE && entry.address - REGISTER_BASE < kRegisterBytes) {
         write_register(entry.address - REGISTER_BASE, entry);
     } else if (Cell* written = cell(entry.address); written != nullptr) {
         written->value = entry.value;
@@ -191,7 +242,8 @@ void DeviceView::write_register(std::uint32_t offset, const Observation& entry) 
             break;
         // These change levels as an effect of the write, so only a read tells.
         case REG_CC_DONE:
-            set(REG_CC_STATE, std::nullopt);
+        case REG_TBL_CTL:
+            write_stage_2(offset, entry);
             break;
         case REG_MB_DONE:
             set(REG_MB_STATE, std::nullopt);
@@ -199,13 +251,97 @@ void DeviceView::write_register(std::uint32_t offset, const Observation& entry) 
         case REG_RESET_DONE:
             set(REG_HOST_STATE, std::nullopt);
             break;
-        case REG_TBL_CTL:
-            set(REG_TBL_GEN, std::nullopt);
-            set(REG_TBL_OLDEST, std::nullopt);
+        default:
+            break;
+    }
+}
+
+void DeviceView::write_stage_2(std::uint32_t offset, const Observation& entry) {
+    if (offset == REG_CC_DONE) {
+        set(REG_CC_STATE, stage_ >= 2 ? std::optional{0U} : std::nullopt);
+        return;
+    }
+    if (stage_ < 2) {
+        set(REG_TBL_GEN, std::nullopt);
+        set(REG_TBL_OLDEST, std::nullopt);
+        return;
+    }
+    switch (entry.value) {
+        case kBegin:
+            settings_.begin();
+            break;
+        case kCommit:
+            settings_.commit();
+            set(REG_TBL_GEN, generation() + 1);
+            set(REG_TBL_OLDEST, oldest_held());
+            break;
+        case kDefaults:
+            settings_.defaults();
             break;
         default:
             break;
     }
+}
+
+std::uint32_t DeviceView::now(std::uint32_t offset) const {
+    return registers_[offset / kWord].value.value_or(0);
+}
+
+std::uint64_t DeviceView::features() const {
+    return (std::uint64_t{now(REG_FEAT_DRIVER_HIGH)} << 32U) | now(REG_FEAT_DRIVER_LOW);
+}
+
+std::uint32_t DeviceView::oldest_held(std::uint32_t generation) const {
+    std::uint32_t age = 0;
+    for (const auto& [frame, held] : held_) {
+        age = std::max(age, generation - held);
+    }
+    return generation - age;
+}
+
+bool DeviceView::completes_command(const Observation& entry) const {
+    return stage_ >= 2 && entry.kind == Observed::write &&
+           entry.address == spec::reg(REG_CC_DONE) && slot_is_full() &&
+           (entry.value & 0xFFFFU) == (now(REG_CC_SEQ) & 0xFFFFU);
+}
+
+std::uint32_t DeviceView::misuse_of(const Observation& entry) const {
+    if (stage_ < 2 || entry.kind != Observed::write) {
+        return 0;
+    }
+    if (entry.address == spec::reg(REG_CC_DONE)) {
+        return completes_command(entry) ? 0 : kCompletionMisuse;
+    }
+    bool refused = in_settings(entry.address) && settings_.listed(entry.address - SETTINGS_BASE) &&
+                   !settings_.open();
+    if (entry.address == spec::reg(REG_TBL_CTL)) {
+        refused = entry.value == kBegin
+                      ? settings_.open() || !table_is_idle()
+                      : (entry.value == kCommit || entry.value == kDefaults) && !settings_.open();
+    }
+    return refused ? kTransactionMisuse : 0;
+}
+
+bool DeviceView::commits(const Observation& entry) const {
+    return stage_ >= 2 && entry.kind == Observed::write &&
+           entry.address == spec::reg(REG_TBL_CTL) && entry.value == kCommit && settings_.open();
+}
+
+std::uint32_t DeviceView::events_caused_by(const Observation& entry) const {
+    if (stage_ < 2 || entry.kind != Observed::write) {
+        return 0;
+    }
+    if (completes_command(entry)) {
+        return spec::bit(EVENT_CTRL);
+    }
+    if (commits(entry)) {
+        const std::uint32_t next = generation() + 1;
+        return (oldest_held(next) == next) == table_is_idle() ? 0 : spec::bit(EVENT_TABLE);
+    }
+    const std::uint32_t misuse = now(REG_ERR_STICKY);
+    const bool cleared = entry.address == spec::reg(REG_ERR_STICKY) && (misuse & entry.value) != 0;
+    const bool added = (misuse_of(entry) & ~misuse) != 0;
+    return cleared || added ? spec::bit(EVENT_FATAL) : 0;
 }
 
 void DeviceView::arm(std::uint64_t time_ns) {

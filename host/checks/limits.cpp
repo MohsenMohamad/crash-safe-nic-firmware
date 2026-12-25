@@ -37,6 +37,15 @@ std::optional<std::string_view> unless(bool possible, std::string_view values) {
 
 }  // namespace
 
+bool may_negotiate(std::uint64_t features) {
+    constexpr std::uint64_t kOffered =
+        (std::uint64_t{spec::kFeaturesHigh} << 32U) | spec::kFeaturesLow;
+    // CTRL_VQ, MQ and VERSION_1
+    constexpr std::uint64_t kNeeded =
+        (std::uint64_t{1} << 17U) | (std::uint64_t{1} << 22U) | (std::uint64_t{1} << 32U);
+    return (features & ~kOffered) == 0 && (features & kNeeded) == kNeeded;
+}
+
 std::optional<std::string_view> possible_instead(std::uint32_t offset, std::uint32_t value,
                                                  const spec::Numbers& numbers) {
     switch (offset) {

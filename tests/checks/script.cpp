@@ -88,6 +88,16 @@ std::uint64_t Script::end_pass() {
 
 void Script::close() { add(Observed::closed); }
 
+void Script::play(nic::checks::Suite& suite) const {
+    auto call = calls_.begin();
+    for (const nic::Observation& entry : entries_) {
+        for (; call != calls_.end() && call->first <= entry.number; ++call) {
+            call->second(suite);
+        }
+        suite.observe(entry);
+    }
+}
+
 nic::checks::Tally tally_of(const std::vector<nic::Observation>& entries) {
     nic::checks::Tally tally;
     for (const nic::Observation& entry : entries) {
@@ -101,11 +111,9 @@ nic::checks::Tally tally_of(const std::vector<nic::Observation>& entries) {
 namespace {
 
 std::vector<nic::checks::Violation> judge(const Script& record, const Setting& setting) {
-    nic::checks::Suite suite{setting.profile, setting.options, setting.cpu};
+    nic::checks::Suite suite{setting.profile, setting.options, setting.cpu, setting.stage};
     suite.time().limit_lost_events(setting.limit_lost_events);
-    for (const nic::Observation& entry : record.entries()) {
-        suite.observe(entry);
-    }
+    record.play(suite);
     suite.finish(tally_of(record.entries()));
     return suite.violations();
 }
