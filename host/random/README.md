@@ -1,0 +1,104 @@
+# Random host
+
+Drives a card with long random sequences of legal and illegal operations, after the
+[plan](../../docs/verification/plan.md#random-host). The [checks](../checks/README.md)
+judge every step. This directory decides what is sent, and never what is right.
+
+## Run it
+
+```sh
+build/gcc/host/random/random_host run                       # change set, both profiles
+build/gcc/host/random/random_host run --profile small --seeds 17,31 --steps 5000
+build/gcc/host/random/random_host run --set qualification --output build/qualification
+build/gcc/host/random/random_host replay build/random-host/small-31/shrunk.jsonl
+```
+
+| Option of `run` | Meaning | Default |
+| --- | --- | --- |
+| `--profile` | `primary`, `small` or `both` | `both` |
+| `--set` | `change`, `qualification` or `stress`, with the steps of the plan | `change` |
+| `--seeds` | Numbers instead of a set | |
+| `--steps` | For each seed and profile, behind `--set` or alone | 20,000 |
+| `--jobs` | Seeds at one time | One for each CPU |
+| `--time-limit` | Seconds for one seed | 300 |
+| `--shrink-runs` | Episodes to try at most to make a failure smaller | 2,000 |
+| `--output` | Directory of the replay files | `build/random-host` |
+| `--record` | Also write a replay file of every whole seed | Off |
+
+| Option of `replay` | Meaning |
+| --- | --- |
+| `--profile` | Refuse a file of another profile |
+| `--other-program` | Run a file of another source. Its record is not compared |
+| `--time-limit` | As above |
+
+The last line is the result, and the exit code says the same.
+
+| Result | Code | When |
+| --- | ---: | --- |
+| PASS | 0 | Every seed ran to its end, no check failed, and all counts reach the plan |
+| FAIL | 1 | A check failed. `replay` gives it also for a failure that was expected |
+| ERROR | 2 | No verdict: an empty bin, too little activity, no step, an episode with something open, a mistake of the test bench, a crash, the time limit, or a damaged replay file |
+| NOT_RUN | 2 | Firmware or device model are not there for stage 2 |
+
+A single seed has too few drops for the minimums, so it ends with ERROR. Its own line
+still says PASS if no check failed. A failure ends its seed early, so missing counts say
+nothing in that run and the result is FAIL.
+
+## How a run works
+
+| Part | Task |
+| --- | --- |
+| [random.hpp](random.hpp) | The only source of chance, with a published algorithm |
+| [generator.hpp](generator.hpp) | Traits of a seed, beginning of an episode, next operation by weights |
+| [commands.hpp](commands.hpp), [frames.hpp](frames.hpp) | Bytes for a command with one chosen fault, and for a frame with one aim |
+| [player.hpp](player.hpp) | Runs an episode on a judged card and applies the schedule |
+| [replay.hpp](replay.hpp), [shrink.hpp](shrink.hpp) | Replay files, and smaller episodes with the same failure |
+| [campaign.hpp](campaign.hpp), [workers.hpp](workers.hpp) | A whole seed, and one process for each |
+
+- **One process for each seed.** The firmware has one state structure, and a crash or an
+  endless loop then ends one seed only. Seed 17 runs in two processes, whose records must
+  be equal.
+- **Decisions belong to operations.** An operation acts between two passes, or before or
+  after the access with a number that counts from its start. So a decision stays the same
+  if another operation is removed.
+- **One command at a time.** A command waits for an empty slot. If an old generation is
+  held then, it is released first.
+- **Same failure.** Two failures are the same if check, rule and field are equal. Decimal
+  numbers and hashes in the field are left out, because they count frames and passes.
+
+## Replay file
+
+One JSON object per line, without spaces, in this order. The program accepts only lines
+that it would write itself.
+
+| Line | Fields |
+| --- | --- |
+| Header | `replay`: format version 1. `commit`, with a `+` if the source had local changes. `build`: build ID. `profile`. `seed` |
+| Episode | `features`: 16 hexadecimal digits. `time_us`, `tbl_gen`, `cc_seq`: the first values |
+| Operation | `id`. `run_ns`: how long the card runs then. `before_access` or `after_access`, if it acts inside a pass. `op` and its values |
+| End of an episode | `steps`. `hash`: final state hash |
+| Ending | `end`: `pass`, `fail`, `error` or `crash`. `check`, `rule`, `field` of a failure. `sum`: checksum of all lines above |
+
+| `op` | Values |
+| --- | --- |
+| `command` | `size`, `bytes` |
+| `frame` | `delay_ns` until its arrival, `classify_ns`, `size`, `bytes` |
+| `link` | `up`, `rate_kbit` |
+| `raise`, `lose` | `event` |
+| `raise_queue` | `queue` |
+| `hold` | `on` |
+| `config`, `wait` | None |
+
+`bytes` leaves out zeros at the end, and `size` counts them. The final state hash covers
+every entry of the record and the active settings at the end. A FNV-1a checksum shows
+damage. It does not protect against a person, so all values are checked too.
+
+The same commit gives the same operations and hashes with every compiler. Only `build`
+differs. A file of another commit is refused, because its record cannot be promised.
+After a crash, the file ends with the operation in which it happened.
+
+## Tests
+
+`tests/` has a small card and firmware of its own, the stand-in, which can be given one of
+several flaws. It borrows classifier and commands from the reference model, so it says
+nothing about them. `random_rehearsal FLAW run ...` is the command above with that card.

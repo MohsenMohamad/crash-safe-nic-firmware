@@ -1,11 +1,16 @@
 add_library(random_stand_in STATIC stand_in.cpp stand_in_card.cpp)
 target_link_libraries(random_stand_in PUBLIC random_host_parts)
 
+# The program of the random host with the stand-in as its card.
+add_executable(random_rehearsal rehearsal_main.cpp)
+target_link_libraries(random_rehearsal PRIVATE random_stand_in)
+
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
 add_executable(random_host_tests
-    bins_test.cpp campaign_test.cpp commands_test.cpp frames_test.cpp generator_test.cpp
-    player_test.cpp random_test.cpp replay_test.cpp shrink_test.cpp)
+    bins_test.cpp campaign_test.cpp command_line_test.cpp commands_test.cpp frames_test.cpp
+    generator_test.cpp player_test.cpp random_test.cpp replay_test.cpp shrink_test.cpp
+    workers_test.cpp)
 target_link_libraries(random_host_tests PRIVATE random_stand_in GTest::gtest_main)
 gtest_discover_tests(random_host_tests)
