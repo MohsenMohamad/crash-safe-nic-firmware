@@ -17,10 +17,10 @@ enum class Observed : std::uint8_t {
     write,       //            address          value written
     // Device and host side
     level,    //               register         new value, not changed by a write
-    pending,  //               pending register bits set by hardware, also if set before
+    pending,  //               pending register bits set, also if set before, and by injection
     lost,     //               pending register bits that a lost event left out
     // The run itself
-    fault,   //                address          illegal use of the device or of this interface
+    fault,   //                address          -
     closed,  //                -                -
 };
 
@@ -32,8 +32,15 @@ enum class Observed : std::uint8_t {
 ///  - The last entry is `closed`. Without it the record is incomplete.
 /// `level` covers every register except TIME_US and TIME_S, also TIMER_ON when the
 /// timer fires. `cpu_start` stands for all effects of DEV-03 and DEV-06, which get no entries
-/// of their own. The start sequence is not a pass and has no marks. A `fault`
-/// fails the test.
+/// of their own. The start sequence is not a pass and has no marks.
+///
+/// A change of a queue has one `pending` or `lost` entry, on QUEUE_PENDING. The bit
+/// of QUEUE in EV_PENDING follows from it and gets none. The entries of one change
+/// are at one time, and their order is free.
+///
+/// `fault` is an illegal use of the device or of this interface, and fails the test.
+/// An illegal access is recorded like any other, a read with value 0, and the `fault`
+/// with the same address follows it. The `fault` of an impossible call has address 0.
 struct Observation {
     std::uint64_t number = 0;
     std::uint64_t time_ns = 0;

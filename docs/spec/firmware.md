@@ -108,7 +108,7 @@ order of the reads is free.
 
 | Step | Action |
 | ---: | --- |
-| 1 | Check HW_ID and interface version before any write. On mismatch write FW_STATE 2. From then on the firmware only feeds the watchdog, once per pass, and LOP-06 does not apply |
+| 1 | Check HW_ID, interface version and sizes in HW_CAPS before any write. `P` must be 1 to 4, with at most 16 unicast and 32 multicast entries. On mismatch write FW_STATE 2. From then on the firmware only feeds the watchdog, once per pass, and LOP-06 does not apply |
 | 2 | Repair the trace header and write trace record 1. Load the newest valid retained record, or defaults. After a watchdog or panic start, add the start time, apply HLT-04 and commit |
 | 3 | Write FEAT_OFFER. The value is the same on every start |
 | 4 | Arm the sweep timer and set every software-pending bit, TIMER included |

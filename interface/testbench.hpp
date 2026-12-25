@@ -36,15 +36,17 @@ class Stimulus {
 
     [[nodiscard]] virtual std::uint64_t now_ns() const = 0;
 
-    /// `rate_kbit` is ignored while the link is down.
+    /// `rate_kbit` is ignored while the link is down. Below 1,000,000 the
+    /// specification promises nothing. The device accepts it all the same.
     virtual void set_link(bool up, std::uint32_t rate_kbit) = 0;
     virtual void set_host_enable(std::uint32_t queue, bool enabled) = 0;
     /// Impossible while a reset is requested.
     virtual void set_driver_ok(std::uint64_t negotiated_features) = 0;
     virtual void request_reset() = 0;
     /// Fills the control command slot, which must be empty: class, command, data.
+    /// At least 2 bytes, because the queue rejects a shorter chain (RNG-16).
     virtual void post_command(std::span<const std::uint8_t> bytes) = 0;
-    /// Fills the mailbox request slot, which must be empty.
+    /// Fills the mailbox request slot, which must be empty. 20 to 256 bytes.
     virtual void post_request(std::span<const std::uint8_t> bytes) = 0;
 
     /// Injection. As long as it is on, TBL_OLDEST reads one less than TBL_GEN.
@@ -52,14 +54,17 @@ class Stimulus {
     /// Injection. Sets bits of ERR_STICKY.
     virtual void set_misuse(std::uint32_t bits) = 0;
     /// Injection. Sets a pending bit, as if the level had changed and changed
-    /// back. QUEUE is raised through one of its queues.
+    /// back. The record gets the `pending` entry and no `level`. QUEUE is raised
+    /// through one of its queues.
     virtual void raise_event(std::uint32_t event) = 0;
     virtual void raise_queue(std::uint32_t queue) = 0;
     /// Injection. The next change that would set the bit of this event leaves it
-    /// as it is, once. For QUEUE this is the next bit of QUEUE_PENDING. The two
-    /// raise functions and a CPU start are not affected.
+    /// as it is, once. For QUEUE this is the next bit of QUEUE_PENDING. A change
+    /// whose bit is already set counts too. A second call before that change adds
+    /// nothing. The two raise functions and a CPU start are not affected.
     virtual void lose_next(std::uint32_t event) = 0;
-    /// Injection. Restarts the CPU with this START_CAUSE. It takes no time.
+    /// Injection. Restarts the CPU with this START_CAUSE, 1 to 3. Cause 0 is a
+    /// power-on. It takes no time.
     virtual void restart_cpu(std::uint32_t cause) = 0;
 };
 
@@ -74,8 +79,9 @@ struct Access {
 ///  1. Everything that is due up to t, by BEH-01.
 ///  2. before(). A CPU restart here means that the access does not happen.
 ///  3. The access takes effect.
-///  4. after(), still at time t. A CPU restart here follows the access.
-///  5. Time moves to t + 100 ns.
+///  4. after(), still at time t. A CPU restart here follows the access. It is
+///     also called for a write that restarts the CPU itself.
+///  5. Time moves to t + 100 ns, also if the CPU has restarted.
 /// A test therefore writes `[x → y]` as after(x) or as before(y).
 class Scheduler {
   public:
