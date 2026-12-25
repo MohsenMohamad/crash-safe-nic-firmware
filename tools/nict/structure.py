@@ -1,5 +1,6 @@
-"""The job `static`: the structure of the firmware, rows W-FWK-01 to W-FWK-04, and
-two analyzers. It reads the source and the objects of the preset `gcc`."""
+"""The job `static`: the structure of the firmware, rows W-FWK-01 to W-FWK-04, two
+analyzers, the adopted rules of docs/standards.md and the compiler flags. It reads
+the source and the objects of the preset `gcc`."""
 
 import json
 import re
@@ -38,6 +39,16 @@ CPPCHECK = (
     "--inline-suppr",
     "--error-exitcode=1",
     "--quiet",
+)
+
+CPPCHECK_RULES = (
+    "cppcheck",
+    "--std=c23",
+    "--addon=misra",
+    "--enable=style,warning",
+    "--inline-suppr",
+    "--quiet",
+    "--template={file}:{line} {id}",
 )
 
 
@@ -299,7 +310,69 @@ def _files_of(sources: Sequence[Source], root: Path) -> list[str]:
     return sorted({source.path for source in sources} | headers)
 
 
-# The analyzers
+# The analyzers and the adopted rules
+
+
+def adopted_checks(standards: str, tool: str) -> list[str]:
+    """The checks of a tool in the list of adopted rules."""
+    listed = tables.markdown_rows(standards, ("Rule", "MISRA C", "CERT C", "Checked by"))
+    checks = [row[3].removeprefix(f"{tool} ") for row in listed if row[3].startswith(f"{tool} ")]
+    if not checks:
+        raise InfrastructureError(f"docs/standards.md lists no check of {tool}")
+    return [check.strip("`") for check in checks]
+
+
+def adopted_rule_problems(
+    sources: Sequence[Source], adopted: Sequence[str], root: Path
+) -> Iterator[str]:
+    """What cppcheck finds against the adopted rules. It reports others as well."""
+    for source in sources:
+        options = [option for option in source.options if option.startswith(("-I", "-D", "-U"))]
+        done = subprocess.run(
+            [*CPPCHECK_RULES, *options, source.path],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode != 0:
+            raise InfrastructureError(f"cppcheck cannot read {source.path}: {done.stderr}")
+        for line in (done.stdout + done.stderr).splitlines():
+            place, _, check = line.rpartition(" ")
+            if check in adopted:
+                yield f"{place}: {check}"
+
+
+def firmware_flags(toolchain: str) -> list[str]:
+    flags = [
+        flag
+        for cell, build, *_ in tables.markdown_rows(toolchain, ("Flag", "Build", "Reason"))
+        if build in ("All", "Firmware")
+        for flag in re.findall(r"-[^\s,`]+", cell)
+        if "c++" not in flag
+    ]
+    if not flags:
+        raise InfrastructureError("docs/toolchain.md lists no flags of the firmware")
+    return flags
+
+
+def flag_problems(root: Path, toolchain: str) -> Iterator[str]:
+    """The compiler enforces rules only with the flags that docs/toolchain.md lists."""
+    wanted = firmware_flags(toolchain)
+    commands = json.loads((root / "build" / PRESET / "compile_commands.json").read_text("utf-8"))
+    for entry in commands:
+        path = Path(entry["file"]).resolve()
+        if not path.is_relative_to(root.resolve() / SOURCES):
+            continue
+        name = str(path.relative_to(root.resolve()))
+        if name.startswith(OTHER_SOURCES):
+            continue
+        # CMake writes the older name of C23.
+        given = ["-std=c23" if f == "-std=c2x" else f for f in shlex.split(entry["command"])]
+        if off := [flag for flag in given if flag.startswith("-Wno-") or flag == "-w"]:
+            yield f"{name}: compiled with {off[0]}"
+        if missing := [flag for flag in wanted if flag not in given]:
+            yield f"{name}: compiled without {' '.join(missing)}"
 
 
 def analyzer_problems(sources: Sequence[Source], root: Path) -> Iterator[str]:
@@ -354,6 +427,8 @@ def run_static(selection: Sequence[str], root: Path = Path()) -> list[Result]:
         "W-FWK-04": lambda: order_problems(sources, order, root),
         "cppcheck": lambda: cppcheck_problems(sources, root),
         "gcc -fanalyzer": lambda: analyzer_problems(sources, root),
+        "adopted rules": lambda: adopted_rule_problems(sources, adopted, root),
+        "flags": lambda: flag_problems(root, toolchain),
     }
     if unknown := set(selection) - set(checks):
         return [Result(test=n, state=State.ERROR, reason="no such check") for n in sorted(unknown)]
@@ -361,6 +436,8 @@ def run_static(selection: Sequence[str], root: Path = Path()) -> list[Result]:
     try:
         build(root)
         sources = firmware_sources(root)
+        adopted = adopted_checks((root / "docs/standards.md").read_text("utf-8"), "cppcheck")
+        toolchain = (root / "docs/toolchain.md").read_text("utf-8")
         order = module_order((root / "docs/spec/firmware.md").read_text(encoding="utf-8"))
     except (InfrastructureError, OSError) as error:
         return [Result(test=name, state=State.ERROR, reason=str(error)) for name in wanted]
