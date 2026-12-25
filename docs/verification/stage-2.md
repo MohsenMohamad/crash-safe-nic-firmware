@@ -249,7 +249,7 @@ The test plays the CPU: BEGIN, writes to the window, COMMIT, then frames of 0 µ
 | --- | --- | --- |
 | W-CTL-36 | *Wide*. F3 and F6 as TCP, as UDP, protocol 1, with each type alone | `0x01`: 2 2 2 1 1 1. `0x02`: 3 1 1 1 1 1. `0x04`: 1 3 1 1 1 1. `0x08`: 1 1 1 2 2 2. `0x10`: 1 1 1 3 1 1. `0x20`: 1 1 1 1 3 1. `0x3F`: 3 3 2 3 3 2 |
 | W-CTL-41 | 16 entries U(`i`), 32 entries M(`i`). D, U(0), U(15), M(0), M(31), each with byte `b` changed by XOR `0x04` for `b` = 0 and `0x80` for 1 to 5 | MODE 30 times. The five addresses themselves: pair 0. Unicast list {M(0)} and multicast list {A}: M(0) and A give MODE |
-| W-SET-28 | Bank with other values, BEGIN, DEFAULTS, COMMIT. `hold_old_generation(true)`, BEGIN. CC_DONE := 1 for an empty slot. CC_DONE := 2 while command 1 waits. ERR_STICKY 8, `set_misuse(1)`, then ERR_STICKY := 1 | Reset values, MAC as before. ERR_STICKY 2, 8, 8, slot full. FATAL is pending after each change, also after the last one, which leaves 8 |
+| W-SET-28 | Bank with other values, BEGIN, DEFAULTS, COMMIT. BEGIN, a MAC address, DEFAULTS, COMMIT. BEGIN, `FFFFFFFF` in a word of each kind, COMMIT, `FFFFFFFF` in HOST_STATUS. `hold_old_generation(true)`, BEGIN. CC_DONE := 1 for an empty slot. CC_DONE := 2 while command 1 waits. ERR_STICKY 8, `set_misuse(1)`, then ERR_STICKY := 1 | Reset values, MAC as before. The MAC address of the shadow. Reserved bits read 0, all others 1, before and after COMMIT. ERR_STICKY 2, 8, 8, slot full. FATAL is pending after each change, also after the last one, which leaves 8 |
 
 W-CTL-37, with *Wide* and types `0x3F`: pair 3 stands for the ports, 2 for the addresses,
 1 for no type. `T` is F3 as TCP, `X` is F6 as TCP.

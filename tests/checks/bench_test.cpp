@@ -72,6 +72,10 @@ class Player : public Base {
     void raise_queue(std::uint32_t /*queue*/) override {}
     void lose_next(std::uint32_t /*event*/) override {}
     void restart_cpu(std::uint32_t /*cause*/) override {}
+    std::uint64_t receive(std::span<const std::uint8_t> /*bytes*/, std::uint64_t /*arrival_ns*/,
+                          std::uint64_t /*classify_ns*/) override {
+        return 0;
+    }
     [[nodiscard]] std::uint32_t active_word(std::uint32_t /*offset*/) const override {
         return kWord;
     }
@@ -177,6 +181,23 @@ TEST(Bench, AddsNothingToACleanRecord) {
     prepare(of_firmware(), false);
     EXPECT_EQ(failures_of([] { const directed::Bench bench; }).size(), 0U);
     EXPECT_EQ(replay().closed, 1);
+}
+
+/// A refused frame fails the run and gets no number, so the next one is frame 0.
+TEST(Bench, RefusesAFrameFromThePast) {
+    prepare(of_firmware(), false);
+    const auto failures = failures_of([] {
+        directed::Bench bench;
+        const auto& frames = bench.suite().timeline().host.frames();
+        const std::uint64_t now_ns = bench.machine().now_ns();
+        bench.machine().receive({}, now_ns - 1, 0);
+        EXPECT_TRUE(frames.empty());
+        bench.machine().receive({}, now_ns, 0);
+        EXPECT_TRUE(frames.contains(0));
+    });
+    ASSERT_EQ(failures.size(), 1U);
+    EXPECT_TRUE(failures[0].contains("CHK-HARNESS")) << failures[0];
+    EXPECT_TRUE(failures[0].contains("receive")) << failures[0];
 }
 
 /// A wrong offset fails the run and does not reach the card.

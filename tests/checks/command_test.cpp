@@ -288,6 +288,47 @@ TEST(RegisterCheck2, FindsAWrongWordOfTheWindow) {
                   x.record().read_at(COMMAND_BASE, 0x00060002));
 }
 
+/// Bits that the table of the window does not name read 0, in a setting and in a word
+/// that is none.
+TEST(RegisterCheck2, KnowsTheReservedBitsOfTheWindow) {
+    constexpr std::uint32_t kAll = 0xFFFFFFFF;
+    struct Case {
+        std::uint32_t offset;
+        std::uint32_t kept;
+    };
+    const std::vector<Case> cases = {
+        {.offset = SET_RX_MODE, .kept = 0xF},        {.offset = SET_MAC_LOW, .kept = kAll},
+        {.offset = SET_MAC_HIGH, .kept = 0xFFFF},    {.offset = SET_RSS, .kept = 0xFFFFFF01},
+        {.offset = SET_HASH_TYPES, .kept = kAll},    {.offset = SET_UNICAST, .kept = kAll},
+        {.offset = SET_UNICAST + 4, .kept = 0xFFFF}, {.offset = SET_MULTICAST + 4, .kept = 0xFFFF},
+    };
+    for (const Case& word : cases) {
+        for (const std::uint32_t shown : {word.kept, word.kept ^ 0x80U, word.kept ^ 0x80000000U}) {
+            Exchange x = with_command();
+            script::Script& record = x.record();
+            x.read_table();
+            x.begin();
+            record.write_at(SETTINGS_BASE + word.offset, kAll);
+            const std::uint64_t read = record.read_at(SETTINGS_BASE + word.offset, shown);
+            if (shown != word.kept) {
+                x.expect_fail(CheckId::registers, "register contents", read);
+                continue;
+            }
+            // Back to what the bank of this record has.
+            record.write_at(SETTINGS_BASE + word.offset, x.word(word.offset));
+            x.edit(SET_VLAN, 0x20);
+            x.commit();
+            x.read_table();
+            x.done(1);
+            x.trace(5, 0);
+            x.end_pass();
+            x.settle();
+            x.close();
+            x.expect_pass();
+        }
+    }
+}
+
 struct FrameEntry {
     nic::Observed kind;
     std::uint32_t frame;

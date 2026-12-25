@@ -98,6 +98,22 @@ std::vector<std::uint32_t> encode(const Settings& settings) {
     return words;
 }
 
+std::uint32_t reserved_bits(std::uint32_t offset) {
+    switch (offset) {
+        case SET_RX_MODE:
+            return 0xFFFFFFF0;
+        case SET_MAC_HIGH:
+            return 0xFFFF0000;
+        case SET_RSS:
+            return 0x000000FE;
+        default:
+            // Bytes 4 and 5 of an entry.
+            return offset >= SET_UNICAST && offset % SET_FILTER_STRIDE == SET_FILTER_HIGH
+                       ? 0xFFFF0000
+                       : 0;
+    }
+}
+
 Card::Card(nic::Profile profile, const nic::PowerOn& options, nic::Observer& observer,
            const Habits& habits)
     : numbers_{spec::numbers(profile)},
@@ -333,8 +349,10 @@ std::uint32_t Card::oldest() const {
 
 std::uint64_t Card::receive(std::span<const std::uint8_t> bytes, std::uint64_t arrival_ns,
                             std::uint64_t classify_ns) {
-    if (arrival_ns < now_ns_) {
+    // A refused frame gets no number, and nobody uses the one that comes back.
+    if (arrival_ns < now_ns_ || bytes.size() > nic::checks::kLargestFrame) {
         impossible();
+        return next_frame_;
     }
     frames_.push_back({.number = next_frame_,
                        .bytes = {bytes.begin(), bytes.end()},
@@ -672,7 +690,7 @@ bool Card::store_settings(std::uint32_t offset, std::uint32_t value) {
         return false;
     }
     if (open_) {
-        banks_.at(1 - active_)[offset / kWord] = value;
+        banks_.at(1 - active_)[offset / kWord] = value & ~reserved_bits(offset);
     } else {
         misuse(1);
     }
@@ -819,7 +837,7 @@ void Card::control_table(std::uint32_t value) {
             return;
         }
         if (value == 3) {
-            const auto mac = nic::checks::decode(active, limits_of(numbers_)).settings.mac;
+            const auto mac = nic::checks::decode(shadow, limits_of(numbers_)).settings.mac;
             shadow = encode(nic::reference::reset_settings(limits_of(numbers_), mac));
             return;
         }

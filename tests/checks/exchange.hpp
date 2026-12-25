@@ -37,6 +37,8 @@ class Exchange {
     std::uint64_t begin();
     /// A write to the settings window. The bank of the device gets it with COMMIT.
     std::uint64_t edit(std::uint32_t offset, std::uint32_t value);
+    /// This word of the active bank.
+    [[nodiscard]] std::uint32_t word(std::uint32_t offset) const { return bank_.at(offset / 4); }
     /// If a frame holds the old generation, TABLE becomes pending.
     std::uint64_t commit();
     std::uint64_t done(std::uint32_t value);

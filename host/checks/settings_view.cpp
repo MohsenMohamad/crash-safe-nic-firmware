@@ -17,6 +17,23 @@ constexpr std::uint32_t kKeyBytes = 40;
 constexpr std::uint32_t kTableBytes = 128;
 constexpr std::uint32_t kVlanBytes = 512;
 
+/// The bits that the table names. The others are reserved, so they read 0.
+constexpr std::uint32_t named_bits(std::uint32_t offset) {
+    constexpr std::uint32_t kBytes4And5 = 0x0000FFFF;
+    switch (offset) {
+        case SET_RX_MODE:
+            return 0x0000000F;
+        case SET_MAC_HIGH:
+            return kBytes4And5;
+        case SET_RSS:
+            return 0xFFFFFF01;
+        default:
+            return offset >= SET_UNICAST && offset % SET_FILTER_STRIDE == SET_FILTER_HIGH
+                       ? kBytes4And5
+                       : 0xFFFFFFFF;
+    }
+}
+
 }  // namespace
 
 std::vector<std::uint32_t> settings_offsets(const spec::Numbers& numbers) {
@@ -98,7 +115,7 @@ void SettingsView::begin() {
 
 void SettingsView::write(std::uint32_t offset, std::uint32_t value) {
     if (open_ && listed(offset)) {
-        shadow_[offset / kWord].value = value;
+        shadow_[offset / kWord].value = value & named_bits(offset);
     }
 }
 

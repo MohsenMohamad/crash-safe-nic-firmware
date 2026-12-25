@@ -428,6 +428,15 @@ TEST(Events, BitsThatDoNotExist) {
     fails(time, time.level(REG_TIME_US, 1), "record");
 }
 
+TEST(HostStatusRegister, KeepsTheLinkBitOnly) {
+    Script s = powered_on();
+    s.write(REG_HOST_STATUS, 0xFFFFFFFF);
+    Script all = s;
+    s.read(REG_HOST_STATUS, 1);
+    passes(s);
+    fails(all, all.read(REG_HOST_STATUS, 0xFFFFFFFF), "register contents");
+}
+
 TEST(Watchdog, ExpiresExactly100MsAfterTheLastFeed) {
     Script s = powered_on();
     s.move_to(1'000'000);

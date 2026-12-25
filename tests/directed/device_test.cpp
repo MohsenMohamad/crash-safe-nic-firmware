@@ -350,6 +350,56 @@ TEST_F(W_SET_28, SecondBitOfErrSticky) {
     bank.finish(false);
 }
 
+/// DEFAULTS is an edit of the shadow, and this edit leaves the address alone.
+TEST_F(W_SET_28, DefaultsKeepTheAddressOfTheShadow) {
+    Bank bank;
+    bank.begin();
+    bank.set(SET_MAC_LOW, 0x33221102);
+    bank.set(SET_MAC_HIGH, 0x5544);
+    bank.bench().write(REG_TBL_CTL, kDefaults);
+    bank.commit();
+    EXPECT_EQ(bank.device().active_word(SET_MAC_LOW), 0x33221102U);
+    EXPECT_EQ(bank.device().active_word(SET_MAC_HIGH), 0x5544U);
+    trigger(bank.bench().read(REG_TBL_GEN) == 1, "an address, DEFAULTS, COMMIT");
+    bank.finish(false);
+}
+
+/// Every bit of the listed words is written. Only those that the table names stay, in
+/// the shadow, in the active bank and in HOST_STATUS.
+TEST_F(W_SET_28, ReservedBitsReadZero) {
+    const std::vector<Word> named = {{SET_RX_MODE, 0xF},
+                                     {SET_PAIRS, 0xFFFFFFFF},
+                                     {SET_MAC_LOW, 0xFFFFFFFF},
+                                     {SET_MAC_HIGH, 0xFFFF},
+                                     {SET_UNICAST_COUNT, 0xFFFFFFFF},
+                                     {SET_MULTICAST_COUNT, 0xFFFFFFFF},
+                                     {SET_RSS, 0xFFFFFF01},
+                                     {SET_HASH_TYPES, 0xFFFFFFFF},
+                                     {SET_RSS_KEY + 0x24, 0xFFFFFFFF},
+                                     {SET_COALESCING, 0xFFFFFFFF},
+                                     {SET_COALESCING + 0x3C, 0xFFFFFFFF},
+                                     {SET_RSS_TABLE + 0x7C, 0xFFFFFFFF},
+                                     {SET_VLAN + 0x1FC, 0xFFFFFFFF},
+                                     {SET_UNICAST + 0x78, 0xFFFFFFFF},
+                                     {SET_UNICAST + 0x7C, 0xFFFF},
+                                     {SET_MULTICAST + 0xF8, 0xFFFFFFFF},
+                                     {SET_MULTICAST + 0xFC, 0xFFFF}};
+    Bank bank;
+    bank.begin();
+    for (const Word& word : named) {
+        bank.set(word.offset, 0xFFFFFFFF);
+        EXPECT_EQ(bank.device().read(SETTINGS_BASE + word.offset), word.value) << word.offset;
+    }
+    bank.commit();
+    for (const Word& word : named) {
+        EXPECT_EQ(bank.device().active_word(word.offset), word.value) << word.offset;
+    }
+    bank.bench().write(REG_HOST_STATUS, 0xFFFFFFFF);
+    EXPECT_EQ(bank.bench().read(REG_HOST_STATUS), 1U);
+    trigger(bank.bench().read(REG_TBL_GEN) == 1, "all bits written");
+    bank.finish(false);
+}
+
 TEST_F(W_SET_28, NeighborLegalOrder) {
     Bank bank;
     bank.begin();
