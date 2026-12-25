@@ -52,7 +52,12 @@ def run_ctest(preset: str, selection: Sequence[str], directory: Path = Path()) -
         raise InfrastructureError(f"CTest cannot list its tests: {listing.stderr.strip()}")
     selected = [test["name"] for test in json.loads(listing.stdout)["tests"]]
     report = _fresh_report(f"ctest-{preset}")
-    finished = subprocess.run([*ctest, "--output-junit", str(report)], cwd=directory, check=False)
+    # Every test is a process of its own and counts simulated time, so they do not
+    # disturb each other.
+    parallel = ["--parallel", str(os.process_cpu_count() or 1)]
+    finished = subprocess.run(
+        [*ctest, *parallel, "--output-junit", str(report)], cwd=directory, check=False
+    )
     return _collect(finished.returncode, CTEST_VERDICTS, selected, report, classname=False)
 
 
