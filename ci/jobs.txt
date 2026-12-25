@@ -10,6 +10,7 @@ clang
 tidy-1
 tidy-2
 tidy-3
+tidy-4
 cbmc-1
 cbmc-2
 sanitize
