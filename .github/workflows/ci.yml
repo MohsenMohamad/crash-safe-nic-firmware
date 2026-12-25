@@ -1,0 +1,87 @@
+# The change tier (T1) of docs/automation.md. The lint job compares this file
+# with ci/jobs.txt.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Builds the image once and hands it to the other jobs.
+  image:
+    name: image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - id: tag
+        run: echo "tag=$(ci/image.sh tag)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: image.tar.zst
+          key: ${{ steps.tag.outputs.tag }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: docker save "$(ci/image.sh)" | zstd -T0 -3 -o image.tar.zst
+
+  lint: &job
+    needs: image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - &checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - &restore
+        uses: actions/cache@v6.1.0
+        with:
+          path: image.tar.zst
+          key: ${{ needs.image.outputs.tag }}
+          fail-on-cache-miss: true
+      - &load
+        run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
+      - run: ci/run.sh "$GITHUB_JOB"
+      - if: always()
+        run: cat build/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ github.job }}
+          path: build/reports
+          retention-days: 14
+  selftest: *job
+  capability: *job
+  gcc: *job
+  clang: *job
+
+  # The only check that a merge needs (AUT-40).
+  gate:
+    if: always()
+    needs: [image, lint, selftest, capability, gcc, clang]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - *checkout
+      - *restore
+      - *load
+      - run: ci/run.sh gate
+        env:
+          NICT_NEEDS: ${{ toJSON(needs) }}
