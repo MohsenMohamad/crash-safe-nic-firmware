@@ -45,13 +45,13 @@ device access.
 | `0x060` | HOST_STATE | R | 0 | Bit 0 RESET_REQ, bit 1 DRIVER_OK |
 | `0x064` | RESET_DONE | W | | Write 1 to report the reset complete |
 | `0x068`, `0x06C` | FEAT_OFFER | RW | 0 | Offered features, low and high word |
-| `0x070`, `0x074` | FEAT_DRIVER | R | 0 | Negotiated features, valid with DRIVER_OK |
+| `0x070`, `0x074` | FEAT_DRIVER | R | 0 | Negotiated features. Set when DRIVER_OK rises, and unchanged at any other time |
 | `0x078` | LINK_STATE | R | 1 | Bit 0 up |
 | `0x07C` | LINK_RATE | R | profile | kbit/s. Keeps the last rate while the link is down |
 | `0x080` | HOST_STATUS | RW | 0 | Configuration space `status`. Bit 0 link up, the others are reserved. A changed value notifies the host once if DRIVER_OK is set |
 | `0x0A0` | CC_STATE | R | 0 | Bit 0 FULL, bit 1 TRUNCATED, 31:16 bytes in the window including class and command |
 | `0x0A4` | CC_SEQ | R | 0 | Number of the command in the slot. Rises by 1 at every fetch into the slot |
-| `0x0A8` | CC_DONE | W | | Bits 15:0 low half of CC_SEQ, 23:16 status byte |
+| `0x0A8` | CC_DONE | W | | Bits 15:0 low half of CC_SEQ, 23:16 status byte. Empties the slot: CC_STATE becomes 0, and CC_SEQ stays. Refused for an empty slot or a wrong number. The host gets any status byte as it is |
 | `0x0C0` | MB_STATE | R | 0 | Bit 0 FULL, 31:16 received bytes |
 | `0x0C4` | MB_DONE | W | | Write 1 to publish the reply and empty the slot |
 | `0x0C8` | EVT_HEAD | RW | 0 | Number of asynchronous events written |
@@ -170,12 +170,12 @@ Two banks exist. Packets use the *active* bank. Firmware edits the *shadow*.
 
 | Offset | Name | Meaning |
 | --- | --- | --- |
-| `0x100` | TBL_CTL (W) | 1 BEGIN: copy active to shadow. 2 COMMIT: swap, TBL_GEN + 1. 3 DEFAULTS: fill the shadow with the [reset values](host-interface.md#reset), MAC address unchanged |
+| `0x100` | TBL_CTL (W) | 1 BEGIN: copy active to shadow, open a transaction. 2 COMMIT: swap, TBL_GEN + 1, close it. 3 DEFAULTS: fill the shadow with the [reset values](host-interface.md#reset), MAC address unchanged |
 | `0x104` | TBL_GEN (R) | Active generation, modulo 2^32. Power-on 0 |
 | `0x108` | TBL_OLDEST (R) | Oldest generation held by a received packet, or TBL_GEN if none |
 
-For wrap tests the device model can preset TIME_US, TBL_GEN, EVT_HEAD and the
-ring indices at power-on.
+For wrap tests the device model can preset TIME_US, TBL_GEN, CC_SEQ, EVT_HEAD and
+the ring indices at power-on.
 
 A packet holds its generation from the start of classification until it is
 delivered or dropped. The window shows the shadow while a transaction is open
@@ -196,13 +196,38 @@ and the active bank otherwise. Offsets are relative to `0x40001000`.
 | `0x400`–`0x47F` | Unicast entries, 8 bytes each: bytes 0–3, bytes 4–5 |
 | `0x480`–`0x57F` | Multicast entries, same form |
 
+Every listed word can be read and written. Filter entries exist up to the size in
+HW_CAPS, and coalescing words up to 2`P`. The rest of the window is unlisted. Byte
+arrays start at the lowest address, with byte 0 lowest in its word. Bits that the
+table does not name are reserved.
+
+Some words have no meaning at times: filter entries at or above the count, table
+entries above the mask, and all RSS fields while RSS is off. They are no settings.
+Firmware may leave anything there, and two banks that differ only there are equal.
+The device stores a value that no command allows, such as pair count 0, without
+complaint.
+
+A refused write changes only ERR_STICKY. This holds for a settings write, DEFAULTS
+or COMMIT without a transaction, and for a refused BEGIN. An open transaction stays
+open with its shadow. Reads of the window are always legal.
+
 - **TBL-01** COMMIT takes effect at one instant for all fields, including the configuration space MAC.
 - **TBL-02** The hardware re-evaluates waiting notifications at COMMIT.
 - **TBL-03** BEGIN is refused unless TBL_OLDEST equals TBL_GEN.
 - **TBL-04** Firmware leaves no transaction open at the end of a pass.
 
+Only COMMIT can make TBL_OLDEST differ from TBL_GEN. If no packet holds a generation,
+the two stay equal over a COMMIT, and TABLE is not set. Otherwise it is set at the
+COMMIT and again when the last old packet ends.
+
 TBL-03 protects packets that still use the previous bank, which becomes the next
 shadow. Without it a restart after COMMIT could edit settings in use.
+
+## Control command window
+
+The window holds the first 4,096 bytes of the command in the slot, byte 0 lowest in
+the first word. It does not change while the slot is full. Bytes behind the command
+and the window of an empty slot can be read and have no defined value.
 
 ## Counters
 

@@ -160,12 +160,12 @@ While RESET_REQ is set:
 
 ## Control command execution
 
-1. If CC_STATE is not FULL, return.
-2. Record CC_SEQ. Copy up to 312 bytes of the command into firmware memory. For a longer MAC_TABLE_SET copy the counts and only the entries that will be stored.
-3. Validate. On failure write CC_DONE with ERR and return.
+1. Read CC_STATE and CC_SEQ. If the slot is not FULL, or holds the number of a command that waits in step 4 or 5, return. If another command waits, drop it.
+2. Record CC_SEQ and write trace record 4. Copy up to 312 bytes of the command into firmware memory. For a longer MAC_TABLE_SET copy the counts and only the entries that will be stored.
+3. Validate. On failure go to step 6 with ERR.
 4. If TBL_OLDEST differs from TBL_GEN, return. The TABLE event or the sweep continues here. Otherwise BEGIN, edit, COMMIT.
 5. Read TBL_OLDEST at once. If it differs from TBL_GEN, return and continue here on the TABLE event or the sweep.
-6. Write CC_DONE with OK.
+6. Write CC_DONE with the status, then trace record 5.
 
 - **CCX-01** Each word of the window is read at most once per execution. Validation and edit use the copy.
 - **CCX-02** While a command waits in step 4 or 5, other events are served.
@@ -176,6 +176,18 @@ While RESET_REQ is set:
 
 The 95 ms are 20 ms until the operation counts as stuck, 10 ms until the next
 sweep, two DMA deadlines of 20 ms, and up to seven waits of 3.3 ms.
+
+One *execution* is one run from step 1 to step 6, over several passes if it waits.
+An execution that waits continues in a TABLE pass. This pass reads TBL_OLDEST and
+TBL_GEN, and waits on if they differ. Otherwise it reads CC_STATE and CC_SEQ for
+CCX-03, and then goes on. The pass that starts an execution has read them already:
+the slot changes within a pass only by commands of the firmware itself. In the same
+way TBL_OLDEST can move only towards TBL_GEN before BEGIN, so nothing can come
+between the comparison and BEGIN. A command that returns ERR writes nothing to
+TBL_CTL and waits for nothing.
+
+After step 6 the slot is empty, and the next command sets CTRL again. The emptied
+slot is a change of the level too, so one more CTRL pass may find it empty.
 
 A removed RX queue can receive no later frame: old generations are gone after
 step 5, and the new generation does not select it. This gives CTL-17.
