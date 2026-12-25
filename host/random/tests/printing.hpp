@@ -3,6 +3,7 @@
 #include <ostream>
 
 #include "host/random/operation.hpp"
+#include "host/random/player.hpp"
 #include "interface/testbench.hpp"
 
 // For messages of GoogleTest. Without them it prints the bytes of an object, and the names
@@ -11,3 +12,9 @@
 namespace nic {
 inline void PrintTo(Profile profile, std::ostream* out) { *out << random::name(profile); }
 }  // namespace nic
+
+namespace nic::random {
+inline void PrintTo(const Failure& failure, std::ostream* out) {
+    *out << failure.check << " | " << failure.rule << " | " << failure.field;
+}
+}  // namespace nic::random

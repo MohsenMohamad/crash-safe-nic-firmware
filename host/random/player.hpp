@@ -1,0 +1,75 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+
+#include "host/checks/check.hpp"
+#include "host/checks/coverage.hpp"
+#include "host/checks/judged.hpp"
+#include "host/random/operation.hpp"
+#include "interface/testbench.hpp"
+
+namespace nic::random {
+
+/// The card that a run drives.
+struct Card {
+    Profile profile = Profile::primary;
+    /// `nic::make_machine`, or a stand-in.
+    checks::JudgedMachine::Make make;
+};
+
+/// Every check that judges a card of stage 2.
+inline constexpr std::array<checks::CheckId, checks::kCheckCount> kChecks = {
+    checks::CheckId::harness, checks::CheckId::registers,   checks::CheckId::loop,
+    checks::CheckId::time,    checks::CheckId::trace,       checks::CheckId::host,
+    checks::CheckId::restart, checks::CheckId::acknowledge, checks::CheckId::bank,
+    checks::CheckId::window,  checks::CheckId::classifier};
+
+/// PASS, FAIL and ERROR of docs/automation.md.
+enum class State : std::uint8_t { pass, fail, error };
+
+/// What a check found first.
+struct Failure {
+    std::string check;
+    std::string rule;
+    std::string field;
+    bool operator==(const Failure&) const = default;
+};
+
+/// The failure without what changes from run to run: the numbers of frames, runs and
+/// records, and hashes. The addresses of registers stay. Two failures are the same one if
+/// these are equal.
+[[nodiscard]] Failure signature(const Failure& failure);
+
+/// One episode after its end.
+struct Played {
+    State state = State::error;
+    /// One line about the first failure, or about the reason for no verdict.
+    std::string reason;
+    Failure failure;  ///< With State::fail.
+    std::uint64_t steps = 0;
+    /// Of every entry of the record and the active settings at the end.
+    std::uint64_t hash = 0;
+    checks::Coverage coverage;
+    /// The checks that judged something.
+    std::set<checks::CheckId> sampled;
+};
+
+/// The next operation for this state, or none at the end of the episode.
+using Source = std::function<std::optional<Operation>(const checks::Suite&)>;
+/// Sees each operation before it acts, so that it is known even if the program ends there.
+using Listener = std::function<void(const Operation&)>;
+
+/// Runs one episode from the power-on to the shutdown of docs/verification/plan.md, or to
+/// the first failure.
+[[nodiscard]] Played play(const Card& card, const Beginning& beginning, const Source& source,
+                          const Listener& listener = {});
+/// Runs the operations of an episode that is there already.
+[[nodiscard]] Played play(const Card& card, const Episode& episode);
+
+}  // namespace nic::random

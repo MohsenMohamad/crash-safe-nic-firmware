@@ -2,7 +2,7 @@
 # host/checks judge it, so the library needs neither firmware nor device model.
 
 add_library(random_host_parts STATIC
-    commands.cpp frames.cpp random.cpp)
+    commands.cpp frames.cpp generator.cpp player.cpp random.cpp)
 target_link_libraries(random_host_parts PUBLIC checks project_flags)
 
 add_subdirectory(tests)
