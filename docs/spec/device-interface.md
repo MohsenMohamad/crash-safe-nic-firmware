@@ -170,7 +170,7 @@ Two banks exist. Packets use the *active* bank. Firmware edits the *shadow*.
 
 | Offset | Name | Meaning |
 | --- | --- | --- |
-| `0x100` | TBL_CTL (W) | 1 BEGIN: copy active to shadow, open a transaction. 2 COMMIT: swap, TBL_GEN + 1, close it. 3 DEFAULTS: fill the shadow with the [reset values](host-interface.md#reset), MAC address unchanged |
+| `0x100` | TBL_CTL (W) | 1 BEGIN: copy active to shadow, open a transaction. 2 COMMIT: swap, TBL_GEN + 1, close it. 3 DEFAULTS: fill the shadow with the [reset values](host-interface.md#reset). The MAC address in the shadow stays as it is |
 | `0x104` | TBL_GEN (R) | Active generation, modulo 2^32. Power-on 0 |
 | `0x108` | TBL_OLDEST (R) | Oldest generation held by a received packet, or TBL_GEN if none |
 
@@ -198,14 +198,15 @@ and the active bank otherwise. Offsets are relative to `0x40001000`.
 
 Every listed word can be read and written. Filter entries exist up to the size in
 HW_CAPS, and coalescing words up to 2`P`. The rest of the window is unlisted. Byte
-arrays start at the lowest address, with byte 0 lowest in its word. Bits that the
-table does not name are reserved.
+arrays start at the lowest address, with byte 0 lowest in its word. Where the table
+names single bits or bytes of a word, the others are reserved. A word that it names
+as a whole, such as PAIRS, a count or the RSS hash types, keeps all 32 bits.
 
 Some words have no meaning at times: filter entries at or above the count, table
 entries above the mask, and all RSS fields while RSS is off. They are no settings.
 Firmware may leave anything there, and two banks that differ only there are equal.
-The device stores a value that no command allows, such as pair count 0, without
-complaint.
+The device stores a value that no command allows, such as pair count 0 or an unknown
+hash type, without complaint.
 
 A refused write changes only ERR_STICKY. This holds for a settings write, DEFAULTS
 or COMMIT without a transaction, and for a refused BEGIN. An open transaction stays
