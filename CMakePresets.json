@@ -33,12 +33,18 @@
         "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all",
         "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all"
       }
+    },
+    {
+      "name": "candidate",
+      "inherits": "gcc",
+      "cacheVariables": { "DIRECTED_TESTS": "ON" }
     }
   ],
   "buildPresets": [
     { "name": "gcc", "configurePreset": "gcc" },
     { "name": "clang", "configurePreset": "clang" },
-    { "name": "sanitize", "configurePreset": "sanitize" }
+    { "name": "sanitize", "configurePreset": "sanitize" },
+    { "name": "candidate", "configurePreset": "candidate" }
   ],
   "testPresets": [
     {
@@ -49,6 +55,7 @@
     },
     { "name": "gcc", "inherits": "base", "configurePreset": "gcc" },
     { "name": "clang", "inherits": "base", "configurePreset": "clang" },
-    { "name": "sanitize", "inherits": "base", "configurePreset": "sanitize" }
+    { "name": "sanitize", "inherits": "base", "configurePreset": "sanitize" },
+    { "name": "candidate", "inherits": "base", "configurePreset": "candidate" }
   ]
 }

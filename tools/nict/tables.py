@@ -29,16 +29,26 @@ def markdown_rows(text: str, first_columns: tuple[str, ...]) -> Iterator[list[st
             yield cells
 
 
+def rows(
+    stage: int, name: str, *, core_only: bool, directory: Path = Path("docs/verification")
+) -> list[str]:
+    """The rows of this table that run up to this stage."""
+    text = (directory / name).read_text(encoding="utf-8")
+    listed = list(markdown_rows(text, ("ID", "Set", "Stage")))
+    if not listed:
+        raise InfrastructureError(f"{name} has no table with the columns ID, Set, Stage")
+    # Rows of the image update extension have stage X.
+    return [
+        identifier
+        for identifier, kind, first_stage, *_ in listed
+        if (kind == "C" or not core_only) and first_stage.isdecimal() and int(first_stage) <= stage
+    ]
+
+
 def core_rows(stage: int, directory: Path = Path("docs/verification")) -> list[str]:
     """The core witnesses and defects that belong to the gate of a stage."""
-    selected = []
-    for name in ("witnesses.md", "detectors.md"):
-        text = (directory / name).read_text(encoding="utf-8")
-        rows = list(markdown_rows(text, ("ID", "Set", "Stage")))
-        if not rows:
-            raise InfrastructureError(f"{name} has no table with the columns ID, Set, Stage")
-        for identifier, kind, first_stage, *_ in rows:
-            # Rows of the image update extension have stage X.
-            if kind == "C" and first_stage.isdecimal() and int(first_stage) <= stage:
-                selected.append(identifier)
-    return selected
+    return [
+        row
+        for name in ("witnesses.md", "detectors.md")
+        for row in rows(stage, name, core_only=True, directory=directory)
+    ]

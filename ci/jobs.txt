@@ -6,4 +6,5 @@ capability
 gcc
 clang
 sanitize
+trace
 guest-smoke
