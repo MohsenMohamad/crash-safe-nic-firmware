@@ -164,6 +164,91 @@ TEST(Literal, W_LOP_14_HiddenQueue) {
     }
 }
 
+TEST(Literal, W_LOP_17) {
+    struct Case {
+        std::uint32_t event;
+        std::uint32_t address;
+        std::uint32_t value;
+        std::function<void(Generator&)> change;
+        std::function<void(Generator&)> prepare;
+    };
+    const std::vector<Case> cases = {{.event = EVENT_LINK,
+                                      .address = spec::reg(REG_LINK_RATE),
+                                      .value = 1'000'000,
+                                      .change = [](Generator& g) { g.change_rate(1'000'000); },
+                                      .prepare = {}},
+                                     {.event = EVENT_LINK,
+                                      .address = spec::reg(REG_LINK_STATE),
+                                      .value = 1,
+                                      .change = [](Generator& g) { g.change_link(true); },
+                                      .prepare = [](Generator& g) { g.change_link(false); }},
+                                     {.event = EVENT_HOST,
+                                      .address = spec::reg(REG_HOST_STATE),
+                                      .value = 1,
+                                      .change = [](Generator& g) { g.request_reset(); },
+                                      .prepare = {}},
+                                     {.event = EVENT_TABLE,
+                                      .address = spec::reg(REG_TBL_OLDEST),
+                                      .value = 0,
+                                      .change = [](Generator& g) { g.change(EVENT_TABLE); },
+                                      .prepare = [](Generator& g) { g.change(EVENT_TABLE); }},
+                                     {.event = EVENT_QUEUE,
+                                      .address = 0x40000208,
+                                      .value = 0,
+                                      .change = [](Generator& g) { g.enable(0, false); },
+                                      .prepare = [](Generator& g) { g.enable(0, true); }},
+                                     {.event = EVENT_QUEUE,
+                                      .address = 0x400003C8,
+                                      .value = 1,
+                                      .change = [](Generator& g) { g.enable(7, true); },
+                                      .prepare = {}}};
+    for (const Case& row : cases) {
+        for (const bool lost : {false, true}) {
+            Generator g;
+            g.clear_start();
+            if (row.prepare) {
+                g.run_until(1'000'000);
+                row.prepare(g);
+            }
+            g.run_until(10'100'000);
+            if (lost) {
+                g.lose_next(row.event);
+            }
+            row.change(g);
+            g.run_until(30'000'000);
+            const auto passes = passes_of(g);
+            // Run 9 or 10 is the first sweep. Lost, the second one comes before the service.
+            const std::uint64_t first = (row.prepare ? 11 : 10) + (lost ? 1 : 0);
+            EXPECT_EQ(run(passes, first - 1).swept, true);
+            EXPECT_EQ(run(passes, first).event, row.event);
+            EXPECT_EQ(run(passes, first).read(row.address), row.value);
+            EXPECT_EQ(run(passes, first).pending, lost ? 0 : 1U << row.event);
+        }
+    }
+}
+
+/// The generator reads the time first, so the timer fires behind it and before the
+/// clear if the pass begins one or two accesses before.
+TEST(Literal, W_LOP_18) {
+    for (std::uint64_t accesses = 1; accesses <= 16; ++accesses) {
+        Generator g;
+        g.clear_start();
+        g.run_until(10'000'000 - (accesses * 100));
+        g.raise(EVENT_TIMER);
+        g.run_until(30'100'000);
+        const auto passes = passes_of(g);
+        EXPECT_EQ(run(passes, 9).event, EVENT_TIMER);
+        EXPECT_FALSE(run(passes, 9).swept);
+        Events sweeps;
+        for (const PassRecord& pass : passes) {
+            if (pass.swept) {
+                sweeps.push_back(pass.time.value_or(0));
+            }
+        }
+        EXPECT_EQ(sweeps, (Events{10'000, 20'000, 30'000})) << accesses;
+    }
+}
+
 TEST(Literal, W_LOP_16) {
     Generator g;
     g.clear_start();

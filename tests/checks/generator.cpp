@@ -203,6 +203,16 @@ void Generator::change_link(bool up) {
     changed(EVENT_LINK, {{spec::reg(REG_LINK_STATE), levels_.link}});
 }
 
+void Generator::change_rate(std::uint32_t rate_kbit) {
+    levels_.rate = rate_kbit;
+    changed(EVENT_LINK, {{spec::reg(REG_LINK_RATE), rate_kbit}});
+}
+
+void Generator::request_reset() {
+    levels_.host = 1;
+    changed(EVENT_HOST, {{spec::reg(REG_HOST_STATE), 1}});
+}
+
 void Generator::change(std::uint32_t event) {
     switch (event) {
         case EVENT_FATAL:

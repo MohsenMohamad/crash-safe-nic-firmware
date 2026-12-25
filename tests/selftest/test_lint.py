@@ -131,7 +131,7 @@ def test_core_rows_of_a_stage(tmp_path):
 def test_core_rows_of_the_repository():
     """The sizes that docs/verification/plan.md states, without the image update."""
     assert tables.core_rows(0) == []
-    assert len(tables.core_rows(8)) == 131 + 64
+    assert len(tables.core_rows(8)) == 134 + 67
 
 
 def test_the_register_header_equals_the_specification():

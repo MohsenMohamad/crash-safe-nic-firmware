@@ -92,3 +92,25 @@ neighbor = "Event/W_RAC_12.NeighborOneAccessLater/LINK"
 check = "CHK-REG"
 rule = "register contents"
 field = "read of 0x40000040"
+
+[F-110]
+trigger = "Input/W_LOP_17.LostBetweenTwoSweeps/LinkRate"
+neighbor = "Event/W_LOP_14.LostBetweenTwoSweeps/LINK"
+masked = "CHK-LOOP"
+check = "CHK-TIME"
+rule = "LOP-05"
+field = "service of the lost event LINK"
+
+[F-111]
+trigger = "W_LOP_18.TheTimerFiresBeforeTheClear"
+neighbor = "W_LOP_18.NeighborLongBefore"
+check = "CHK-TIME"
+rule = "LOP-05"
+field = "sweep timer after a TIMER pass"
+
+[M-69]
+trigger = "W_CPU_19.RightBeforeTheTimer"
+neighbor = "W_CPU_19.NeighborLongBeforeTheTimer"
+check = "CHK-REG"
+rule = "DEV-01"
+field = "the timer fires"

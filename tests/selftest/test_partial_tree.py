@@ -134,7 +134,7 @@ def test_every_core_row_is_named_and_the_stage_stays_open(enter, tree, monkeypat
     for result in results:
         if result.test.startswith(directed.STRUCTURE):
             reason = structural
-        elif result.test in core and result.test.startswith("F-"):
+        elif result.test in core and result.test.startswith(("F-", "M-")):
             reason = f"NOT_RUN: there is no tests/defects/stage1/{result.test}.patch"
         else:
             reason = witness
