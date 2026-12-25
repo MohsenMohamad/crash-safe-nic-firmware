@@ -19,6 +19,7 @@ The other files are reference. Witnesses and detectors are lookup tables.
 | [Transmit bandwidth](qos.md) | Policy, period, allocation, loop targets |
 | [Management](management.md) | Mailbox, events, retained RAM and record |
 | [Image update](update.md) | Extension. Flash, image session, boot record |
+| [`interface/`](../../interface) | Declarations shared by firmware, device model and tests. The files above decide if they differ |
 | [References](references.md) | Sources, versions and feasibility measurements |
 | [Verification plan](../verification/plan.md) | Independence, levels, random engine, coverage, detector qualification |
 | [Witnesses](../verification/witnesses.md) | Exact scenarios with expected results |

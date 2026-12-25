@@ -12,7 +12,7 @@ triage. Numbers here are limits, not results.
 | --- | --- |
 | Expected values come from the specification or a public standard | Each witness cites rule IDs |
 | Expectations are frozen before the implementation is read | A freeze commit per stage. A later change names its cause |
-| The reference model shares no code with firmware or device model | Build check: no `firmware/` or `model/` include except the register offsets |
+| The reference model shares no code with firmware or device model | Build check: no `firmware/` or `model/` include. Register offsets come from `interface/registers.h`, which holds no values |
 | Protocol constants on the test side come from Linux UAPI headers | Firmware has its own constants |
 | A missing result is not a pass | [Result states](../automation.md#results) are defined there only |
 
@@ -21,10 +21,14 @@ from the specification and the public interfaces.
 
 | Role | Writes | Does not read during the stage |
 | --- | --- | --- |
-| Contract | Specification changes and rulings | |
-| Verification | Witnesses, reference model, random host, planted defects | Firmware |
+| Contract | Specification changes and rulings, `interface/` | |
+| Verification | Witnesses, reference model, random host, rows of the planted defects, L0 checks | Firmware, device model |
 | Implementation | Firmware. In a separate session, the device model and the adapter | Tests, reference model, defects, and the other half of the implementation |
-| Qualification | Runs the frozen checks on the firmware, reports failures | |
+| Qualification | Turns each frozen defect row into a patch of the merged source, runs the frozen checks, reports failures | |
+
+The [handoffs](../handoff/README.md) name the files of each role. Implementation may
+keep tests of its own in `firmware/tests` and `model/tests`. They give no credit
+in `trace.csv`.
 
 A failure goes back to the implementation as a report without test code: rule
 ID, stimulus, expected result and actual result.
@@ -46,6 +50,10 @@ The observer sits in the device model.
 | Packets | Bytes, arrival, generation held, queue, outcome |
 | Management side | Request and reply bytes, event ring writes |
 | Control | Restarts, injected faults, clock steps, order of same-time events |
+
+`interface/observation.hpp` defines the record and how a gap in it shows. An
+incomplete record is ERROR. A request to inject a fault is not an observation:
+only the entry of its effect is.
 
 Never evidence: firmware variables, trace, fault counters, reply contents and
 the model's own prediction. Trace, counters and replies are themselves under
@@ -133,7 +141,7 @@ state saved there would be incomplete.
 To reach a point inside a pass, the explorer restores the state before the pass
 and runs the pass again with a recorded list of event choices, one for each
 device access. It tries every enabled event at every access and checks INV-1 and
-INV-2 there. The start sequence counts as a pass. A CPU restart ends a pass.
+INV-2 there. The start sequence counts as a pass here. A CPU restart ends a pass.
 
 | Kept as state | Reduced or removed |
 | --- | --- |

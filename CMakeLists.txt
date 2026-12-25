@@ -18,5 +18,6 @@ target_compile_definitions(project_flags INTERFACE _GLIBCXX_ASSERTIONS)
 target_link_options(project_flags INTERFACE -Wl,--build-id=sha1)
 
 enable_testing()
+add_subdirectory(interface)
 add_subdirectory(adapter)
 add_subdirectory(tests/unit)

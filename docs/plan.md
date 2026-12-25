@@ -8,13 +8,15 @@ results.
 
 | Path | Content |
 | --- | --- |
+| `interface/` | Declarations that the separate roles share: register offsets, firmware seam, test bench, observation record |
 | `firmware/` | C sources, one file per module of the [firmware structure](spec/firmware.md#structure) |
-| `firmware/rv32/` | Start code, linker script, memory functions |
+| `firmware/rv32/` | Start code, linker script, memory functions, access functions of `interface/firmware_port.h` |
 | `firmware/boot/` | Boot stage of the image update extension |
 | `model/` | Device model |
 | `adapter/` | Vhost-user connection, guest clock, ordered access to guest rings |
 | `host/` | Random host, reference model, replay and shrinking |
-| `tests/unit`, `tests/directed` | GoogleTest: single functions, witnesses |
+| `tests/unit`, `tests/directed` | GoogleTest: single functions of `adapter/`, witnesses of every level |
+| `firmware/tests`, `model/tests` | Tests of the authors. They close no row |
 | `tests/cbmc` | Bounded checks |
 | `tests/guest`, `tests/selftest`, `tests/capability` | pytest: Linux guest, the test package itself, the installed tools |
 | `tools/nict` | Python test package |
@@ -101,6 +103,58 @@ belong to stages 3 and 5 and are not claimed here.
 Gate: the longest wait of a pending event under a saturating load is within
 LOP-02. A lost event of every kind except TIMER is served again after the next
 sweep. Health reports follow in stage 4.
+
+The *saturating load* sets each event bit again right after the access that
+cleared it, for QUEUE the bit of virtqueue 0. It lasts 100 ms from the end of the
+start sequence. The wait runs from the setting of a clear bit to the write that
+serves it. It is at most 128 passes that run a handler. No pass has more than 256
+accesses, so the wait is also within 3.3 ms.
+
+Order: contract, frozen expectations, then firmware and device model in parallel,
+then qualification. The [handoffs](handoff/README.md) give the scope of each.
+
+### What exists in stage 1
+
+The modules `store`, `report`, `settings` and `qos` do not exist yet. Of the start
+sequence, steps 1, 3 and 4 are complete. Step 2 only handles the trace, step 5 is
+left out, and step 6 writes 1. The retained record, the panic record and the
+event ring are not touched.
+
+| Event | Module | Handler in stage 1, after the clear | Added in stage |
+| --- | --- | --- | --- |
+| FATAL | `health` | Reads ERR_STICKY. If it is not 0, writes back the bits read and requests an early sweep | 4: MISUSE |
+| HOST | `dev` | Reads HOST_STATE | 3: reconcilers, reset |
+| QUEUE | `queue` | Reads Q_STATE and Q_HOST of each served queue | 3: reconcilers |
+| CTRL | `ctrl` | Reads CC_STATE and CC_SEQ | 2: execution |
+| TABLE | `ctrl` | Reads TBL_OLDEST and TBL_GEN | 2: steps 4 and 5 |
+| TIMER | `core` | [Sweep](spec/firmware.md#sweep), then arms the timer | 3: deadlines. 6: allocator |
+| MBOX | `mgmt` | Reads MB_STATE | 6: requests |
+| LINK | `dev` | Reads LINK_STATE and LINK_RATE, applies LNK-01 | 4: failed state. 6: LNK-02 |
+
+FATAL, HOST and LINK also write their trace record. A request that no handler can
+answer yet stays in its slot. It causes no further pass, because the sweep expects
+what the last service read. Later stages add actions behind these reads and
+change none of them.
+
+A check of stage 1 stays valid in every later stage. It therefore never requires
+that an action of a later stage is absent, and uses only stimuli to which later
+handlers do not answer with such an action, or accepts that action.
+
+The device model of stage 1 has the global registers except RESET_DONE, CC_DONE,
+MB_DONE and EVT_HEAD, and Q_STATE, Q_HOST, TBL_GEN, TBL_OLDEST and the retained
+RAM. Q_STATE stays DISABLED. Any other access is recorded as a fault.
+
+### Limits of the RV32 image
+
+| Quantity | Limit | Basis | Measured by |
+| --- | ---: | --- | --- |
+| Frame of one function | 256 bytes | [Compiler flag](toolchain.md#compiler-flags) | Compiler |
+| Code, constants and initialized data | 65,472 bytes | Largest payload of the [image update](spec/update.md) | Loadable bytes in the ELF file |
+| Stack depth | 4,096 bytes | Initial choice: 16 frames at their limit | Largest sum of frames on a path of the call graph, from the entry point |
+| All of it with the state structure | 128 KiB | CPU RAM | Linker script, which reserves the stack |
+
+A function without a known frame size, a cycle or an indirect call makes the stack
+depth unknown, which fails. [AUT-44](automation.md#ci-tiers) limits the growth.
 
 ## Stage 2: settings
 

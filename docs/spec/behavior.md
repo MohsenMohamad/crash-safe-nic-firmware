@@ -101,12 +101,14 @@ the test clock. If firmware accesses bring virtual time ahead of the monotonic
 clock, it waits for that clock. The small steps let the firmware feed its
 watchdog after the process was delayed. The 128 passes are the bound of LOP-02.
 
-Each firmware device access takes 100 ns of virtual time. Computation takes
-none, so both builds see the same time. In the RV32 build, 1,000,000
+Each firmware device access takes 100 ns of virtual time. It takes effect at its
+start. Computation and a CPU restart take none, so both builds see the same time.
+While the CPU waits, time moves to the next event. In the RV32 build, 1,000,000
 instructions without a device access count as an expired watchdog. Between two
-device accesses the test scheduler may apply any other event. A CPU restart may
-be injected at any device access, and in the RV32 build also between any two
-instructions. The test chooses its start cause. The default is 2.
+device accesses the test scheduler may apply any other event. BEH-01 orders only
+events that fall due by themselves. A CPU restart may be injected at any device
+access, and in the RV32 build also between any two instructions. The test chooses
+its start cause. The default is 2.
 
 Every deadline in this specification assumes that no CPU restart happens inside
 it. After a restart the deadline starts again.

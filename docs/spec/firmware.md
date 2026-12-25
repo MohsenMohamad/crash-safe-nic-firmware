@@ -21,15 +21,17 @@
 The table is in dependency order.
 
 - **FWK-01** All mutable firmware state is in one structure that the start function initializes completely.
-- **FWK-02** Only `hal` accesses device addresses, with at most one access per C statement.
+- **FWK-02** Only `hal` accesses device addresses, with at most one access per C statement. Other modules name a register by its offset in `interface/registers.h`.
 - **FWK-03** The firmware allocates no memory dynamically and uses no recursion.
 - **FWK-04** A module includes and calls only modules above it in the table.
 
 For FWK-04, `core` calls the reset step of `dev` after the reconcilers of `queue`,
-and passes the result of the feature check of HIF-03 to them.
+and passes the result of the feature check of HIF-03 to them. The headers in
+`interface/` are outside the module order.
 
 FWK-01 lets the native build restart by overwriting that structure with a
-pattern. FWK-02 keeps the access order equal in both builds.
+pattern. "Completely" includes padding, because states are compared byte by byte.
+FWK-02 keeps the access order equal in both builds.
 
 ## Loop
 
@@ -38,16 +40,27 @@ loop. An event is pending if its EV_PENDING bit or its *software-pending* bit is
 set. Firmware sets software-pending bits itself. With nothing pending the CPU
 waits for an event.
 
+1. Read EV_PENDING once and select an event by LOP-01 or LOP-02. With nothing pending, go to step 4. This is an *idle pass*.
+2. Clear the event: drop its software-pending bit and write its bit to EV_PENDING, even if only the software-pending bit was set. For QUEUE, read QUEUE_PENDING and write to it the queues to serve: those read as pending, or every queue if the software-pending bit was set. This write is the moment at which the event is *served*.
+3. Run the handler. It reads the level and acts.
+4. Feed the watchdog by LOP-06. This is the last access of every pass, idle passes included.
+
+After an idle pass the CPU waits until EV_PENDING is not 0. A bit that is already
+set ends the wait at once. *Pass time* is the value of the first TIME_US read in a
+pass. Trace, software timers and the age of the sweep use it. The start sequence
+is not a pass. Its first TIME_US read is the *start time*.
+
 Priority: FATAL, HOST, QUEUE, CTRL, TABLE, TIMER, MBOX, LINK.
 
 - **LOP-01** Except on a rotating pass, the highest-priority pending event is served.
-- **LOP-02** Every 16th pass that runs a handler is a *rotating pass*. It serves the first pending event after the one that the previous rotating pass served, in cyclic priority order. The first one after a start begins with FATAL.
+- **LOP-02** Every 16th pass that runs a handler is a *rotating pass*. It serves the first pending event after the one that the previous rotating pass served, in cyclic priority order. The first one after a start begins with FATAL. The count starts at 0 with each CPU start and leaves out idle passes.
 - **LOP-03** A handler never waits for hardware. It issues a command, sets a deadline and returns.
-- **LOP-04** A handler makes at most 256 device accesses and executes at most 20,000 RV32 instructions, in the RV32 build with its normal options.
-- **LOP-05** A sweep runs every 10 ms. It compares each level with what the firmware expects, reads the level before the pending bit, and sets the software-pending bit where they differ.
-- **LOP-06** The watchdog is fed at the end of a pass, only if the last sweep is less than 50 ms old. The CPU start counts as a sweep.
+- **LOP-04** A handler makes at most 256 device accesses, counted over its whole pass, and executes at most 20,000 RV32 instructions, in the RV32 build with its normal options.
+- **LOP-05** A sweep runs every 10 ms. It compares each level with what the firmware expects, reads the level before the pending bit, and sets the software-pending bit where they differ. The [table](#sweep) gives the details.
+- **LOP-06** The watchdog is fed at the end of a pass, only if the last sweep is less than 50 ms old. The CPU start counts as a sweep. The age is the difference of the two pass times.
 
-LOP-02 guarantees that each pending event is served within 8 × 16 = 128 passes.
+LOP-02 guarantees that each pending event is served within 8 × 16 = 128 passes
+that run a handler, counted after the pass in which it became pending.
 A work item that does not fit LOP-04 is split over passes. One pass at the limit
 takes 25.6 µs of virtual time, so the LOP-02 bound is 3.3 ms.
 
@@ -62,14 +75,43 @@ takes 25.6 µs of virtual time, so the LOP-02 bound is 3.3 ms.
 Two DMA deadlines and up to five waits of 3.3 ms give the 60 ms bound of QRC-03.
 One deadline and the same waits give the 40 ms bound of RST-05.
 
+### Sweep
+
+Only a TIMER pass sweeps, so a lost TIMER event ends with the watchdog. The first
+sweep is due 10 ms after the start time, and each later one 10 ms after the
+previous one was due. A TIMER pass sweeps if a sweep is due or requested. An
+*early sweep* is such a request together with the software-pending bit of TIMER.
+It does not move the schedule.
+
+Every TIMER pass then sets TIMER_CMP to the earliest due time and arms the timer,
+even if nothing was due. The clear can erase a timer that fired just before it.
+Arming fires that timer again by DEV-01.
+
+| Event | Levels read | Expected |
+| --- | --- | --- |
+| FATAL | ERR_STICKY | 0 |
+| HOST | HOST_STATE | Last service |
+| QUEUE | Q_STATE and Q_HOST of every queue | Last service of this queue |
+| CTRL | CC_STATE, CC_SEQ | Last service. Empty after CC_DONE |
+| TABLE | Whether TBL_OLDEST equals TBL_GEN | Last service. Not equal while a command or a host reset waits for it |
+| MBOX | MB_STATE | Last service. 0 after MB_DONE |
+| LINK | LINK_STATE, LINK_RATE | Last service |
+
+*Last service* is the value that the handler of this event read last. Reads by
+other handlers do not count, because they do not do the work of this event. The
+event is lost if a level differs and its pending bit is clear. Only then is the
+software-pending bit set. For QUEUE this is the bit of the queue whose level
+differs, so another pending queue does not hide the loss. Within these rules the
+order of the reads is free.
+
 ## Start
 
 | Step | Action |
 | ---: | --- |
-| 1 | Check HW_ID and interface version. On mismatch write FW_STATE 2. From then on the firmware only feeds the watchdog, once per pass, and LOP-06 does not apply |
-| 2 | Load the newest valid retained record, or defaults. After a watchdog or panic start, add the start time, apply HLT-04 and commit |
+| 1 | Check HW_ID and interface version before any write. On mismatch write FW_STATE 2. From then on the firmware only feeds the watchdog, once per pass, and LOP-06 does not apply |
+| 2 | Repair the trace header and write trace record 1. Load the newest valid retained record, or defaults. After a watchdog or panic start, add the start time, apply HLT-04 and commit |
 | 3 | Write FEAT_OFFER. The value is the same on every start |
-| 4 | Arm the sweep timer and set every software-pending bit |
+| 4 | Arm the sweep timer and set every software-pending bit, TIMER included |
 | 5 | Report the START event, then CONFIG_LOST, ABNORMAL_START and FAILED as they apply |
 | 6 | Write FW_STATE 1, or 2 under HLT-04 |
 
@@ -174,6 +216,11 @@ u8 queue, u16 argument. A header word holds the count of records written.
 | 3 | Queue command: command | 8 | Rate differs by at least 1/8 from the last recorded one: rate in Mbit/s |
 | 4 | Control command: class·256 + command | 9 | Fault: event type |
 | 5 | Command completed: status | 10 | Mailbox request except LOG_READ: opcode·256 + status |
+
+The time is the pass time, or the start time in record 1. Records 3 and 8 name a
+queue, and record 9 if the fault has one. Otherwise the byte is `0xFF`. An
+argument that the table does not give is 0. Record 2 is written at every service
+of these events. A record is complete before the count includes it.
 
 A START command on queue 1 at 25,000 µs gives `a8 61 00 00 03 01 01 00`.
 

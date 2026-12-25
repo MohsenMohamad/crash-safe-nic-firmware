@@ -118,8 +118,8 @@ Example: event 3, QUEUE_ERROR on queue 0 with cause 2, at 25,000 µs:
 | `0x0FF8` | Trace header: magic `0x54524143`, count of records written |
 | `0x1000` | Trace, 256 × 8 bytes |
 
-A trace header with a wrong magic is replaced by an empty trace at start. The
-panic magic is cleared at a power-on start.
+A trace header with a wrong magic is replaced by an empty trace at start: first
+the count 0, then the magic. The panic magic is cleared at a power-on start.
 
 ## Retained record
 
