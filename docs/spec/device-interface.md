@@ -1,0 +1,242 @@
+# Device interface
+
+This is the boundary between firmware and device model. Registers are 32-bit and
+little-endian and accept only aligned 32-bit access. Reserved bits read 0 and
+ignore writes. An access to an unlisted offset fails the running test.
+
+A write of an unlisted value is ignored, and an unlisted Q_CMD code is an
+illegal command. Power-on values are 0 unless a table states another. W1C means
+that writing 1 to a bit clears it. A register write takes effect before the next
+device access.
+
+## Address map
+
+| Base | Size | Content |
+| --- | ---: | --- |
+| `0x40000000` | 4 KiB | Registers |
+| `0x40001000` | 4 KiB | Settings bank window |
+| `0x40010000` | 4 KiB | Control command window, read-only |
+| `0x40020000` | 256 B | Mailbox request, read-only |
+| `0x40020100` | 256 B | Mailbox reply |
+| `0x40020200` | 512 B | Asynchronous event ring |
+| `0x40030000` | 8 KiB | Retained RAM |
+| `0x80000000` | 128 KiB | CPU RAM, RV32 build. Code, data and stack. The start address is `0x80000000`, except in the [update extension](update.md#added-hardware) |
+
+## Global registers
+
+| Offset | Name | Access | Power-on | Meaning |
+| --- | --- | --- | --- | --- |
+| `0x000` | HW_ID | R | `0x4E494331` | Model identity |
+| `0x004` | HW_CAPS | R | profile | Bits 7:0 `P`, 15:8 interface version = 1, 23:16 unicast entries, 31:24 multicast entries |
+| `0x008` | START_CAUSE | R | 0 | 0 power-on, 1 watchdog, 2 software, 3 panic |
+| `0x00C` | BOOT_COUNT | R | 1 | CPU starts since power-on |
+| `0x010` | SW_RESTART | W | | `0x52535430` restarts the CPU with cause 2. Other values are ignored |
+| `0x014` | TIME_US | R | 0 | Virtual time in µs, modulo 2^32 |
+| `0x018` | TIME_S | R | 0 | Virtual time in whole seconds |
+| `0x01C` | TIMER_CMP | RW | 0 | Compare value |
+| `0x020` | TIMER_ON | RW | 0 | Bit 0 arms the timer |
+| `0x024` | WDOG_FEED | W | | Any write restarts the 100 ms watchdog. A CPU start restarts it too |
+| `0x028` | FW_STATE | RW | 0 | 0 starting, 1 ready, 2 failed |
+| `0x02C` | PANIC | W | | Any write restarts the CPU with cause 3 |
+| `0x040` | EV_PENDING | R/W1C | 0 | Event bits, below |
+| `0x044` | QUEUE_PENDING | R/W1C | 0 | One bit per virtqueue |
+| `0x048` | ERR_STICKY | R/W1C | 0 | Interface misuse, below |
+| `0x060` | HOST_STATE | R | 0 | Bit 0 RESET_REQ, bit 1 DRIVER_OK |
+| `0x064` | RESET_DONE | W | | Write 1 to report the reset complete |
+| `0x068`, `0x06C` | FEAT_OFFER | RW | 0 | Offered features, low and high word |
+| `0x070`, `0x074` | FEAT_DRIVER | R | 0 | Negotiated features, valid with DRIVER_OK |
+| `0x078` | LINK_STATE | R | 1 | Bit 0 up |
+| `0x07C` | LINK_RATE | R | profile | kbit/s. Keeps the last rate while the link is down |
+| `0x080` | HOST_STATUS | RW | 0 | Configuration space `status`. A changed value notifies the host once if DRIVER_OK is set |
+| `0x0A0` | CC_STATE | R | 0 | Bit 0 FULL, bit 1 TRUNCATED, 31:16 bytes in the window including class and command |
+| `0x0A4` | CC_SEQ | R | 0 | Number of the command in the slot. Rises by 1 at every fetch into the slot |
+| `0x0A8` | CC_DONE | W | | Bits 15:0 low half of CC_SEQ, 23:16 status byte |
+| `0x0C0` | MB_STATE | R | 0 | Bit 0 FULL, 31:16 received bytes |
+| `0x0C4` | MB_DONE | W | | Write 1 to publish the reply and empty the slot |
+| `0x0C8` | EVT_HEAD | RW | 0 | Number of asynchronous events written |
+
+- **DEV-01** The timer fires once when it is armed and `(i32)(TIME_US - TIMER_CMP) ≥ 0`, including at the moment of arming. Firing disarms it.
+- **DEV-02** Raising RESET_REQ clears DRIVER_OK.
+- **DEV-03** A CPU start changes only START_CAUSE, BOOT_COUNT, TIMER_ON (0), FW_STATE (0), the pending bits (DEV-06), the watchdog and an open settings transaction (discarded).
+
+## Events
+
+| Bit | Event | Level it refers to |
+| ---: | --- | --- |
+| 0 | FATAL | ERR_STICKY not 0 |
+| 1 | HOST | HOST_STATE |
+| 2 | QUEUE | Any bit in QUEUE_PENDING. Read-only here |
+| 3 | CTRL | CC_STATE.FULL |
+| 4 | TABLE | TBL_OLDEST equals TBL_GEN |
+| 5 | TIMER | Timer fired |
+| 6 | MBOX | MB_STATE.FULL |
+| 7 | LINK | LINK_STATE or LINK_RATE |
+
+- **DEV-04** The hardware sets a bit at every change of the level. Setting a set bit has no further effect.
+- **DEV-05** Firmware clears a bit first and reads the level afterwards.
+- **DEV-06** A CPU start clears TIMER and sets every other event bit and every queue bit.
+
+DEV-05 prevents a lost change. If firmware read the level first, a change
+between the read and the clear would be erased.
+
+## Queue registers
+
+Virtqueue `q` uses base `0x200 + 0x40·q`. Even indices below 2`P` are RX, odd
+ones are TX, and 2`P` is the control queue.
+
+| Offset | Name | Access | Meaning |
+| --- | --- | --- | --- |
+| `+00` | Q_STATE | R | State code, below |
+| `+04` | Q_CMD | W | Command code, below |
+| `+08` | Q_HOST | R | Bit 0 host-enabled |
+| `+0C` | Q_INFLIGHT | R | Chains fetched and not yet returned or discarded |
+| `+10` | Q_ERR | R | Cause code from the [ring table](host-interface.md#rings), 0 if none |
+| `+14` | Q_RATE | RW | TX limit in kbit/s. Power-on 0. 0 blocks every frame that needs tokens |
+| `+18` | Q_BURST | RW | TX bucket depth in bytes. Power-on 3,036 |
+| `+1C` | Q_BYTES | R | Frame bytes of returned chains, modulo 2^32 |
+| `+20` | Q_THROTTLED | R/W1C | Bit 0: the limiter held a waiting frame since the last clear. Reads 1 as long as a frame is held |
+| `+24` | Q_AGE_US | R | Time since the oldest unfinished DMA operation of the queue started, 0 if none |
+
+A TX chain is validated and then waits for the rate limiter *before* it counts
+as fetched. Q_INFLIGHT rises when a chain is fetched, before its first data
+transfer. It falls after the used index is visible to the host, or when the
+chain is discarded.
+
+- **DEV-07** An RX queue fetches a chain only for a frame that selected it. A TX queue has at most 8 chains in flight (small profile 2), the control queue 1. A queue returns its chains in the order in which it fetched them, and frames of one TX queue leave in that order.
+- **DEV-08** A frame passes the limiter when the bucket holds at least its length. START and RESUME fill the bucket and clear Q_THROTTLED. A lower Q_BURST cuts the stored tokens at once. TX_LENGTH frames use no tokens, pass at any rate and are not counted in Q_BYTES. TX_LINK frames do both.
+- **DEV-09** The wire sends at LINK_RATE. If the limiters release more, ready frames leave in round-robin order over the queues.
+
+A control chain has no unfinished DMA while its command waits in the slot, so
+its age is 0 then.
+
+### Queue states
+
+| Code | State | Fetches | DMA allowed |
+| ---: | --- | --- | --- |
+| 0 | DISABLED | No | No |
+| 1 | RUN | Yes | Yes |
+| 2 | STOPPING | No | Yes. Finishes everything that was fetched |
+| 3 | ABORTING | No | Yes, but no used entry |
+| 4 | HALTED | No | No |
+| 5 | ERROR | No | Yes. Finishes everything that was fetched |
+
+| Command | Legal in | Effect |
+| --- | --- | --- |
+| 1 START | DISABLED, host-enabled, DRIVER_OK | RUN. The next fetch is the configured base. The used index is read from the used ring. Q_ERR = 0 |
+| 2 STOP | RUN, ERROR | STOPPING |
+| 3 ABORT | RUN, STOPPING, ERROR | ABORTING |
+| 4 RESUME | HALTED, host-enabled, DRIVER_OK | RUN. Indices kept. Q_ERR = 0 |
+| 5 RELEASE | HALTED | DISABLED. Indices cleared |
+| 6 FORCE | ABORTING | HALTED. Remaining chains are discarded and their DMA is fenced |
+
+| Automatic transition | Effect |
+| --- | --- |
+| RUN, bad ring content | ERROR with Q_ERR |
+| STOPPING or ABORTING, Q_INFLIGHT = 0 | Waiting notification handled by [COA-05](host-interface.md#notification-coalescing), then HALTED |
+
+- **QUE-01** Every state change and host-enable change sets the queue's pending bit.
+- **QUE-02** An illegal command changes nothing and sets ERR_STICKY bit 0.
+- **QUE-03** After entering RUN a queue reads the available index before its first fetch. A doorbell in any other state needs no memory.
+- **QUE-04** After FORCE, a late DMA completion writes no guest memory and changes no counter.
+- **QUE-05** RESET_DONE is accepted only if RESET_REQ is set and every queue is DISABLED. It clears RESET_REQ.
+- **QUE-06** While RESET_REQ is set no queue fetches, whatever its state.
+- **QUE-07** ABORT or FORCE of the control queue empties the command slot and sets the next fetch back to the discarded chain, so RESUME fetches it again. Discarded RX and TX chains are not fetched again.
+- **QUE-08** Discarding a chain cancels its packet and releases the settings generation that the packet held.
+
+QUE-07 keeps the guest alive: Linux waits for a control command without a time
+limit. Running the command twice is safe by CTL-04. A discarded RX or TX chain
+stays lost to the driver until the next device reset.
+
+| ERR_STICKY bit | Set by |
+| ---: | --- |
+| 0 | Illegal queue command |
+| 1 | Settings write, DEFAULTS or COMMIT without an open transaction, BEGIN inside one, or BEGIN refused by TBL-03 |
+| 2 | RESET_DONE refused |
+| 3 | CC_DONE for an empty slot or a wrong number |
+| 4 | MB_DONE without a request |
+
+## Settings bank
+
+Two banks exist. Packets use the *active* bank. Firmware edits the *shadow*.
+
+| Offset | Name | Meaning |
+| --- | --- | --- |
+| `0x100` | TBL_CTL (W) | 1 BEGIN: copy active to shadow. 2 COMMIT: swap, TBL_GEN + 1. 3 DEFAULTS: fill the shadow with the [reset values](host-interface.md#reset), MAC address unchanged |
+| `0x104` | TBL_GEN (R) | Active generation, modulo 2^32. Power-on 0 |
+| `0x108` | TBL_OLDEST (R) | Oldest generation held by a received packet, or TBL_GEN if none |
+
+For wrap tests the device model can preset TIME_US, TBL_GEN, EVT_HEAD and the
+ring indices at power-on.
+
+A packet holds its generation from the start of classification until it is
+delivered or dropped. The window shows the shadow while a transaction is open
+and the active bank otherwise. Offsets are relative to `0x40001000`.
+
+| Offset | Content |
+| --- | --- |
+| `0x000` | RX_MODE: bit 0 promiscuous, 1 all-multicast, 2 unicast overflow, 3 multicast overflow |
+| `0x004` | PAIRS |
+| `0x008`, `0x00C` | MAC bytes 0–3 (byte 0 lowest), bytes 4–5 |
+| `0x010`, `0x014` | Unicast and multicast entry counts |
+| `0x018` | RSS: bit 0 on, 15:8 mask, 31:16 unclassified queue pair |
+| `0x01C` | RSS hash types |
+| `0x020`–`0x047` | RSS key |
+| `0x060`–`0x09F` | Coalescing for virtqueue `q` < 2`P` at `0x060 + 8q`: packets, microseconds |
+| `0x100`–`0x17F` | RSS table, one byte per entry |
+| `0x200`–`0x3FF` | VLAN bitmap, identifier `v` at word `v/32`, bit `v%32` |
+| `0x400`–`0x47F` | Unicast entries, 8 bytes each: bytes 0–3, bytes 4–5 |
+| `0x480`–`0x57F` | Multicast entries, same form |
+
+- **TBL-01** COMMIT takes effect at one instant for all fields, including the configuration space MAC.
+- **TBL-02** The hardware re-evaluates waiting notifications at COMMIT.
+- **TBL-03** BEGIN is refused unless TBL_OLDEST equals TBL_GEN.
+- **TBL-04** Firmware leaves no transaction open at the end of a pass.
+
+TBL-03 protects packets that still use the previous bank, which becomes the next
+shadow. Without it a restart after COMMIT could edit settings in use.
+
+## Counters
+
+Read-only, modulo 2^32, at `0x500 + 4·k`.
+
+| k | Counter | k | Counter |
+| ---: | --- | ---: | --- |
+| 0 | RX received | 8 | RX BUFFER_SIZE |
+| 1 | RX delivered | 9 | RX DISCARD |
+| 2 | RX LENGTH | 10 | RX RING_ERROR |
+| 3 | RX LINK | 11 | TX fetched |
+| 4 | RX MODE | 12 | TX sent |
+| 5 | RX VLAN | 13 | TX_LENGTH |
+| 6 | RX QUEUE | 14 | TX_LINK |
+| 7 | RX NO_BUFFER | 15 | TX_DISCARD |
+
+## Retained RAM
+
+A 32-bit write is atomic. Contents survive a CPU restart. After power loss they
+are seeded random data.
+
+## Races
+
+The interface permits these overlaps. Each has one required outcome.
+
+| # | Overlap | Outcome |
+| --- | --- | --- |
+| R1 | Host reset while DMA is in flight | ABORT, then RELEASE of every queue, then RESET_DONE |
+| R2 | DMA never finishes | FORCE after the deadline in [firmware](firmware.md#queue-reconciler) |
+| R3 | New work while STOPPING | Served after RESUME, by QUE-03 |
+| R4 | DMA completes after FORCE and a new START | QUE-04. The new use of the ring is unaffected |
+| R5 | Coalescing timer expires during STOPPING or ABORTING | One notification in total. None if a device reset is requested |
+| R6 | Host reset while a control command is pending | The abort of the control queue empties the slot. The firmware drops the command by CCX-03 |
+| R7 | CPU restart before CC_DONE | The slot stays full and the command runs again |
+| R8 | CPU restart inside a transaction | DEV-03 discards it |
+| R9 | CPU restart after COMMIT and before CC_DONE | The command runs again and commits equal settings |
+| R10 | Host reset while queues are STOPPING or HALTED | ABORT from STOPPING. RELEASE from HALTED |
+| R11 | Host reset between a firmware read and its START | START is illegal, because DRIVER_OK is clear |
+| R12 | Level changes between clear and read | The bit is set again. One extra pass finds nothing to do |
+| R13 | The queue changes state, or the host disables it, between a firmware read and its command | The command is illegal and has no effect. The next pass reads the new state |
+
+R11 and R13 make ERR_STICKY bit 0 possible in correct operation. The firmware
+clears it, writes a trace record and starts a sweep. The other bits mean a
+firmware defect and raise a MISUSE event. The device model records for each
+illegal command whether R11 or R13 explains it. An unexplained one fails the
+test.

@@ -1,0 +1,17 @@
+# Decisions
+
+One row for each decision that a later reader might question. New rows go at the
+end. A decision that replaces an old one names it.
+
+| # | Date | Decision | Reason | Main alternative |
+| ---: | --- | --- | --- | --- |
+| 1 | 2026-12-25 | The explorer saves states only between firmware passes and replays the choices inside a pass | Inside a pass, part of the state is on the C call stack | Save the call stack too. Equal states would look different |
+| 2 | 2026-12-25 | Rule VHU-07: three named functions order the access to guest rings | The guest runs in parallel. Even x86 can lose a notification without a full barrier | Leave the order outside the evidence |
+| 3 | 2026-12-25 | Rule BEH-05: with a real guest, virtual time follows real time in steps of at most 1 ms, and a lag is cut to 100 ms | Watchdog, sweep and coalescing need time to pass when nothing happens | Advance time only on activity |
+| 4 | 2026-12-25 | Rule VHU-08: a closed vhost-user connection counts as a device reset | The reset path and its bound of 40 ms already exist | End the device process |
+| 5 | 2026-12-25 | Rule UPD-14: the boot stage of the update extension has its own boot ROM | A restart cannot damage code in a ROM | Reserve a part of the CPU RAM |
+| 6 | 2026-12-25 | Rule FWK-04: the firmware modules have a fixed order without cycles | The first module table forced a cycle through `health` | Allow cycles and rely on review |
+| 7 | 2026-12-25 | CCX-05 allows 95 ms for each further stuck control operation instead of 75 ms | 75 ms did not include the waits that the other bounds include | Assume an idle firmware loop |
+| 8 | 2026-12-25 | RV32 is linked from stage 1 on, and Linux meets the real firmware at the end of stage 3 | Both risks were first met in stages 7 and 5 | Keep the late order |
+| 9 | 2026-12-25 | Firmware, model and tests of a stage are written in separate roles | One author can put the same mistake into all parts | One author with outside partners only |
+| 10 | 2026-12-25 | libFuzzer is used | CBMC is bounded, and the random host is not guided by coverage | CBMC and random tests only |

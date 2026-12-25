@@ -1,0 +1,190 @@
+# Implementation plan
+
+The [specification](spec/README.md) defines behavior. This file defines the
+repository layout, the order of work, gates and stopping points. It holds no
+results.
+
+## Repository layout
+
+| Path | Content |
+| --- | --- |
+| `firmware/` | C sources, one file per module of the [firmware structure](spec/firmware.md#structure) |
+| `firmware/rv32/` | Start code, linker script, memory functions |
+| `firmware/boot/` | Boot stage of the image update extension |
+| `model/` | Device model |
+| `adapter/` | Vhost-user connection, guest clock, ordered access to guest rings |
+| `host/` | Random host, reference model, replay and shrinking |
+| `tests/unit`, `tests/directed` | GoogleTest: single functions, witnesses |
+| `tests/cbmc` | Bounded checks |
+| `tests/guest`, `tests/selftest` | pytest: Linux guest, the test package itself |
+| `tools/nict` | Python test package |
+| `tools/guest` | Builds the guest image |
+| `ci/` | `run.sh`, the job list `jobs.txt`, container file |
+| `tests/defects` | One patch file for each planted defect |
+| `tools/runner` | Ansible playbook |
+| `tools/versions.toml`, `.github/workflows` | Version list, CI workflows and action lockfile |
+| `docs/` | Specification, plans, [standards](standards.md), [decisions](decisions.md), bug files |
+
+## Rules for every step
+
+1. Write the expected results first. Commit the witnesses, reference rules and coverage bins of a step before its firmware code.
+2. Keep the [roles](verification/plan.md#independence) separate: the firmware is written without reading the tests.
+3. Build the smallest version that runs from request to visible effect. Extend it afterwards.
+4. `ci/run.sh stage <n>` is the gate command. It runs every core row of the [witnesses](verification/witnesses.md) and [detectors](verification/detectors.md) whose Stage column is at most `n`, and the gate checks below.
+5. A stage closes only when its gate passes on a clean checkout in the pinned container.
+6. A step adds its CI jobs to `ci/jobs.txt` when it builds them.
+7. A defect found later gets a regression test that fails before the fix. A wrong specification is corrected in the same change.
+
+A check that is missing, skipped or timed out leaves the gate open.
+
+## Stage 0: riskiest assumption first
+
+| Step | Content |
+| --- | --- |
+| 0a | Container, build presets, one unit test, CI with `lint`, `gcc` and `clang` |
+| 0b | Guest image. `tools/guest/build.sh` packs the pinned kernel, its needed modules, BusyBox, `ip`, `ethtool` and a serial agent into an initramfs. The agent runs one command at a time and returns output and exit code |
+| 0c | Device process with fixed answers and no firmware. It answers ARP and ping as 10.0.0.2. The guest is 10.0.0.1/24 |
+
+The vhost-user protocol is written in the project, because only the messages of
+the [mapping](spec/host-interface.md#vhost-user-mapping) are needed. QEMU runs
+without hardware virtualization:
+
+```text
+qemu-system-x86_64 -M q35,memory-backend=m -m 512 -accel tcg -cpu max -smp 2
+  -object memory-backend-memfd,id=m,size=512M,share=on
+  -kernel vmlinuz -initrd guest.img -append "console=ttyS0 panic=-1"
+  -nographic -no-reboot -nic none -chardev socket,id=c,path=nic.sock
+  -device vhost-user-test-device-pci,chardev=c,virtio-id=1,num_vqs=9,vq_size=256,config_size=24
+```
+
+Gate: the guest loads `virtio_net`, 100 of 100 pings pass, `ip link set address`
+arrives as command 1/1, and traffic works after a driver reload. The capability
+tests of the installed tools pass, including their negative cases.
+
+If this gate fails, the project stops and the host interface is redesigned.
+
+## Stage 1: loop
+
+| Step | Content |
+| --- | --- |
+| 1a | Registers, virtual clock, start sequence, trace, and the LINK event end to end |
+| 1b | All events, timers, sweep, watchdog, injected CPU restart |
+| 1c | RV32 compile and link with start code and linker script. Size and stack limits. The binary runs from stage 7 on |
+
+Gate: the longest wait of a pending event under a saturating load is within
+LOP-02. A lost event of every kind except TIMER is served again after the next
+sweep. Health reports follow in stage 4.
+
+## Stage 2: settings
+
+Tests write the command slot of the device model directly until stage 3.
+
+| Step | Content |
+| --- | --- |
+| 2a | Settings bank and VLAN_ADD end to end |
+| 2b | All other commands, with their CBMC checks |
+| 2c | Receive classification and the reference model |
+| 2d | Random host with replay files and shrinking |
+
+Gate: the CBMC checks pass at the bounds of the [verification
+plan](verification/plan.md). The random host reaches every bin of the coverage
+crosses X-01 and X-03 on its seed list.
+
+## Stage 3: queues
+
+| Step | Content |
+| --- | --- |
+| 3a | Rings, DMA with latency, transmit limiter with a fixed rate, START |
+| 3b | STOP, ABORT, FORCE, RESUME, recovery, malformed rings |
+| 3c | Host reset and the race table |
+| 3d | Coalescing |
+| 3e | Exhaustive exploration of the small profile. E1 first |
+| 3f | Guest smoke test. The connection of stage 0 is joined to the real device model and firmware, with the guest clock and the order functions |
+
+Gate: every race has a passing witness in both event orders, except the parts
+that need a CPU restart sweep. The exploration ends without a violation and
+reports its state count and exclusions. The order functions of VHU-07 are
+reviewed by hand, also in the compiled code. The guest smoke test passes.
+
+## Stage 4: restart
+
+| Step | Content |
+| --- | --- |
+| 4a | Retained record |
+| 4b | Restart sweep over start, control commands, host reset and queue operations |
+| 4c | Health table, failed state, writer of the event ring |
+
+Gate: for each of these operations, a CPU restart at every device access gives
+the final state and acknowledgement of the uninterrupted run. Each health fault
+is reported within its bound.
+
+*Stopping point A: a complete, smaller project.* Settings, queues, reset and
+restart work and are verified in process. Linux has run only the smoke test of
+step 3f, so support for an unmodified Linux guest is not claimed here.
+
+## Stage 5: guest
+
+| Step | Content |
+| --- | --- |
+| 5a | Vhost adapter with the pause, reload and close rules, completing the connection of step 3f |
+| 5b | Python test package with results and artifacts |
+| 5c | Guest suite |
+
+Gate: every feature has a guest test that starts with a normal Linux command and
+ends with an observation at the device. Pause, resume, reload, link change and
+CPU restart under traffic pass. A new guest works after QEMU
+was killed. A lost guest gives ERROR, not PASS.
+
+## Stage 6: management and bandwidth
+
+| Step | Content |
+| --- | --- |
+| 6a | Mailbox and client. Restart sweep over policy changes |
+| 6b | Allocator, with its properties on small values and random inputs |
+| 6c | Control loop. Restart sweep over rate updates |
+
+Gate: the allocation agrees with an exact rational reference within 1 kbit/s.
+The loop meets QOS-20 to QOS-22 on their workloads.
+
+*Stopping point B: the full core feature set in the native build.*
+
+## Stage 7: RV32
+
+Runner on the CPU emulator, for the binary that stage 1 links.
+
+Gate: the same replay files give the same register trace in both builds. A CPU
+restart at every instruction of one retained commit and one control command
+passes. Size, stack depth, accesses and instructions per handler are reported
+and are within LOP-04.
+
+## Stage 8: infrastructure and campaign
+
+| Step | Content |
+| --- | --- |
+| 8a | Results store, failure signatures, bisection, report |
+| 8b | Extended witnesses and the complete planted-defect campaign |
+| 8c | Own runner and weekly tier |
+
+Gate: every core and extended row passes, or has a written disposition. Two runs
+of one defect get one signature. Every rule in the trace table has an executed
+test. Rows of the image update are excluded.
+
+*Stopping point C: the core project is complete.*
+
+## Stage X: image update
+
+Flash, boot ROM and boot stage, image session, trial and return, as defined in the
+[extension](spec/update.md).
+
+Gate: power loss at every flash operation and a CPU restart at every device
+access of an update leave a bank that starts, with policy and host settings
+unchanged.
+
+## Cuts
+
+If the work must shrink, cut in this order and record the cut in the
+specification: own runner, performance report, failure signatures, RV32 beyond a
+smoke test, coalescing, control loop (keep the allocator).
+
+The settings bank, the queue reconciler, the retained record, the restart sweep
+and the random host stay. Without them the central guarantee cannot be shown.

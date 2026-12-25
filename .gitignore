@@ -1,0 +1,31 @@
+# Build output
+/build/
+/out/
+*.o
+*.a
+*.elf
+*.bin
+*.profraw
+*.profdata
+compile_commands.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+
+# Test artifacts
+/artifacts/
+/core
+core.[0-9]*
+*.sock
+
+# Secrets and editors
+.env
+.vscode/
+.idea/
+.DS_Store
