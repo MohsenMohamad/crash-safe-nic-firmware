@@ -1,0 +1,215 @@
+"""The CI jobs behind ci/run.sh. Every job returns results, never a bare exit code."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from nict import lint, tables
+from nict.results import (
+    InfrastructureError,
+    Result,
+    State,
+    compare_with_selection,
+    exit_code,
+    job_verdicts,
+    pytest_id,
+    read_junit,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+REPORTS = Path("build/reports")
+
+# pytest: 0 all passed, 1 some failed. CTest: 0 all passed, 8 some failed.
+PYTEST_VERDICTS = (0, 1)
+CTEST_VERDICTS = (0, 8)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Job:
+    run: Callable[[Sequence[str]], list[Result]]
+    tools: tuple[str, ...]
+
+
+def run_ctest(preset: str, selection: Sequence[str], directory: Path = Path()) -> list[Result]:
+    """Runs the tests of a preset that is already built."""
+    ctest = ["ctest", "--preset", preset, *selection]
+    listing = subprocess.run(
+        [*ctest, "--show-only=json-v1"], cwd=directory, capture_output=True, text=True, check=False
+    )
+    if listing.returncode != 0:
+        raise InfrastructureError(f"CTest cannot list its tests: {listing.stderr.strip()}")
+    selected = [test["name"] for test in json.loads(listing.stdout)["tests"]]
+    report = _fresh_report(f"ctest-{preset}")
+    finished = subprocess.run([*ctest, "--output-junit", str(report)], cwd=directory, check=False)
+    return _collect(finished.returncode, CTEST_VERDICTS, selected, report, classname=False)
+
+
+def run_pytest(name: str, arguments: Sequence[str], directory: Path = Path()) -> list[Result]:
+    pytest = [sys.executable, "-m", "pytest", *arguments]
+    listing = subprocess.run(
+        [*pytest, "--collect-only", "-q", "--no-header", "-n0"],
+        cwd=directory,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if listing.returncode not in (0, 5):
+        raise InfrastructureError(f"pytest cannot list its tests:\n{listing.stdout.strip()}")
+    selected = [pytest_id(line) for line in listing.stdout.splitlines() if "::" in line]
+    report = _fresh_report(f"pytest-{name}")
+    finished = subprocess.run([*pytest, f"--junit-xml={report}"], cwd=directory, check=False)
+    return _collect(finished.returncode, PYTEST_VERDICTS, selected, report, classname=True)
+
+
+def _fresh_report(name: str) -> Path:
+    """An old report must never stand in for a run that wrote none."""
+    report = (REPORTS / f"{name}.xml").absolute()
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.unlink(missing_ok=True)
+    return report
+
+
+def _collect(
+    code: int, verdicts: Sequence[int], selected: Sequence[str], report: Path, *, classname: bool
+) -> list[Result]:
+    ran = read_junit(report, classname=classname) if report.exists() else []
+    results = compare_with_selection(selected, ran)
+    if code not in verdicts:
+        reason = f"the test runner ended with code {code}"
+        results.append(Result(test="runner", state=State.ERROR, reason=reason))
+    elif code != 0 and all(result.state is State.PASS for result in results):
+        reason = "the test runner reports a failure that no test has"
+        results.append(Result(test="runner", state=State.ERROR, reason=reason))
+    return results
+
+
+def check(name: str, command: Sequence[str]) -> Result:
+    finished = subprocess.run(command, check=False)
+    if finished.returncode == 0:
+        return Result(test=name, state=State.PASS)
+    return Result(test=name, state=State.FAIL, reason=f"exit code {finished.returncode}")
+
+
+def build_and_test(preset: str, selection: Sequence[str]) -> list[Result]:
+    results = []
+    for step, command in (
+        ("configure", ["cmake", "--preset", preset]),
+        ("build", ["cmake", "--build", "--preset", preset]),
+    ):
+        results.append(check(f"{preset}: {step}", command))
+        if results[-1].state is not State.PASS:
+            return results
+    return results + run_ctest(preset, selection)
+
+
+def run_gate(_: Sequence[str]) -> list[Result]:
+    needs = json.loads(os.environ.get("NICT_NEEDS") or "{}")
+    return job_verdicts(tables.listed_jobs(), needs)
+
+
+JOBS = {
+    "lint": Job(
+        run=lint.run_lint,
+        tools=(
+            "clang-format-21",
+            "gh-actions-lock",
+            "git",
+            "mypy",
+            "ruff",
+            "shellcheck",
+            "zizmor",
+        ),
+    ),
+    "selftest": Job(
+        run=lambda selection: run_pytest("selftest", ["tests/selftest", *selection]),
+        tools=("cmake", "ctest", "ninja", "g++-15"),
+    ),
+    "capability": Job(
+        run=lambda selection: run_pytest(
+            "capability", ["tests/capability", "-n", "auto", *selection]
+        ),
+        # Each capability test names its own tool. A missing one is caught there.
+        tools=(),
+    ),
+    "gcc": Job(
+        run=lambda selection: build_and_test("gcc", selection),
+        tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"),
+    ),
+    "clang": Job(
+        run=lambda selection: build_and_test("clang", selection),
+        tools=("cmake", "ctest", "ninja", "clang-21", "clang++-21", "clang-tidy-21"),
+    ),
+    "gate": Job(run=run_gate, tools=()),
+}
+
+# What closes a stage besides the rows of the witness and detector tables.
+STAGE_JOBS = {
+    0: ("lint", "selftest", "capability", "gcc", "clang", "sanitize", "guest-smoke"),
+}
+
+
+def run_job(name: str, selection: Sequence[str]) -> list[Result]:
+    if name not in JOBS:
+        return [Result(test=name, state=State.ERROR, reason="unknown job, or not built yet")]
+    job = JOBS[name]
+    missing = [tool for tool in job.tools if shutil.which(tool) is None]
+    if missing:
+        reason = f"missing tool: {', '.join(missing)}"
+        return [Result(test=name, state=State.ERROR, reason=reason)]
+    try:
+        return job.run(selection)
+    except (InfrastructureError, OSError) as error:
+        return [Result(test=name, state=State.ERROR, reason=str(error))]
+
+
+def run_stage(stage: int) -> list[Result]:
+    if stage not in STAGE_JOBS:
+        return [Result(test=f"stage {stage}", state=State.ERROR, reason="not built yet")]
+    # No row has a test yet, so a row that belongs to this stage leaves it open.
+    results = [
+        Result(test=row, state=State.ERROR, reason="core row without a test")
+        for row in tables.core_rows(stage)
+    ]
+    print(f"stage {stage}: {len(results)} core rows in the witness and detector tables")
+    for name in STAGE_JOBS[stage]:
+        print(f"== {name}", flush=True)
+        results += run_job(name, [])
+    return results
+
+
+def report(title: str, results: Sequence[Result], seconds: float) -> None:
+    counts = {state: sum(result.state is state for result in results) for state in State}
+    totals = ", ".join(f"{count} {state}" for state, count in counts.items() if count)
+    line = f"{title}: {totals or 'no results'} in {seconds:.0f} s, exit {exit_code(results)}"
+    problems = [r for r in results if r.state is not State.PASS]
+    for problem in problems:
+        print(f"{problem.state} {problem.test}: {problem.reason}")
+    print(line, flush=True)
+    if summary := os.environ.get("NICT_SUMMARY"):
+        listed = "".join(f"- {p.state} `{p.test}`: {p.reason}\n" for p in problems)
+        Path(summary).write_text(f"**{line}**\n\n{listed}", encoding="utf-8")
+
+
+def main(arguments: Sequence[str]) -> int:
+    started = time.monotonic()
+    match arguments:
+        case ["stage", number] if number.isdecimal():
+            results = run_stage(int(number))
+        case [name, *selection] if name != "stage":
+            results = run_job(name, selection)
+        case _:
+            print("usage: ci/run.sh <job> [selection...] | stage <n>", file=sys.stderr)
+            return 2
+    report(" ".join(arguments), results, time.monotonic() - started)
+    return exit_code(results)
+
+
+if __name__ == "__main__":
+    os.chdir(ROOT)
+    sys.exit(main(sys.argv[1:]))

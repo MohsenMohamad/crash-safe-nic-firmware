@@ -1,0 +1,40 @@
+[tool.pytest.ini_options]
+addopts = ["-p", "nict.pytest_plugin", "-p", "no:cacheprovider", "--import-mode=importlib"]
+# pytest 9 ignores --strict-markers in addopts. CAP-09 checks that this works.
+strict_markers = true
+strict_config = true
+strict_xfail = true
+timeout = 300
+timeout_method = "signal"
+
+[tool.mypy]
+strict = true
+python_version = "3.14"
+mypy_path = "tools"
+explicit_package_bases = true
+
+# These packages have no complete type information.
+[[tool.mypy.overrides]]
+module = ["unicorn.*", "yaml.*"]
+follow_imports = "skip"
+ignore_missing_imports = true
+
+# Test functions have no annotations. Their bodies are still checked.
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_untyped_calls = false
+disallow_incomplete_defs = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["A", "ANN", "ARG", "B", "C4", "E", "F", "I", "N", "PGH", "PIE", "PL", "PT", "PTH", "RET", "RUF", "SIM", "TRY", "UP", "W"]
+# Long messages in exceptions and the number of returns are readability questions
+# that a reviewer decides.
+ignore = ["PLR0911", "TRY003", "PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN"]

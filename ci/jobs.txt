@@ -1,0 +1,7 @@
+# The jobs of the change tier (T1), one per line. `gate` fails unless each of
+# them succeeded. A step adds its jobs here when it builds them.
+lint
+selftest
+capability
+gcc
+clang
