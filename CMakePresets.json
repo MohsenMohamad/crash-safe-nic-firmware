@@ -19,7 +19,8 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "gcc-15",
         "CMAKE_CXX_COMPILER": "g++-15",
-        "DIRECTED_TESTS": "ON"
+        "DIRECTED_TESTS": "ON",
+        "DIRECTED_STAGE": "2"
       }
     },
     {
@@ -28,7 +29,8 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "clang-21",
         "CMAKE_CXX_COMPILER": "clang++-21",
-        "DIRECTED_TESTS": "ON"
+        "DIRECTED_TESTS": "ON",
+        "DIRECTED_STAGE": "2"
       }
     },
     {
@@ -49,10 +51,7 @@
     },
     {
       "name": "candidate",
-      "inherits": "gcc",
-      "cacheVariables": {
-        "DIRECTED_STAGE": "2"
-      }
+      "inherits": "gcc"
     }
   ],
   "buildPresets": [
