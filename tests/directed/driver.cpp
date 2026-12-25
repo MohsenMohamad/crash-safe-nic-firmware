@@ -11,6 +11,7 @@
 
 #include "bench.hpp"
 #include "host/checks/check.hpp"
+#include "host/checks/settings_view.hpp"
 #include "host/checks/spec.hpp"
 #include "interface/registers.h"
 #include "traffic.hpp"
@@ -81,9 +82,9 @@ std::uint32_t Driver::word(std::uint32_t offset) const {
 }
 
 std::vector<std::uint32_t> Driver::bank() const {
-    constexpr std::uint32_t kEnd = 0x580;
     std::vector<std::uint32_t> words;
-    for (std::uint32_t offset = 0; offset < kEnd; offset += 4) {
+    for (const std::uint32_t offset :
+         nic::checks::settings_offsets(bench_.suite().timeline().device.numbers())) {
         words.push_back(word(offset));
     }
     return words;

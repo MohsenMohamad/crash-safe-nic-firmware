@@ -410,6 +410,17 @@ void RegisterCheck::check_frame(const Observation& entry, const Timeline& before
         }
     }
     const auto& frames = before.host.frames();
+    // An end comes before an arrival at the same time. So a frame whose classification
+    // takes no time ends before the next one starts.
+    const auto open = std::ranges::find_if(frames, [&](const auto& item) {
+        return item.second.generation && item.second.end_ns <= entry.time_ns;
+    });
+    if (begins && open != frames.end()) {
+        fail(entry, "BEH-01", "end and start of classifications at one time",
+             std::format("the end of frame {} first", open->first),
+             std::format("the start of frame {} first", entry.address));
+        return;
+    }
     const auto due = [&](const HostView::Frame& frame) {
         return begins ? frame.arrival_ns : frame.end_ns;
     };

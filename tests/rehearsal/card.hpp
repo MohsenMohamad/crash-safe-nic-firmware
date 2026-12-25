@@ -36,6 +36,10 @@ struct Habits {
 /// The CPU has restarted, so the firmware stops where it is.
 struct Restarted {};
 
+/// The bits of a settings word that the table of docs/spec/device-interface.md does not
+/// name. A device reads them as 0.
+[[nodiscard]] std::uint32_t reserved_bits(std::uint32_t offset);
+
 class Card {
   public:
     using Settings = nic::reference::Settings;

@@ -234,8 +234,10 @@ void DeviceView::write_register(std::uint32_t offset, const Observation& entry) 
             break;
         case REG_FEAT_OFFER_LOW:
         case REG_FEAT_OFFER_HIGH:
-        case REG_HOST_STATUS:
             set(offset, value);
+            break;
+        case REG_HOST_STATUS:
+            set(offset, value & 1U);
             break;
         case REG_WDOG_FEED:
             watchdog_due_ns_ = entry.time_ns + spec::kWatchdogNs;

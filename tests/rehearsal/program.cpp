@@ -512,7 +512,7 @@ void Program::commit_mac_in_two_steps(const std::vector<std::uint8_t>& bytes) {
 }
 
 /// Writes the words that change. The freedoms: any order, a word that keeps its value,
-/// and anything in a word that is no setting.
+/// anything in a word that is no setting and in reserved bits, and reads of all these.
 void Program::edit(const Settings& before, const Settings& wanted) {
     const auto old_words = encode(before);
     const auto new_words = encode(wanted);
@@ -527,6 +527,8 @@ void Program::edit(const Settings& before, const Settings& wanted) {
         if (wanted.unicast.size() < limits_.unicast) {
             const auto unused = static_cast<std::uint32_t>(wanted.unicast.size());
             writes.emplace_back(SET_UNICAST + (unused * SET_FILTER_STRIDE), 0xDEADBEEF);
+            writes.emplace_back(SET_UNICAST + (unused * SET_FILTER_STRIDE) + SET_FILTER_HIGH,
+                                0xDEADBEEF);
         }
         if (!wanted.rss) {
             writes.emplace_back(SET_HASH_TYPES, 0xFFFFFFFF);
@@ -534,7 +536,11 @@ void Program::edit(const Settings& before, const Settings& wanted) {
         std::ranges::shuffle(writes, random_);
     }
     for (const auto& [offset, value] : writes) {
-        card_->write(SETTINGS_BASE + offset, value);
+        const std::uint32_t reserved = habits_.seed != 0 ? reserved_bits(offset) : 0;
+        card_->write(SETTINGS_BASE + offset, value | reserved);
+        if (reserved != 0 && maybe()) {
+            card_->read(SETTINGS_BASE + offset);
+        }
     }
 }
 
