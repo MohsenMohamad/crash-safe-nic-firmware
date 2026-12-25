@@ -89,7 +89,9 @@ A frozen check that has no firmware or device model to run on is ERROR with the
 reason `NOT_RUN`. `ci/run.sh directed` runs the witnesses of `tests/directed` in
 the build preset `candidate`. While the CMake targets `firmware`, `model` and
 `machine` are not all there, it reports `NOT_RUN` for each selected row, with exit
-code 2. The jobs `gcc`, `clang` and `sanitize` run the witnesses of every closed
+code 2. The target property `NIC_STAGE` gives the stage of each of them, and a target
+without it has stage 1. A row of a later stage than the lowest one is `NOT_RUN` too. The
+jobs `gcc`, `clang` and `sanitize` run the witnesses of every closed
 stage, core and extended, and a row that is missing there is an ERROR. So `directed`
 is never in `ci/jobs.txt`. The qualification of a stage adds its rows to the three.
 

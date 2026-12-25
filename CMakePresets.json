@@ -49,7 +49,10 @@
     },
     {
       "name": "candidate",
-      "inherits": "gcc"
+      "inherits": "gcc",
+      "cacheVariables": {
+        "DIRECTED_STAGE": "2"
+      }
     }
   ],
   "buildPresets": [
