@@ -122,7 +122,7 @@ storage](https://docs.github.com/en/actions/reference/limits).
 | Tier | Trigger | Jobs | Budget |
 | --- | --- | --- | ---: |
 | T0 | Manual, before a push | `lint`, `gcc` | 2 min |
-| T1 change | Pull request, push to `main` | Table below | 15 min |
+| T1 change | Pull request, push to `main`, daily at 02:17 UTC on `main` | Table below | 15 min |
 | T2 nightly | Daily at 02:17 UTC on `main` | `random` (L4), `sweep` (restart sweep), `explore` (L5), `rv32-full` (L7), `guest-full` (L8), `performance` (L9), `coverage`, `defects-part`, `fuzz` (from stage 2), `report` | 3 h |
 | T3 weekly | Weekly or manual, own runner | `stress` seed set, `soak` (guest suite repeated for 1 h), `defects-full`, `mutation` (from stage 8), `newest` (newest compilers and guest kernel, never blocks) | 6 h |
 
