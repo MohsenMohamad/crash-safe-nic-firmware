@@ -16,7 +16,9 @@ set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_EXTENSIONS OFF)
 add_library(firmware firmware/hal.c firmware/trace.c firmware/health.c firmware/core.c)
 target_include_directories(firmware PRIVATE ${CMAKE_SOURCE_DIR} firmware)
-target_compile_options(firmware PRIVATE -ffreestanding)
+target_compile_options(firmware PRIVATE
+    -Wall -Wextra -Werror -Wconversion -Wshadow -Wsign-conversion -Wundef -Wvla
+    -Wmissing-prototypes -Wswitch-enum -Wcast-align -Wimplicit-fallthrough -ffreestanding)
 """
 TABLE = """\
 | Module | Owns |
@@ -104,6 +106,8 @@ def built(tmp_path_factory):
     (root / "firmware").mkdir()
     (root / "docs/spec").mkdir(parents=True)
     (root / "docs/spec/firmware.md").write_text(TABLE)
+    for name in ("standards.md", "toolchain.md"):
+        shutil.copy(jobs.ROOT / "docs" / name, root / "docs")
     (root / "CMakeLists.txt").write_text(BUILD)
     shutil.copy(jobs.ROOT / "CMakePresets.json", root)
     shutil.copytree(jobs.ROOT / "interface", root / "interface")
@@ -132,6 +136,7 @@ def test_a_clean_program(run):
     results = run()
     assert [result.test for result in results] == [
         "W-FWK-01", "W-FWK-02", "W-FWK-03", "W-FWK-04", "cppcheck", "gcc -fanalyzer",
+        "adopted rules", "flags",
     ]  # fmt: skip
     assert {result.state for result in results} == {State.PASS}, results
 
@@ -150,22 +155,25 @@ NAME = (
 FAULTS = {
     # A second writable object, in every place where one can hide.
     "file-scope-variable": (
-        "firmware/core.c", "void firmware_start", "static uint32_t last;\nvoid firmware_start",
+        "firmware/core.c", "void firmware_start",
+        "[[maybe_unused]] static uint32_t last;\nvoid firmware_start",
         "W-FWK-01", "2 variables that outlive a call: state at firmware/core.c",
     ),
     "used-variable": (
         "firmware/trace.c", NAME,
-        "static uint32_t n;\nuint32_t trace_name(uint32_t i) { return n += i; }",
+        "static uint32_t n;\nuint32_t trace_name(uint32_t i) { n += i; return *tables[1] + n; }",
         "W-FWK-01", "2 writable objects instead of one: n in firmware/trace.c",
     ),
     "static-local": (
         "firmware/trace.c", NAME,
-        "uint32_t trace_name(uint32_t i) { static uint32_t n; return n += i; }",
+        "uint32_t trace_name(uint32_t i) { static uint32_t n;"
+        " n += i; return *tables[1] + n; }",
         "W-FWK-01", "2 writable objects instead of one: n.0 in firmware/trace.c",
     ),
     "thread-local": (
         "firmware/trace.c", NAME,
-        "thread_local uint32_t n;\nuint32_t trace_name(uint32_t i) { return n += i; }",
+        "thread_local uint32_t n;\n"
+        "uint32_t trace_name(uint32_t i) { n += i; return *tables[1] + n; }",
         "W-FWK-01", "2 writable objects instead of one: n in firmware/trace.c",
     ),
     "writable-table": (
@@ -264,7 +272,7 @@ FAULTS = {
     ),
     # The analyzers.
     "out-of-bounds": (
-        "firmware/trace.c", "*tables[index % 2]", "numbers[4]",
+        "firmware/trace.c", "*tables[index % 2]", "*tables[1] + index + numbers[4]",
         "cppcheck", "Array 'numbers[4]' accessed at index 4",
     ),
     "null-pointer": (
@@ -282,8 +290,10 @@ def test_a_fault_is_caught_by_its_check(run, fault):
     results = {result.test: result for result in run(file, old, new)}
     assert results[check].state is State.FAIL
     assert reason in results[check].reason
-    # Both analyzers may see the same fault.
-    others = {"cppcheck", "gcc -fanalyzer"} if not check.startswith("W-") else {check}
+    # More than one analyzer may see the same fault, and some faults break a rule too.
+    others = {check, "adopted rules"}
+    if not check.startswith("W-"):
+        others |= {"cppcheck", "gcc -fanalyzer"}
     for name, result in results.items():
         assert result.state is State.PASS or name in others, result
 
@@ -298,7 +308,7 @@ LEGAL = {
     ),
     "constant-table": (
         "firmware/core.c", "void firmware_start",
-        "static constexpr uint32_t kFixed[2] = {1, 2};\nvoid firmware_start",
+        "[[maybe_unused]] static constexpr uint32_t kFixed[2] = {1, 2};\nvoid firmware_start",
     ),
     "parentheses": ("firmware/core.c", "hal_put(0,", "(hal_put)(0,"),
 }  # fmt: skip
@@ -348,3 +358,20 @@ def test_the_modules_of_the_specification():
     text = (jobs.ROOT / "docs/spec/firmware.md").read_text()
     order = structure.module_order(text)
     assert (order[0], order[-1], len(order)) == ("hal", "core", 13)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        (" -Wvla", "", "compiled without -Wvla"),
+        ("-ffreestanding", "-ffreestanding -Wno-shadow", "compiled with -Wno-shadow"),
+        ("-Werror", "-Werror -w", "compiled with -w"),
+    ],
+)
+def test_a_missing_flag(built, old, new, problem):
+    assert BUILD.count(old) == 1
+    (built / "CMakeLists.txt").write_text(BUILD.replace(old, new))
+    results = {result.test: result for result in structure.run_static([], built)}
+    (built / "CMakeLists.txt").write_text(BUILD)
+    assert results["flags"].reason == f"firmware/hal.c: {problem}"
+    assert all(r.state is State.PASS for name, r in results.items() if name != "flags")
