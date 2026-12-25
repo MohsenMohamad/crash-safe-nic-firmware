@@ -1,0 +1,109 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "host/checks/device_view.hpp"
+#include "host/checks/sweep.hpp"
+#include "interface/observation.hpp"
+
+namespace nic::checks {
+
+enum class Phase : std::uint8_t { off, start, pass, between, waiting };
+
+/// LOP-01 and LOP-02 for one set of pending events, which is not empty.
+[[nodiscard]] std::uint32_t event_to_serve(std::uint32_t pending, std::uint64_t run,
+                                           std::uint32_t rotated);
+
+/// The events that a pass may serve, and whether it may serve none.
+struct Choice {
+    std::uint32_t events = 0;
+    bool idle = false;
+};
+
+/// Where the CPU is, and what the firmware must know if it follows
+/// docs/spec/firmware.md. All of it is derived from the record. It follows what the
+/// firmware did, also when that was wrong, and leaves the judgement to the checks.
+class PassView {
+  public:
+    PassView() { accesses_.reserve(spec::kAccessesPerPass); }
+
+    void apply(const Observation& entry, const DeviceView& device);
+
+    [[nodiscard]] Phase phase() const { return phase_; }
+    /// The accesses of the open pass, or of the start sequence.
+    [[nodiscard]] std::span<const Access> accesses() const { return accesses_; }
+    /// The first TIME_US value of the open pass, or of the last start sequence.
+    [[nodiscard]] std::optional<std::uint32_t> pass_time() const { return pass_time_; }
+    [[nodiscard]] std::optional<std::uint32_t> start_time() const { return start_time_; }
+    [[nodiscard]] std::uint64_t started_ns() const { return started_ns_; }
+
+    /// Runs since the CPU start, with the open one as soon as it has served.
+    [[nodiscard]] std::uint64_t runs() const { return runs_; }
+    [[nodiscard]] std::uint32_t rotated() const { return rotated_; }
+    [[nodiscard]] bool last_pass_was_idle() const { return last_idle_; }
+
+    /// The event that the open pass has served, and the accesses after its clear.
+    [[nodiscard]] std::optional<std::uint32_t> served() const { return served_; }
+    [[nodiscard]] std::uint32_t served_queues() const { return served_queues_; }
+    [[nodiscard]] std::span<const Access> after_clear() const;
+
+    /// What the open pass may serve, for the pending bits that it has read.
+    [[nodiscard]] Choice choice() const;
+    [[nodiscard]] std::uint32_t certain() const { return certain_; }
+    [[nodiscard]] std::uint32_t possible() const { return possible_; }
+
+    /// Whether the open pass is a TIMER pass that must sweep.
+    [[nodiscard]] bool sweeps() const;
+    [[nodiscard]] SweepResult sweep(const DeviceView& device) const;
+    /// The due time of the next sweep, seen from the end of the open pass.
+    [[nodiscard]] std::optional<std::uint32_t> next_sweep() const;
+    /// Time since the last sweep at this pass time, by LOP-06.
+    [[nodiscard]] std::optional<std::uint32_t> sweep_age() const;
+
+  private:
+    void start(const Observation& entry);
+    void access(const Observation& entry, const DeviceView& device);
+    void serve(std::uint32_t event);
+    void end_pass(const DeviceView& device);
+    void remember_levels(const DeviceView& device);
+    void set_pending(std::uint32_t certain, std::uint32_t possible);
+
+    Phase phase_ = Phase::off;
+    std::vector<Access> accesses_;
+    std::optional<std::uint32_t> pass_time_;
+    std::optional<std::uint32_t> start_time_;
+    std::uint64_t started_ns_ = 0;
+
+    std::uint64_t runs_ = 0;
+    std::uint32_t rotated_ = EVENT_LINK;
+    bool last_idle_ = false;
+    std::optional<std::uint32_t> served_;
+    std::uint32_t served_queues_ = 0;
+    std::size_t clear_index_ = 0;
+
+    // The software-pending bits: those that are set, and those that may be.
+    std::uint32_t certain_ = 0;
+    std::uint32_t possible_ = 0;
+    LastService last_;
+
+    std::uint32_t sweep_due_ = 0;
+    std::uint32_t last_sweep_ = 0;
+    bool sweep_requested_ = false;
+};
+
+/// The state that every check sees before an entry is applied.
+struct Timeline {
+    DeviceView device;
+    PassView cpu;
+
+    void apply(const Observation& entry) {
+        cpu.apply(entry, device);
+        device.apply(entry);
+    }
+};
+
+}  // namespace nic::checks
