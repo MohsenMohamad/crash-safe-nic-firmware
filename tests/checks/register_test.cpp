@@ -5,6 +5,7 @@
 
 #include "generator.hpp"
 #include "host/checks/check.hpp"
+#include "host/checks/limits.hpp"
 #include "host/checks/record_check.hpp"
 #include "host/checks/spec.hpp"
 #include "interface/observation.hpp"
@@ -279,9 +280,9 @@ TEST(Events, AChangeOfLevelSetsItsBit) {
                              {.event = EVENT_CTRL, .offset = REG_CC_STATE, .value = 0x20001},
                              {.event = EVENT_CTRL, .offset = REG_CC_SEQ, .value = 1},
                              {.event = EVENT_TABLE, .offset = REG_TBL_OLDEST, .value = 0xFFFFFFFF},
-                             {.event = EVENT_MBOX, .offset = REG_MB_STATE, .value = 0x40001},
+                             {.event = EVENT_MBOX, .offset = REG_MB_STATE, .value = 0x140001},
                              {.event = EVENT_LINK, .offset = REG_LINK_STATE, .value = 0},
-                             {.event = EVENT_LINK, .offset = REG_LINK_RATE, .value = 5}});
+                             {.event = EVENT_LINK, .offset = REG_LINK_RATE, .value = 1'000'000}});
     for (const Case& change : kCases) {
         Script before = powered_on();
         before.pending(change.event);
@@ -303,6 +304,46 @@ TEST(Events, AChangeOfLevelSetsItsBit) {
         other.level(change.offset, change.value);
         other.pending(change.event == EVENT_HOST ? EVENT_LINK : EVENT_HOST);
         fails(other, other.read(change.offset, change.value), "DEV-04");
+    }
+}
+
+/// The limits of docs/spec, each with the nearest value on both sides.
+TEST(Levels, OnlyPossibleValues) {
+    struct Case {
+        std::uint32_t offset;
+        std::uint32_t possible;
+        std::uint32_t impossible;
+    };
+    static constexpr std::uint32_t kLastState =
+        REG_QUEUE_BASE + (8 * REG_QUEUE_STRIDE) + REG_Q_STATE;
+    static constexpr std::uint32_t kLastHost = REG_QUEUE_BASE + (8 * REG_QUEUE_STRIDE) + REG_Q_HOST;
+    static constexpr auto kCases = std::to_array<Case>({
+        // 20 to 256 bytes, no other flag
+        {.offset = REG_MB_STATE, .possible = 0x00140001, .impossible = 0x00130001},
+        {.offset = REG_MB_STATE, .possible = 0x01000001, .impossible = 0x01010001},
+        {.offset = REG_MB_STATE, .possible = 0, .impossible = 0x00140003},
+        // 2 to 4,096 bytes, truncated only if the window is full
+        {.offset = REG_CC_STATE, .possible = 0x00020001, .impossible = 0x00010001},
+        {.offset = REG_CC_STATE, .possible = 0x10000001, .impossible = 0x10010001},
+        {.offset = REG_CC_STATE, .possible = 0x10000003, .impossible = 0x0FFF0003},
+        {.offset = REG_CC_STATE, .possible = 0, .impossible = 0x00020005},
+        {.offset = REG_CC_STATE, .possible = 0x00020000, .impossible = 0x10000002},
+        {.offset = REG_HOST_STATE, .possible = 2, .impossible = 3},
+        {.offset = REG_HOST_STATE, .possible = 1, .impossible = 4},
+        {.offset = REG_LINK_STATE, .possible = 1, .impossible = 2},
+        {.offset = REG_LINK_RATE, .possible = 1'000'000, .impossible = 999'999},
+        {.offset = REG_ERR_STICKY, .possible = 0x3F, .impossible = 0x40},
+        {.offset = REG_FEAT_DRIVER_LOW, .possible = 0x00CF0020, .impossible = 0x00CF0021},
+        {.offset = REG_FEAT_DRIVER_HIGH, .possible = 0x10200001, .impossible = 0x10200003},
+        {.offset = kLastState, .possible = 5, .impossible = 6},
+        {.offset = kLastHost, .possible = 1, .impossible = 2},
+    });
+    for (const Case& row : kCases) {
+        EXPECT_FALSE(nic::checks::possible_instead(row.offset, row.possible,
+                                                   spec::numbers(nic::Profile::primary)))
+            << row.offset << " = " << row.possible;
+        Script s = powered_on();
+        fails(s, s.level(row.offset, row.impossible), "possible values");
     }
 }
 

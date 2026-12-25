@@ -42,7 +42,7 @@ decide.
 | F-08 | E | 2 | CTL-13 | A command longer than the window sets only the unicast overflow bit | nu 682 | CHK-BANK: bit 3 | L3 | nu 681, which needs only this bit | None |
 | F-09 | C | 3 | CCX-03, RST-04, R6 | No check of slot and number before CC_DONE | W-RAC-06 | CHK-ACK: write to an empty slot | L3, L5 | Command without a reset | CHK-EVENT: MISUSE with bit 3 |
 | F-10 | C | 4 | SYS-02, CTL-04, R7 | At start a FULL slot is answered with ERR | W-RAC-07 | CHK-RESTART: status differs | L3, L4 | Restart with an empty slot | CHK-TIME |
-| F-11 | C | 1 | DEV-05, R12 | LINK handler reads LINK_STATE first and clears the bit afterwards | W-RAC-12, change in between | CHK-LOOP: order | L3, L4 | MBOX handler with the correct order | CHK-EVENT: LOST_EVENT up to 10 ms later |
+| F-11 | C | 1 | DEV-05, R12 | LINK handler reads LINK_STATE first and clears the bit afterwards | W-RAC-12 LINK, change after the clear | CHK-LOOP: order | L3, L4 | MBOX handler with the correct order | CHK-EVENT: LOST_EVENT up to 10 ms later |
 | F-12 | C | 3 | QRC-01, DEV-01 | Deadline test `TIME_US >= deadline` without sign rule | W-LOP-10 | CHK-QUEUE: ABORT too early | L1, L3 | Same stop at TIME_US 1,000,000 | CHK-CHAIN |
 | F-13 | C | 3 | QRC-01, QRC-03 | STOPPING with wanted RUN has no deadline | W-QUE-07 | CHK-TIME | L3, L5 | W-QUE-06 | CHK-DRAIN at the end of the run |
 | F-14 | E | 3 | QRC-01 | ABORT after 10 ms | W-QUE-02, released at 19,899 | CHK-QUEUE: ABORT at 10 ms | L3, L4 | Released at 5,000 | CHK-CHAIN |
@@ -68,14 +68,14 @@ decide.
 | F-34 | E | 6 | MBX-01 | Stored reply returned with the old `boot_id` | W-MBX-03 | CHK-MBX | L3 | Repeat without a restart | None |
 | F-35 | E | 4 | HLT-04 | Unused start times of 0 count as abnormal starts | W-HLT-04 | CHK-EVENT: FW_STATE 2 | L3 | First abnormal start at TIME_S 100 | CHK-TIME |
 | F-36 | E | 1 | LOP-06 | Watchdog fed without looking at the sweep age | W-LOP-07 | CHK-TIME | L3 | TIMER works | CHK-ALLOC, because periods stop |
-| F-37 | C | 1 | LOP-02 | Rotating pass always serves the lowest pending event | QUEUE, TIMER and MBOX pending all the time | CHK-LOOP: pass 16 | L1, L3 | Only QUEUE pending | CHK-TIME: watchdog |
+| F-37 | C | 1 | LOP-02 | Rotating pass serves the pending event with the lowest number, like every other pass | QUEUE, TIMER and MBOX pending all the time | CHK-LOOP: pass 32 | L1, L3 | Only QUEUE pending | CHK-TIME: watchdog |
 | F-38 | E | 4 | QRC-02 | ERROR is reported in every sweep | W-QUE-08 | CHK-EVENT | L3, L4 | Host stops the queue within one sweep | None |
 | F-39 | C | 4 | EVT-01 | EVT_HEAD raised before the entry is written, only for event type 4 | W-QUE-08 | CHK-EVENT: order | L3 | Event type 1 | CHK-RESTART |
 | F-40 | C | 4 | SYS-03, STA-01 | Start stops and starts every queue | W-CPU-03 | CHK-RESTART: Q_CMD write | L3, L4, L8 | Power-on start, where START is expected | CHK-CHAIN |
 | F-41 | E | 6 | HLT-06, LNK-01 | LNK-01 runs in the failed state | W-HLT-05, link change | CHK-EVENT | L3 | No link change | CHK-NOTIFY |
 | F-42 | C | 2 | CCX-01 | Count word is read again after validation | W-CTL-01 | CHK-WINDOW | L3 | VLAN_ADD, one word | CHK-MEM only if the window is made to change |
 | F-43 | C | 7 | FWK-02, BEH-02 | A plain `char` table entry is compared with 0 | Entry `0x80` in the class table | CHK-DIFF | L7 | Entry `0x7F` | CHK-ACK in one build |
-| F-44 | C | 1 | FWK-01 | Last feed time kept in a file-scope variable | Link map | CHK-BUILD | L0 | Constant table | CHK-RESTART in the native build |
+| F-44 | C | 1 | FWK-01 | Last feed time kept in a file-scope variable | W-FWK-01 | CHK-BUILD | L0 | Constant table | CHK-RESTART in the native build |
 | F-45 | E | 1 | LOP-05 | Sweep reads the pending bit before the level | Level and bit change between the two reads | CHK-LOOP | L3 | Quiet level | CHK-EVENT: false LOST_EVENT |
 | F-46 | E | 4 | RET-04 | Abnormal start time saved in the first sweep instead of the start sequence | W-RET-08 with the second restart before the sweep | CHK-REC | L3 | Second restart after 20 ms | CHK-EVENT |
 | F-47 | E | 6 | QOS-01, CTL-18 | Σs in 32 bits | W-QOS-08 | CHK-MBX: accepted | L1, L3 | m0 = 20,000 | CHK-ALLOC |
@@ -106,7 +106,7 @@ decide.
 | F-72 | E | 4 | STA-02 | FW_STATE is written after the first sweep | W-CPU-09 | CHK-TIME | L3 | Sweep forced at the first pass by an expired timer | CHK-HOST |
 | F-73 | E | 1 | LOP-01 | TIMER is served before TABLE | W-LOP-01 | CHK-LOOP | L1, L3 | Only one of the two pending (L1) | None |
 | F-74 | E | 3 | CCX-04 | Step 5 is retried only by a 20 ms timer | W-SET-04 | CHK-TIME | L3, L4 | No frame held | None |
-| F-75 | E | 1 | FWK-03 | Filter list copied by a recursive function | W-FWK-03 | CHK-BUILD | L0 | Same function as a loop | CHK-MEM: stack limit |
+| F-75 | E | 1 | FWK-03 | Array copied by a recursive function | W-FWK-03 | CHK-BUILD | L0 | Same function as a loop | CHK-MEM: stack limit |
 | F-76 | E | 6 | QOS-13 | A decrease below 1% is not written, the increases are | From 5,000,000 · 2,000,000 · 2,000,000 · 1,000,000 to 4,960,000 · 2,040,000 · 2,000,000 · 1,000,000 | CHK-RATE: sum 10,040,000 | L1, L4 | Decrease of 10% | CHK-ALLOC, which must be masked |
 | F-77 | C | 6 | QOS-21, QOS-22 | Demand of an unthrottled queue is 2 × `sent` | P2 of the plan | CHK-PERF with CHK-ALLOC masked | L9 | P3: all queues throttled | CHK-ALLOC, if not masked |
 | F-78 | E | 5 | HIF-01 | Bit 15, MRG_RXBUF, is offered too | W-VHU-01 | CHK-HOST | L3, L8 | Driver that masks bit 15 passes all traffic checks | CHK-RING: header |

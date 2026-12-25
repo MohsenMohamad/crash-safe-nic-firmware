@@ -79,11 +79,37 @@ valid, so the count goes on, and HOST_STATUS already has its value.
 | QUEUE | `set_host_enable(q, true)`, DRIVER_OK clear | Q_HOST = 1 |
 | CTRL | `post_command` with `ff ff`, an unknown command | CC_STATE = `0x00020001`, CC_SEQ = 1 |
 | TABLE | `hold_old_generation(true)` | TBL_OLDEST = `0xFFFFFFFF`, TBL_GEN = 0 |
-| MBOX | `post_request` with `00 00 00 00`, no valid request | MB_STATE = `0x00040001` |
+| MBOX | `post_request` with 20 bytes `00`, a header with a wrong `crc` | MB_STATE = `0x00140001` |
 | LINK | `set_link(false, 0)` | LINK_STATE = 0, LINK_RATE = 10,000,000. HOST_STATUS := 0 |
 
-Later stages answer the two bad requests with an error in the same pass. They do
-nothing for the others.
+Later stages answer the two bad requests with an error in the same pass: CC_DONE
+with ERR, and E_CRC with MB_DONE. The rows accept this answer, and that the slot
+is empty behind it. The emptied slot is one more change of level, so one more run
+may find it empty (DEV-04). Later stages do nothing for the other changes.
+
+The request passes check 1 of the [mailbox](../spec/management.md#mailbox), because
+its 20 bytes are 20 + `length` 0. Check 2 rejects it: the CRC-32 of 20 bytes `00` is
+`0x0FD59B8D`, and `crc` is 0. So it uses no `seq` and changes no record (MBX-02).
+MB_STATE is 20 · 2^16 + 1.
+
+### Limits of the stimuli
+
+A stimulus outside these limits is a mistake of the test, and no firmware can be
+judged by it. Self-tests hold the changes above against them, and CHK-REG rejects a
+level that cannot exist.
+
+| Stimulus | Limit | From | Used here |
+| --- | --- | --- | --- |
+| `post_request` | 20 to 256 bytes, slot empty | [Mailbox](../spec/management.md#mailbox) | 20 bytes, once after power-on |
+| `post_command` | 2 to 4,096 bytes in the window, slot empty | RNG-16, [parameters](../spec/behavior.md#parameters) | 2 bytes, once after power-on |
+| `set_driver_ok` | Offered features, with VERSION_1, CTRL_VQ and MQ. No reset requested | HIF-01, HIF-03, DEV-02 | All offered, no reset |
+| `set_host_enable`, `raise_queue` | Queue 0 to 8, small profile 0 to 4 | [Parameters](../spec/behavior.md#parameters) | 0, 1, 3, 8. Small: none |
+| `set_link` | 1,000,000 kbit/s or more. Ignored while down | [Parameters](../spec/behavior.md#parameters) | Down only |
+| `set_misuse` | Bits 0 to 4 of ERR_STICKY | [Queue states](../spec/device-interface.md#queue-states) | Bit 0 |
+| `raise_event`, `lose_next` | Events 0 to 7. QUEUE is raised through a queue | [Events](../spec/device-interface.md#events) | All |
+| `restart_cpu` | Cause 1 to 3 | START_CAUSE | 2 |
+| `hold_old_generation` | TBL_OLDEST is TBL_GEN − 1, modulo 2^32 | `interface/testbench.hpp` | TBL_GEN 0 |
+| Power-on | Any time, fill, identity and version | `interface/testbench.hpp` | As in the rows |
 
 | Row | Stimulus | Expected | Neighbor |
 | --- | --- | --- | --- |
@@ -95,11 +121,11 @@ nothing for the others.
 | W-LOP-07 | Idle at `S` + 10,100 µs: `lose_next(TIMER)`, then change the enable of queue 0 after each clear of QUEUE | Loss at `S` + 20,000 µs. No feed from age 50,000 µs on. CPU start with cause 1 at 140,000 ± 51.2 µs after the loss, which is within 155 ms. Then a normal start and a sweep 10 ms later | Nothing lost: no CPU start for 200 ms |
 | W-LOP-08 L2 | TIME_US starts at `0xFFFFFFF0`. TIMER_CMP := `0x10` at 0, TIMER_ON := 1 at 100 ns | EV_PENDING = `0xDF` at 31,900 ns and `0xFF` at 32,000 ns, TIMER_ON = 0. Cleared, it stays `0xDF` for 1 ms | TIMER_CMP := `0xFFFFFFEF`: fires at 100 ns |
 | W-LOP-09 L1, L2 | TIME_US 1,000. TIMER_CMP `0x800003E7`, `0x800003E8` | `0x3E8` − TIMER_CMP = `0x80000001`, `0x80000000`: negative. Not reached, and not fired after 10 µs | `0x800003E9`: `0x7FFFFFFF`, reached and fired at once |
-| W-LOP-11 | Clear start, then each change of the table above, one at a time. Queue 3 is enabled right before the first sweep reads its Q_HOST | In each of the 8 kinds of pass the clear precedes the first read of the level, and every level of the event is read. The sweep sees Q_HOST = 1 with bit 3 of QUEUE_PENDING set, so the next pass writes `0x008` | A lost LINK change: the sweep reads LINK_STATE = 0, then EV_PENDING with bit 7 clear |
+| W-LOP-11 | Clear start, then one change of the table above, each after a power-on of its own. Queue 3 is enabled right before the first sweep reads its Q_HOST | In each of the 8 kinds of pass the clear precedes the first read of the level, and every level of the event is read. The sweep sees Q_HOST = 1 with bit 3 of QUEUE_PENDING set, so the next pass writes `0x008` | A lost LINK change: the sweep reads LINK_STATE = 0, then EV_PENDING with bit 7 clear |
 | W-LOP-14 | At `S` + 10,100 µs: `lose_next(e)`, then the change of `e`. QUEUE with queues 0 and 8. Second case: the change comes in the first sweep, as soon as that has read every level register of `e` | The sweep due at `S` + 20,000 µs finds it, and the next pass serves `e` while its bit reads 0. In both cases at most 15 ms after the loss. QUEUE writes `0x1FF`. LINK writes HOST_STATUS := 0 | Without `lose_next`: the next pass serves it, long before the sweep |
 | W-LOP-14 hidden queue | As above with queue 1, and queue 0 raised right after the sweep pass cleared TIMER | The next pass serves QUEUE with `0x1FF`, not `0x001` | Queue 1 not lost: `0x002` before the sweep and `0x001` after it |
 | W-LOP-16 | Idle, then one at a time raise HOST, LINK, TIMER, TABLE | Records 4 and 5: `P9`, HOST and `P10`, LINK. Count 6 | Nothing raised until `S` + 9 ms: count 4 |
-| W-RAC-12 | Idle. Raise `e` of 1, 3, 4, 6, 7. The change of `e` after the clear | Run 9 reads the new level. Run 10 has the bit of `e` again and writes only the clear, the trace, WDOG_FEED and HOST_STATUS with its present value. Then idle | (a) The change before the clear: run 9 only, with the new level. (b) The change one access later: run 10 reads the new level |
+| W-RAC-12 | Idle. Raise `e` of 1, 3, 4, 6, 7. The change of `e` after the clear | Run 9 reads the new level. Run 10 has the bit of `e` again and writes only the clear, the trace, WDOG_FEED and HOST_STATUS with its present value. Then idle. After an answer in run 9 the level is that of the empty slot | (a) The change before the clear: run 9 only, with the new level. (b) The change one access later: run 10 reads the new level. After an answer in the last run one more is accepted |
 | W-CPU-08 | State filled with `0x00`, `0xA5`, `0xFF`. LINK change at `S` + 1 ms, CPU restart with cause 2 at `S` + 5 ms, queue 0 enabled at 6 ms, until 25 ms | Three equal records, every entry | The same without a restart, until 5 ms |
 | W-CPU-17 | Power-on, idle, CPU restart with cause 2 at `S` + 5 ms | Both starts as under *Clear start*, also in the small profile with `0x01F` queues. Before FW_STATE := 1 there is no write to a queue register, a setting or a rate. The second start: EV_PENDING = `0xDF`, record with cause 2, count goes on | HW_ID `0x4E494332`, and version 2: no write before FW_STATE := 2, then one access in each pass, WDOG_FEED |
 
@@ -151,13 +177,15 @@ what a row expects.
 ## Defects
 
 The *change* is what qualification builds. The *entry* is the first one at which
-the check must fail.
+the check must fail. The rule before it is the one that the check reports. The
+[table](detectors.md#firmware-defects) of all defects names the rules that the
+change breaks.
 
 | ID | Change | Test and trigger | Check, rule and entry | Neighbor |
 | --- | --- | --- | --- | --- |
 | F-11 | The LINK handler reads LINK_STATE and LINK_RATE, then clears the bit | W-RAC-12 LINK, change after the clear | CHK-LOOP, DEV-05: the clear of run 8 | W-RAC-12 MBOX, judged after the clear start |
 | F-36 | The age of the sweep is not compared | W-LOP-07, loss | CHK-TIME, LOP-06: first feed at age 50,000 µs or more | W-LOP-07 without the loss |
-| F-37 | A rotating run serves the pending event with the highest number | W-LOP-02 three | CHK-LOOP, LOP-02: the clear of run 16, MBOX for QUEUE | W-LOP-02, only QUEUE |
+| F-37 | A rotating run serves the pending event with the lowest number, as every other run does | W-LOP-02 three | CHK-LOOP, LOP-02: the clear of run 32, QUEUE for TIMER | W-LOP-02, only QUEUE |
 | F-44 | The time of the last feed is a file-scope variable of `core` | W-FWK-01 | CHK-BUILD, FWK-01: a second writable object | A constant table |
 | F-45 | The sweep reads QUEUE_PENDING before Q_STATE and Q_HOST | W-LOP-11, queue 3 enabled right before the sweep reads its Q_HOST | CHK-LOOP, LOP-05: the end of the sweep pass, or QUEUE_PENDING := `0x1FF` for `0x008` in the next one | A sweep without a change |
 | F-73 | TIMER comes before TABLE in the priority | W-LOP-01, both pending after the start | CHK-LOOP, LOP-01: the clear of run 5, TIMER for TABLE | L1 only: one of the two pending |
@@ -166,11 +194,17 @@ the check must fail.
 | F-105 | The sweep reads LINK_STATE and LINK_RATE and ignores them | W-LOP-14 LINK, loss | CHK-TIME with CHK-LOOP [masked](detectors.md#qualification-rules), LOP-05: first entry more than 15 ms after the loss | W-LOP-14 MBOX |
 | F-106 | FW_STATE := 1 comes before FEAT_OFFER | W-CPU-17, power-on | CHK-HOST, HIF-01: the write to FW_STATE | W-CPU-17, judged from the second start |
 | F-109 | `trace` calls a function of `health` | W-FWK-04 | CHK-BUILD, FWK-04: the call or its include | `health` calls `trace` |
-| M-35 | A clear also removes a bit that was set after it at the same time | W-RAC-12 LINK, change after the clear | CHK-REG, DEV-04: the next read of EV_PENDING, `0x00` for `0x80` | W-RAC-12 (b), one access later |
+| M-35 | A clear also removes a bit that was set after it at the same time | W-RAC-12 LINK, change after the clear | CHK-REG, register contents: the next read of EV_PENDING, `0x00` for `0x80` | W-RAC-12 (b), one access later |
 
 *Judged after* a point means that the neighbor reports only what happens behind it.
 The part before it contains the trigger of the defect itself, and the row next to
 it judges that part.
+
+F-37 does not show in run 16. The first rotating run after a start goes on behind
+LINK, and of QUEUE, TIMER and MBOX this is QUEUE, which also has the lowest number.
+Run 32 goes on behind QUEUE and serves TIMER. A run that serves the highest number
+would show in run 16, but that is another defect: TIMER and MBOX would not both
+starve.
 
 F-105 needs the mask, because a level that differs already obliges the sweep
 (LOP-05). CHK-LOOP knows it at the end of that pass, long before the 15 ms end.

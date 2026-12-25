@@ -42,34 +42,44 @@ std::size_t place_of_clear(const PassRecord& pass) {
     return static_cast<std::size_t>(std::distance(pass.accesses.begin(), found));
 }
 
+/// Every level of the event is read, and not before its clear.
+void expect_reads_behind_the_clear(const PassRecord& pass) {
+    const std::uint32_t event = pass.event.value_or(0);
+    const std::size_t clear = place_of_clear(pass);
+    for (const std::uint32_t address : levels_of(event)) {
+        const std::uint32_t queue = (address - spec::queue_reg(0, 0)) / REG_QUEUE_STRIDE;
+        if (event == EVENT_QUEUE && (pass.queues & (1U << queue)) == 0) {
+            continue;
+        }
+        const auto read = place_of(pass, address);
+        ASSERT_TRUE(read) << "run " << pass.run << " does not read " << address;
+        EXPECT_GT(*read, clear) << "run " << pass.run << " reads " << address;
+    }
+}
+
 class W_LOP_11 : public Row {};
 
 TEST_F(W_LOP_11, TheClearComesFirst) {
-    Bench bench;
-    bench.clear_start();
+    // A power-on for each change, so that no queue is enabled while DRIVER_OK is set.
+    // Later stages would start it.
     std::set<std::uint32_t> served;
+    std::size_t changes = 0;
     for (const std::uint32_t event : kWithLevel) {
+        Bench bench;
+        bench.clear_start();
         bench.change(event);
         bench.drain();
-    }
-    for (const PassRecord& pass : bench.start().passes) {
-        if (!pass.event) {
-            continue;
-        }
-        served.insert(*pass.event);
-        const std::size_t clear = place_of_clear(pass);
-        for (const std::uint32_t address : level_of(*pass.event).addresses) {
-            const std::uint32_t queue = (address - spec::queue_reg(0, 0)) / REG_QUEUE_STRIDE;
-            if (*pass.event == EVENT_QUEUE && (pass.queues & (1U << queue)) == 0) {
-                continue;
+        for (const PassRecord& pass : bench.start().passes) {
+            if (pass.event) {
+                served.insert(*pass.event);
+                expect_reads_behind_the_clear(pass);
             }
-            const auto read = place_of(pass, address);
-            ASSERT_TRUE(read) << "run " << pass.run << " does not read " << address;
-            EXPECT_GT(*read, clear) << "run " << pass.run << " reads " << address;
         }
+        changes += bench.run(9).event == event ? 1U : 0U;
+        bench.finish();
     }
-    trigger(served.size() == 8, "passes of all eight kinds");
-    bench.finish();
+    trigger(served.size() == 8 && changes == kWithLevel.size(),
+            "passes of all eight kinds, and one for each change");
 }
 
 /// Runs to the first sweep and calls `act` right before it reads Q_HOST of queue 3.
@@ -206,7 +216,7 @@ TEST_P(W_LOP_14, LostRightAfterTheSweepReadTheLevel) {
     Bench bench;
     bench.suite().time().limit_lost_events(true);
     bench.clear_start();
-    const std::vector<std::uint32_t> level = level_of(GetParam().event).addresses;
+    const std::vector<std::uint32_t> level = levels_of(GetParam().event);
     std::set<std::uint32_t> left{level.begin(), level.end()};
     bool lost = false;
     bench.on_after = [&](const nic::Access& access) {

@@ -188,7 +188,7 @@ TEST(Literal, W_RAC_12) {
         {.event = EVENT_HOST, .offset = REG_HOST_STATE, .value = 2},
         {.event = EVENT_CTRL, .offset = REG_CC_STATE, .value = 0x00020001},
         {.event = EVENT_TABLE, .offset = REG_TBL_OLDEST, .value = 0xFFFFFFFF},
-        {.event = EVENT_MBOX, .offset = REG_MB_STATE, .value = 0x00040001},
+        {.event = EVENT_MBOX, .offset = REG_MB_STATE, .value = 0x00140001},
         {.event = EVENT_LINK, .offset = REG_LINK_STATE, .value = 0}};
     for (const Case& row : cases) {
         Generator g;

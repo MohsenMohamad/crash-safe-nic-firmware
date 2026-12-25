@@ -391,6 +391,59 @@ TEST(Loop, AccessesOfAPass) {
     }
 }
 
+/// Later stages answer the two bad requests of the rows in the pass that reads them.
+/// The answer empties the slot, and one more pass may follow (DEV-04).
+TEST(Loop, AnAnswerInThePass) {
+    struct Case {
+        std::uint32_t event;
+        std::uint32_t state;
+        std::uint32_t full;
+        std::uint32_t done;
+        std::uint32_t answer;
+    };
+    static constexpr auto kCases = std::to_array<Case>({{.event = EVENT_CTRL,
+                                                         .state = REG_CC_STATE,
+                                                         .full = 0x00020001,
+                                                         .done = REG_CC_DONE,
+                                                         .answer = 0x00010001},
+                                                        {.event = EVENT_MBOX,
+                                                         .state = REG_MB_STATE,
+                                                         .full = 0x00140001,
+                                                         .done = REG_MB_DONE,
+                                                         .answer = 1}});
+    for (const Case& row : kCases) {
+        const auto serve_slot = [&](Script& s, std::uint32_t state) {
+            s.clear(row.event);
+            s.read(row.state, state);
+            if (row.event == EVENT_CTRL) {
+                s.read(REG_CC_SEQ, 1);
+            }
+        };
+        for (const bool sets : {false, true}) {
+            Generator g;
+            g.clear_start();
+            g.change(row.event);
+            Script s = g.record();
+            s.wake(spec::bit(row.event));
+            serve_slot(s, row.full);
+            s.write(row.done, row.answer);
+            if (sets) {
+                s.at_last_access()->pending(row.event);
+            }
+            s.end_pass();
+            if (sets) {
+                s.begin_pass(spec::bit(row.event));
+                serve_slot(s, 0);
+                s.end_pass();
+            }
+            s.begin_pass(0);
+            s.end_pass();
+            s.add(Observed::wait_begin);
+            passes(s);
+        }
+    }
+}
+
 TEST(Loop, TheMarksOfAWait) {
     Script s = woken_by({EVENT_MBOX});
     s.clear(EVENT_MBOX);

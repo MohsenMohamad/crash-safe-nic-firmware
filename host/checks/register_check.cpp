@@ -8,6 +8,7 @@
 
 #include "host/checks/check.hpp"
 #include "host/checks/device_view.hpp"
+#include "host/checks/limits.hpp"
 #include "host/checks/pass_view.hpp"
 #include "host/checks/spec.hpp"
 #include "interface/observation.hpp"
@@ -161,6 +162,10 @@ void RegisterCheck::check_level(const Observation& entry, const DeviceView& devi
     sampled();
     Bits set;
     const std::uint32_t offset = entry.address - REGISTER_BASE;
+    if (const auto instead = possible_instead(offset, entry.value, device.numbers())) {
+        fail(entry, "possible values", std::format("level of {}", hex(entry.address)),
+             std::string{*instead}, hex(entry.value));
+    }
     switch (offset) {
         case REG_TIMER_ON: {
             const auto due = device.timer_due_ns();
