@@ -451,12 +451,8 @@ Card::Due Card::next_due(bool arrivals) const {
     };
     for (const Frame& frame : frames_) {
         if (frame.begun) {
-            // A frame that ends when it arrives does so behind the access.
-            const bool instant = frame.end_ns == frame.arrival_ns;
-            if (!instant || arrivals) {
-                consider(
-                    {.time_ns = frame.end_ns, .order = instant ? 4U : 0U, .frame = frame.number});
-            }
+            // An end comes first. So a frame without duration ends before the next one starts.
+            consider({.time_ns = frame.end_ns, .order = 0, .frame = frame.number});
         } else if (arrivals) {
             consider({.time_ns = frame.arrival_ns, .order = 3, .frame = frame.number});
         }

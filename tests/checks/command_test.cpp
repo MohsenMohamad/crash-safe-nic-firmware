@@ -1,11 +1,14 @@
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "exchange.hpp"
 #include "generator.hpp"
 #include "host/checks/check.hpp"
+#include "host/checks/spec.hpp"
 #include "host/checks/suite.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
@@ -283,6 +286,92 @@ TEST(RegisterCheck2, FindsAWrongWordOfTheWindow) {
     x.read_slot();
     x.expect_fail(CheckId::registers, "command window",
                   x.record().read_at(COMMAND_BASE, 0x00060002));
+}
+
+struct FrameEntry {
+    nic::Observed kind;
+    std::uint32_t frame;
+};
+constexpr FrameEntry kBegin0{.kind = nic::Observed::classify_begin, .frame = 0};
+constexpr FrameEntry kEnd0{.kind = nic::Observed::classify_end, .frame = 0};
+constexpr FrameEntry kBegin1{.kind = nic::Observed::classify_begin, .frame = 1};
+constexpr FrameEntry kEnd1{.kind = nic::Observed::classify_end, .frame = 1};
+
+/// The CPU waits. Frame 0 is sent first and takes no time. Frame 1 comes `ahead_ns`
+/// earlier and ends at the same time. `entries` are those of that time. If `wrong` is
+/// given, it is the first one that must fail.
+void judge_one_time(std::uint64_t ahead_ns, const std::vector<FrameEntry>& entries,
+                    std::optional<std::size_t> wrong) {
+    Exchange x;
+    script::Script& record = x.record();
+    const std::uint64_t time_ns = record.now_ns() + kMillisecond;
+    record.tell([time_ns, ahead_ns](nic::checks::Suite& suite) {
+        suite.receive(plain_frame(kBroadcast), time_ns, 0);
+        suite.receive(plain_frame(kBroadcast), time_ns - ahead_ns, ahead_ns);
+    });
+    if (ahead_ns != 0) {
+        record.move_to(time_ns - ahead_ns);
+        record.add(kBegin1.kind, kBegin1.frame);
+    }
+    record.move_to(time_ns);
+    const std::uint64_t first = record.next_number();
+    for (const FrameEntry& entry : entries) {
+        record.add(entry.kind, entry.frame);
+    }
+    if (wrong) {
+        x.expect_fail(CheckId::registers, "BEH-01", first + *wrong);
+    } else {
+        x.close();
+        x.expect_pass();
+    }
+}
+
+TEST(RegisterCheck2, EndsAFrameWithoutDurationBeforeTheNextOneStarts) {
+    judge_one_time(0, {kBegin0, kEnd0, kBegin1, kEnd1}, std::nullopt);
+    judge_one_time(0, {kBegin0, kBegin1, kEnd0, kEnd1}, 1);
+    judge_one_time(0, {kBegin1, kEnd1, kBegin0, kEnd0}, 0);
+}
+
+TEST(RegisterCheck2, EndsAnEarlierFrameBeforeAnArrival) {
+    judge_one_time(kMillisecond / 2, {kEnd1, kBegin0, kEnd0}, std::nullopt);
+    judge_one_time(kMillisecond / 2, {kBegin0, kEnd0, kEnd1}, 0);
+    judge_one_time(kMillisecond / 2, {kBegin0, kEnd1, kEnd0}, 0);
+}
+
+/// Frame 1 starts one access earlier and ends at the time of an access, when frame 0
+/// arrives.
+TEST(RegisterCheck2, PutsAnAccessBetweenTheEndAndTheArrival) {
+    using nic::checks::spec::kAccessNs;
+    enum class Late : std::uint8_t { nothing, end, access };
+    for (const Late late : {Late::nothing, Late::end, Late::access}) {
+        Exchange x = with_command();
+        script::Script& record = x.record();
+        const std::uint64_t time_ns = record.now_ns() + kAccessNs;
+        record.tell([time_ns](nic::checks::Suite& suite) {
+            suite.receive(plain_frame(kBroadcast), time_ns, 0);
+            suite.receive(plain_frame(kBroadcast), time_ns - kAccessNs, kAccessNs);
+        });
+        record.read(REG_TBL_OLDEST, 0);
+        record.at_last_access()->add(kBegin1.kind, kBegin1.frame);
+        if (late == Late::end) {
+            x.expect_fail(CheckId::registers, "BEH-01", record.read(REG_TBL_GEN, 0));
+            continue;
+        }
+        record.add(kEnd1.kind, kEnd1.frame);
+        if (late == Late::access) {
+            record.add(kBegin0.kind, kBegin0.frame);
+            record.add(kEnd0.kind, kEnd0.frame);
+            x.expect_fail(CheckId::registers, "BEH-01", record.read(REG_TBL_GEN, 0));
+            continue;
+        }
+        record.read(REG_TBL_GEN, 0);
+        record.at_last_access()->add(kBegin0.kind, kBegin0.frame);
+        record.at_last_access()->add(kEnd0.kind, kEnd0.frame);
+        x.execute();
+        x.settle();
+        x.close();
+        x.expect_pass();
+    }
 }
 
 TEST(LoopCheck2, FindsAThirdPairOfReads) {
