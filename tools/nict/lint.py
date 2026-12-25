@@ -1,4 +1,5 @@
-"""The lint job: format, Python, shell, workflows, document links, version table."""
+"""The lint job: format, Python, shell, workflows, document links, version
+table, register header."""
 
 import re
 import subprocess
@@ -45,6 +46,10 @@ def run_lint(_: Sequence[str]) -> list[Result]:
         "version table": lambda: version_differences(
             Path("docs/toolchain.md").read_text(encoding="utf-8"),
             Path("tools/versions.toml").read_text(encoding="utf-8"),
+        ),
+        "register header": lambda: header_differences(
+            Path("interface/registers.h").read_text(encoding="utf-8"),
+            Path("docs/spec/device-interface.md").read_text(encoding="utf-8"),
         ),
         "workflow jobs": lambda: workflow_problems(
             Path(".github/workflows/ci.yml").read_text(encoding="utf-8"), tables.listed_jobs()
@@ -121,6 +126,70 @@ def version_differences(document: str, versions_toml: str) -> Iterator[str]:
             yield f"{name}: installed {package['version']}, listed {pinned.get(name)}"
     if f"`{pins['image']['snapshot']}`" not in document:
         yield f"the document does not name the snapshot {pins['image']['snapshot']}"
+
+
+def specified_constants(specification: str) -> dict[str, int]:
+    """The registers and events that the tables of the specification give a place."""
+    constants: dict[str, int] = {}
+    # Two registers that hold the two words of one value share a row.
+    for offsets, name, *_ in tables.markdown_rows(
+        specification, ("Offset", "Name", "Access", "Power-on", "Meaning")
+    ):
+        numbers = [int(offset, 0) for offset in re.findall(r"0x[0-9A-F]+", offsets)]
+        names = [name] if len(numbers) == 1 else [f"{name}_LOW", f"{name}_HIGH"]
+        constants |= {f"REG_{n}": number for n, number in zip(names, numbers, strict=True)}
+    for offset, name, *_ in tables.markdown_rows(
+        specification, ("Offset", "Name", "Access", "Meaning")
+    ):
+        constants[f"REG_{name}"] = int(offset.strip("`+"), 16)
+    for offset, name, *_ in tables.markdown_rows(specification, ("Offset", "Name", "Meaning")):
+        if register := re.match(r"(TBL_\w+) \(", name):
+            constants[f"REG_{register[1]}"] = int(offset.strip("`"), 0)
+    events = tables.markdown_rows(specification, ("Bit", "Event", "Level it refers to"))
+    constants |= {f"EVENT_{name}": int(bit) for bit, name, *_ in events}
+    constants["EVENT_COUNT"] = sum(name.startswith("EVENT_") for name in constants)
+    for address, size, use, *_ in tables.markdown_rows(specification, ("Base", "Size", "Content")):
+        start = int(address.strip("`"), 0)
+        if use == "Registers":
+            constants["REGISTER_BASE"] = start
+        elif use == "Retained RAM":
+            constants["RETAINED_BASE"] = start
+            constants["RETAINED_SIZE"] = int(size.removesuffix(" KiB")) * 1024
+    if queue := re.search(r"uses base `(0x[0-9A-F]+) \+ (0x[0-9A-F]+)·q`", specification):
+        constants["REG_QUEUE_BASE"] = int(queue[1], 0)
+        constants["REG_QUEUE_STRIDE"] = int(queue[2], 0)
+    return constants
+
+
+def header_differences(header: str, specification: str) -> Iterator[str]:
+    """Every constant of the header is a place in the specification."""
+    specified = specified_constants(specification)
+    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", header, flags=re.DOTALL)
+    enums = re.findall(r"enum : uint32_t \{(.*?)\};", code, re.DOTALL)
+    given: dict[str, int] = {}
+    for enumerator in (part.strip() for enum in enums for part in enum.split(",")):
+        if not enumerator:
+            continue
+        match = re.fullmatch(r"(\w+) = (0x[0-9A-F]+|\d+)", enumerator)
+        if not match:
+            yield f"{enumerator}: not a name with a number"
+        elif match[1] in given:
+            yield f"{match[1]}: more than once"
+        else:
+            given[match[1]] = int(match[2], 0)
+    if not given:
+        yield "the header has no constants"
+    # Nothing may hide outside of the enumerations that this check reads.
+    rest = re.sub(
+        r"enum : uint32_t \{.*?\};|#pragma once|#include <stdint.h>", "", code, flags=re.S
+    )
+    if rest.strip():
+        yield f"not read by this check: {rest.split()[0]}"
+    for name, value in given.items():
+        if name not in specified:
+            yield f"{name}: not in the tables of the specification"
+        elif value != specified[name]:
+            yield f"{name}: header {value:#x}, specification {specified[name]:#x}"
 
 
 def workflow_problems(workflow: str, jobs: Sequence[str]) -> Iterator[str]:

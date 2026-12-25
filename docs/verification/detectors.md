@@ -136,7 +136,7 @@ decide.
 | F-102 | E | 6 | HLT-06 | Failed state keeps the last rates | W-HLT-13 | CHK-RATE | L3 | Rates already equal | CHK-RESTART |
 | F-103 | E | 6 | MBX-02 | Check 6 ignores that no reply is stored | W-MBX-19 | CHK-MBX: status 0 | L3, L6 | Same request after `seq` `0xFFFFFFFF` | None |
 | F-104 | C | 7 | FWK-01, SYS-02 | RV32 start code leaves the last 16 bytes of the state structure as they are | W-CPU-18 | CHK-RESTART: state differs from a cold start | L7 | Cold start with zeroed memory | CHK-DIFF |
-| F-105 | C | 1 | LOP-05, DEV-04 | The sweep does not compare the LINK level | W-LOP-14, LINK | CHK-TIME: not served in 15 ms | L3, L4 | Lost MBOX bit | CHK-NOTIFY |
+| F-105 | C | 1 | LOP-05, DEV-04 | The sweep does not compare the LINK level | W-LOP-14, LINK | CHK-TIME with CHK-LOOP masked: not served in 15 ms | L3, L4 | Lost MBOX bit | CHK-LOOP, if not masked |
 | F-106 | E | 1 | STA-01, STA-02 | FW_STATE 1 is written before FEAT_OFFER | W-CPU-17 | CHK-HOST: features not offered at FW_STATE 1 | L3 | Start with cause 2, where FEAT_OFFER already holds the value | CHK-REG |
 | F-107 | E | 3 | CCX-05, QUE-07 | After recovery of the control queue the old number is still used | W-QUE-20 | CHK-ACK: CC_DONE refused | L3, L4 | rx0 stuck only | CHK-EVENT: MISUSE with bit 3 |
 | F-108 | E | 4 | HLT-03, HLT-01 | ERR_STICKY bit 3 is cleared without an event | W-HLT-07, CC_DONE for an empty slot | CHK-EVENT | L3 | Bit 1 | None |

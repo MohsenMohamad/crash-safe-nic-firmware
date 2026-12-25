@@ -2,8 +2,14 @@
 
 import pytest
 
-from nict import tables
-from nict.lint import broken_links, version_differences, workflow_problems
+from nict import jobs, tables
+from nict.lint import (
+    broken_links,
+    header_differences,
+    specified_constants,
+    version_differences,
+    workflow_problems,
+)
 from nict.results import InfrastructureError
 
 TABLE = """\
@@ -126,3 +132,46 @@ def test_core_rows_of_the_repository():
     """The sizes that docs/verification/plan.md states, without the image update."""
     assert tables.core_rows(0) == []
     assert len(tables.core_rows(8)) == 131 + 64
+
+
+def test_the_register_header_equals_the_specification():
+    specification = (jobs.ROOT / "docs/spec/device-interface.md").read_text()
+    header = (jobs.ROOT / "interface/registers.h").read_text()
+    assert list(header_differences(header, specification)) == []
+    # Read by hand from the tables: a row of its own, a shared row, a queue register,
+    # a table register, an event.
+    specified = specified_constants(specification)
+    expected = {
+        "REG_WDOG_FEED": 0x24,
+        "REG_FEAT_DRIVER_HIGH": 0x74,
+        "REG_Q_AGE_US": 0x24,
+        "REG_TBL_OLDEST": 0x108,
+        "EVENT_LINK": 7,
+        "RETAINED_SIZE": 8192,
+    }
+    assert {name: specified[name] for name in expected} == expected
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        ("REG_TIME_S = 0x018", "REG_TIME_S = 0x01C",
+         "REG_TIME_S: header 0x1c, specification 0x18"),
+        ("REG_Q_RATE = 0x14", "REG_Q_RATE = 0x18", "REG_Q_RATE: header 0x18, specification 0x14"),
+        ("EVENT_HOST = 1", "EVENT_HOST = 2", "EVENT_HOST: header 0x2, specification 0x1"),
+        ("EVENT_COUNT = 8", "EVENT_COUNT = 9", "EVENT_COUNT: header 0x9, specification 0x8"),
+        ("REG_PANIC =", "REG_PANICS =", "REG_PANICS: not in the tables of the specification"),
+        ("REG_PANIC = 0x02C", "REG_PANIC = 0x028 + 4",
+         "REG_PANIC = 0x028 + 4: not a name with a number"),
+        ("REG_PANIC = 0x02C,", "REG_PANIC = 0x02C, REG_PANIC = 0x02C,",
+         "REG_PANIC: more than once"),
+        ("#include <stdint.h>", "#include <stdint.h>\n#define REG_X 1",
+         "not read by this check: #define"),
+        ("enum : uint32_t", "enum", "the header has no constants"),
+    ],
+)  # fmt: skip
+def test_a_wrong_register_header_is_reported(old, new, problem):
+    specification = (jobs.ROOT / "docs/spec/device-interface.md").read_text()
+    header = (jobs.ROOT / "interface/registers.h").read_text()
+    assert old in header
+    assert problem in list(header_differences(header.replace(old, new), specification))

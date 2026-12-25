@@ -1,4 +1,4 @@
-"""CAP-01 to CAP-04, CAP-07 and CAP-17."""
+"""CAP-01 to CAP-04, CAP-07, CAP-17 and CAP-20."""
 
 import json
 import re
@@ -155,9 +155,65 @@ def test_cap_03_rv32_image_and_stack_limit(tool, tmp_path):
     assert re.search(r"LOAD\s+\S+\s+0x80000000\s+0x80000000", header.stdout)
 
     done = tool(*build, "-DFRAME=512")
+    assert done.returncode != 0
     errors = errors_of(done.stdout)
     assert len(errors) == 1, done.stdout
     assert "stack usage is" in errors[0]
+
+
+CALL_GRAPH_SAMPLE = """\
+#include <stdint.h>
+[[gnu::noinline]] static uint32_t leaf(uint32_t value) {
+    volatile uint32_t frame[32] = {value};
+    return frame[value & 31U];
+}
+[[gnu::noinline]] static uint32_t middle(uint32_t value) {
+    volatile uint32_t frame[8] = {value};
+    return leaf(frame[value & 7U]) + frame[0];
+}
+uint32_t entry(uint32_t value);
+uint32_t entry(uint32_t value) {
+#ifdef INDIRECT
+    uint32_t (*volatile call)(uint32_t) = middle;
+    return call(value) + 1U;
+#else
+    return middle(value) + 1U;
+#endif
+}
+"""
+
+
+@pytest.mark.parametrize("fault", [(), ("-DINDIRECT",)])
+def test_cap_20_call_graph_with_frame_sizes(tool, tmp_path, fault):
+    """The deepest stack of a program is the sum along the longest path."""
+    (tmp_path / "graph.c").write_text(CALL_GRAPH_SAMPLE)
+    flags = ["-Os", "-fstack-usage", "-fcallgraph-info=su", "-c", "graph.c", "-o", "graph.o"]
+    done = tool(*C_COMPILERS["rv32"], *flags, *fault)
+    assert (done.returncode, done.stdout) == (0, "")
+    graph = (tmp_path / "graph.ci").read_text()
+    frames = {
+        title.rpartition(":")[2]: int(size)
+        for title, size in re.findall(r'node: \{ title: "([^"]+)".*?(\d+) bytes \(static\)', graph)
+    }
+    usage = (tmp_path / "graph.su").read_text()
+    assert frames == {
+        line.split("\t")[0].rpartition(":")[2]: int(line.split("\t")[1])
+        for line in usage.splitlines()
+    }
+    # An array of 128 bytes is in the frame of `leaf`, and one of 32 in `middle`.
+    assert set(frames) == {"leaf", "middle", "entry"}
+    assert 128 <= frames["leaf"] < 256
+    assert 32 <= frames["middle"] < 128
+    calls = {
+        (source.rpartition(":")[2], target.rpartition(":")[2])
+        for source, target in re.findall(
+            r'edge: \{ sourcename: "([^"]+)" targetname: "([^"]+)"', graph
+        )
+    }
+    # A call through a pointer has no target, so a sum along the paths needs to refuse it.
+    first = ("entry", "__indirect_call" if fault else "middle")
+    # The compiler clears both arrays with a function that no source line calls.
+    assert calls == {first, ("middle", "leaf"), ("middle", "memset"), ("leaf", "memset")}
 
 
 SANITIZER_SAMPLE = """\
