@@ -2,35 +2,59 @@
 # device model. Every preset compiles them. The presets that set DIRECTED_TESTS link
 # them, when all three libraries exist (docs/automation.md, Results). So add this
 # directory behind the directories that define them.
+#
+# The target property NIC_STAGE says which stage a library has. A library without it has
+# stage 1. The lowest of the three decides which rules hold. The rows of stage 2 are
+# linked if it is 2 and the preset asks for them with DIRECTED_STAGE.
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
 add_library(directed_objects OBJECT
     bench.cpp gate_test.cpp order_test.cpp race_test.cpp restart_test.cpp sweep_test.cpp
     timer_test.cpp trace_test.cpp watchdog_test.cpp)
-target_link_libraries(directed_objects PUBLIC checks GTest::gtest_main)
+target_link_libraries(directed_objects PUBLIC checks GTest::gtest)
+
+# The rows of stage 2.
+add_library(directed_objects_2 OBJECT
+    command_test.cpp device_test.cpp driver.cpp mac_table_test.cpp rss_test.cpp
+    settings_test.cpp sizes_test.cpp traffic.cpp validator_test.cpp)
+target_link_libraries(directed_objects_2 PUBLIC checks GTest::gtest)
 
 option(DIRECTED_TESTS "Links the witnesses and lists them as tests" OFF)
+set(DIRECTED_STAGE 1 CACHE STRING "The last stage whose witnesses are linked")
 if(NOT DIRECTED_TESTS)
   return()
 endif()
 
 set(missing "")
+set(built_stage 2)
 foreach(library IN ITEMS firmware model machine)
   if(NOT TARGET ${library})
     list(APPEND missing ${library})
+    continue()
+  endif()
+  get_target_property(stage ${library} NIC_STAGE)
+  if(NOT stage)
+    set(stage 1)
+  endif()
+  if(stage LESS built_stage)
+    set(built_stage ${stage})
   endif()
 endforeach()
-# ci/run.sh directed reads this file. An empty one means that the tests exist.
+# ci/run.sh directed reads these files. If the first one is empty, the tests exist up to
+# the stage in the second one.
 file(WRITE "${CMAKE_BINARY_DIR}/directed-missing.txt" "${missing}")
+file(WRITE "${CMAKE_BINARY_DIR}/directed-stage.txt" "${built_stage}")
 if(missing)
   return()
 endif()
 
-# The firmware and the device model of stage 1.
 add_executable(directed_tests stage.cpp)
-target_compile_definitions(directed_tests PRIVATE BUILT_STAGE=1)
+target_compile_definitions(directed_tests PRIVATE BUILT_STAGE=${built_stage})
+if(built_stage GREATER_EQUAL 2 AND DIRECTED_STAGE GREATER_EQUAL 2)
+  target_link_libraries(directed_tests PRIVATE directed_objects_2)
+endif()
 # The machine calls the firmware, and the firmware calls the machine.
 target_link_libraries(directed_tests PRIVATE
-    directed_objects "$<LINK_GROUP:RESCAN,machine,model,firmware>")
+    directed_objects GTest::gtest_main "$<LINK_GROUP:RESCAN,machine,model,firmware>")
 gtest_discover_tests(directed_tests PROPERTIES TIMEOUT 300)

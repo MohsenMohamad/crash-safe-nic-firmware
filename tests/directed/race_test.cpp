@@ -67,6 +67,39 @@ class W_RAC_12 : public Row, public testing::WithParamInterface<std::uint32_t> {
         return value;
     }
 
+    /// From stage 2 on the first run that reads the full slot answers the unknown
+    /// command, and the next run only finds the slot empty.
+    static void expect_answer(const Bench& bench) {
+        if (GetParam() != EVENT_CTRL || built_stage() < 2) {
+            return;
+        }
+        constexpr std::uint32_t kError = 0x00010001;
+        EXPECT_EQ(bench.answers(), std::vector{kError});
+        std::uint64_t run = 9;
+        while (run < 11 && last_level(bench.run(run)) == 0U) {
+            ++run;
+        }
+        EXPECT_EQ(bench.run(run).written(spec::reg(REG_CC_DONE)), std::vector{kError})
+            << "run " << run << " reads the full slot";
+        EXPECT_EQ(last_level(bench.run(run + 1)), 0U);
+        expect_only_service(bench.run(run + 1));
+    }
+
+    /// The pass writes nothing but the clear, WDOG_FEED and what the event asks for.
+    static void expect_only_service(const PassRecord& pass) {
+        const std::uint32_t event = GetParam();
+        for (const auto& access : pass.accesses) {
+            const bool trace =
+                access.address >= 0x40030FF8 && access.address < 0x40031800 && event != EVENT_CTRL;
+            const bool expected = clears(as_access(access), event) ||
+                                  access.address == spec::reg(REG_WDOG_FEED) || trace ||
+                                  (access.address == spec::reg(REG_HOST_STATUS) &&
+                                   access.value == 0 && event == EVENT_LINK);
+            EXPECT_TRUE(!access.write || expected)
+                << "run " << pass.run << " writes " << access.value << " to " << access.address;
+        }
+    }
+
     /// Whether the pass answers the command or the request, as later stages do.
     [[nodiscard]] static bool answers(const PassRecord& pass) {
         return !pass.written(spec::reg(REG_CC_DONE)).empty() ||
@@ -92,15 +125,7 @@ class W_RAC_12 : public Row, public testing::WithParamInterface<std::uint32_t> {
         } else {
             EXPECT_EQ(last_level(pass), change_of(event).value);
         }
-        for (const auto& access : pass.accesses) {
-            const bool trace = access.address >= 0x40030FF8 && access.address < 0x40031800;
-            const bool expected = clears(as_access(access), event) ||
-                                  access.address == spec::reg(REG_WDOG_FEED) || trace ||
-                                  (access.address == spec::reg(REG_HOST_STATUS) &&
-                                   access.value == 0 && event == EVENT_LINK);
-            EXPECT_TRUE(!access.write || expected)
-                << "run 10 writes " << access.value << " to " << access.address;
-        }
+        expect_only_service(pass);
     }
 };
 
@@ -116,6 +141,7 @@ TEST_P(W_RAC_12, ChangeBetweenClearAndRead) {
     expect_runs(bench, 2);
     EXPECT_EQ(last_level(bench.run(9)), change_of(GetParam()).value);
     expect_harmless(bench);
+    expect_answer(bench);
     bench.finish();
 }
 
@@ -125,6 +151,7 @@ TEST_P(W_RAC_12, NeighborBeforeTheClear) {
     run_with_change(bench, When::before_the_clear);
     expect_runs(bench, 1);
     EXPECT_EQ(last_level(bench.run(9)), change_of(GetParam()).value);
+    expect_answer(bench);
     bench.finish();
 }
 
@@ -136,6 +163,7 @@ TEST_P(W_RAC_12, NeighborOneAccessLater) {
     if (!answers(bench.run(9))) {
         EXPECT_EQ(last_level(bench.run(10)), change_of(GetParam()).value);
     }
+    expect_answer(bench);
     bench.finish();
 }
 
@@ -147,6 +175,7 @@ TEST_P(W_RAC_12, NeighborJudgedAfterTheClearStart) {
     bench.suite().judge(true);
     run_with_change(bench, When::after_the_clear);
     expect_runs(bench, 2);
+    expect_answer(bench);
     bench.finish();
 }
 

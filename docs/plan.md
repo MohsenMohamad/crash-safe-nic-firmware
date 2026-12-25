@@ -15,7 +15,8 @@ results.
 | `model/` | Device model |
 | `adapter/` | Vhost-user connection, guest clock, ordered access to guest rings |
 | `host/` | Checks of the record, random host, reference model, replay and shrinking |
-| `tests/unit`, `tests/checks`, `tests/directed` | GoogleTest: single functions of `adapter/`, self-tests of `host/checks`, witnesses of every level |
+| `tests/unit`, `tests/reference`, `tests/checks`, `tests/directed` | GoogleTest: single functions of `adapter/`, tests of `host/reference`, self-tests of `host/checks`, witnesses of every level |
+| `tests/rehearsal` | A small card with its firmware, written from the specification by verification. It tests the witnesses and the checks before the real parts exist, and closes no row |
 | `firmware/tests`, `model/tests` | Tests of the authors. They close no row |
 | `tests/cbmc` | Bounded checks |
 | `tests/guest`, `tests/selftest`, `tests/capability` | pytest: Linux guest, the test package itself, the installed tools |

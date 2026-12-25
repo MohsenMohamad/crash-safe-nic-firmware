@@ -31,3 +31,4 @@ add_subdirectory(tests/checks)
 add_subdirectory(tests/unit)
 # Behind the libraries that it links.
 add_subdirectory(tests/directed)
+add_subdirectory(tests/rehearsal)
