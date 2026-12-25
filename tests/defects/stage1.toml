@@ -1,0 +1,94 @@
+# What each planted defect of stage 1 must lead to, from docs/verification/stage-1.md.
+# Qualification writes the patches, stage1/<ID>.patch. `ci/run.sh defects` runs them.
+#
+#   trigger   the test that shows the defect
+#   neighbor  the test that passes with the defect in place. For W-FWK rows a patch,
+#             stage1/<ID>-neighbor.patch, which replaces the defect
+#   check, rule, field
+#             what must fail first. `field` is the begin of the field of the violation,
+#             or of the problem that the job `static` reports
+#   masked    a more direct check that is switched off for this defect
+#   or        a second place at which the same defect may show
+
+[F-11]
+trigger = "Event/W_RAC_12.ChangeBetweenClearAndRead/LINK"
+neighbor = "Event/W_RAC_12.NeighborJudgedAfterTheClearStart/MBOX"
+check = "CHK-LOOP"
+rule = "DEV-05"
+field = "order for LINK"
+
+[F-36]
+trigger = "W_LOP_07.ALostTimerEvent"
+neighbor = "W_LOP_07.NeighborNothingLost"
+check = "CHK-TIME"
+rule = "LOP-06"
+field = "feed"
+
+[F-37]
+trigger = "W_LOP_02.QueueTimerAndMbox"
+neighbor = "W_LOP_02.NeighborOnlyQueue"
+check = "CHK-LOOP"
+rule = "LOP-02"
+field = "event served in run 16"
+
+[F-44]
+trigger = "W-FWK-01"
+check = "CHK-BUILD"
+rule = "FWK-01"
+field = "2 "
+
+[F-45]
+trigger = "W_LOP_11.AChangeInTheSweep"
+neighbor = "W_LOP_11.NeighborQuietSweep"
+check = "CHK-LOOP"
+rule = "LOP-05"
+field = "sweep of"
+or = { rule = "loop", field = "queues served" }
+
+[F-73]
+trigger = "W_LOP_01.SevenEventsAtOnce"
+neighbor = "W_LOP_02.NeighborUnitOneOfTableAndTimer"
+check = "CHK-LOOP"
+rule = "LOP-01"
+field = "event served in run 5"
+
+[F-75]
+trigger = "W-FWK-03"
+check = "CHK-BUILD"
+rule = "FWK-03"
+field = "cycle of"
+
+[F-98]
+trigger = "W_LOP_02.AllEightFromPowerOn"
+neighbor = "W_LOP_02.NeighborOnlyLink"
+check = "CHK-LOOP"
+rule = "LOP-02"
+field = "event served in run 16"
+
+[F-105]
+trigger = "Event/W_LOP_14.LostBetweenTwoSweeps/LINK"
+neighbor = "Event/W_LOP_14.LostBetweenTwoSweeps/MBOX"
+masked = "CHK-LOOP"
+check = "CHK-TIME"
+rule = "LOP-05"
+field = "service of the lost event LINK"
+
+[F-106]
+trigger = "Profile/W_CPU_17.PowerOnAndRestart/primary"
+neighbor = "Profile/W_CPU_17.NeighborJudgedFromTheSecondStart/primary"
+check = "CHK-HOST"
+rule = "HIF-01"
+field = "features offered at FW_STATE 1"
+
+[F-109]
+trigger = "W-FWK-04"
+check = "CHK-BUILD"
+rule = "FWK-04"
+field = "firmware/trace."
+
+[M-35]
+trigger = "Event/W_RAC_12.ChangeBetweenClearAndRead/LINK"
+neighbor = "Event/W_RAC_12.NeighborOneAccessLater/LINK"
+check = "CHK-REG"
+rule = "register contents"
+field = "read of 0x40000040"

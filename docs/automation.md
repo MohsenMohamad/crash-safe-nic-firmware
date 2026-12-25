@@ -93,6 +93,10 @@ code 2. Until a stage is qualified, the other presets only compile its directed 
 and do not list them. Its qualification adds them to `gcc`, `clang` and
 `sanitize`, so `directed` is never in `ci/jobs.txt`.
 
+`ci/run.sh defects` applies each patch of `tests/defects` to a copy of the source.
+It passes if the intended check fails first and the neighbor passes. A patch that is
+missing, no longer applies or does not build is an ERROR.
+
 CTest and pytest exit 0 if every test was skipped. The job therefore counts the
 results in the XML reports.
 
@@ -124,7 +128,7 @@ storage](https://docs.github.com/en/actions/reference/limits).
 
 | T1 job | Checks |
 | --- | --- |
-| `lint` | Format, Python, shell and Ansible lint, document links, version table, actions lockfile |
+| `lint` | Format, Python, shell and Ansible lint, document links, version table, register header, actions lockfile |
 | `capability`, `selftest` | [Capability tests](toolchain.md#capability-tests), [acceptance checks](#acceptance-checks) |
 | `gcc`, `clang` | Build, L1 to L3. `clang` adds clang-tidy |
 | `sanitize` | L1 to L3 and the change seed set of L4, with ASan and UBSan |

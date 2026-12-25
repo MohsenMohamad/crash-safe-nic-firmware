@@ -112,6 +112,8 @@ fails.
 | CAP-17 | libFuzzer | Runs a harness for a fixed number of inputs | A planted fault behind a two-byte comparison |
 | CAP-18 | zizmor | A minimal workflow | A pull request title expanded inside a script |
 | CAP-19 | gh-actions-lock | The lockfile of this repository | An action version that is not in the lockfile |
+| CAP-20 | `-fcallgraph-info=su` | Calls and frame sizes of a chain of three functions, equal to `-fstack-usage` | A call through a pointer has no known target |
+| CAP-21 | Unicorn | `wfi` ends a run, and the next run continues behind it | The same code without `wfi` runs to its end |
 | CAP-16 | SQLite | Valid row stored in a STRICT table | Text in an integer column refused |
 
 Known limits, which these tests check again:

@@ -1,4 +1,4 @@
-"""CAP-10 to CAP-12."""
+"""CAP-10 to CAP-12, and CAP-21."""
 
 import re
 
@@ -103,3 +103,24 @@ def test_cap_12_unicorn_rewritten_code(assemble, remove_cache, second):
     machine.emu_start(CODE, CODE + 0x100, count=6)
     assert bytes(machine.mem_read(CODE, len(new))) == new
     assert seen == [1, second]
+
+
+def test_cap_21_unicorn_ends_a_run_at_wfi(assemble):
+    """The runner takes the end behind `wfi` as the wait of the loop."""
+    waiting = assemble("li a1, 1\nwfi\nli a1, 2\n")
+    end = CODE + len(waiting)
+    machine = machine_with(waiting)
+    machine.emu_start(CODE, end)
+    behind = machine.reg_read(UC_RISCV_REG_PC)
+    assert machine.reg_read(UC_RISCV_REG_A1) == 1
+    assert machine.mem_read(behind - 4, 4) == assemble("wfi\n")
+
+    machine.emu_start(behind, end)
+    assert machine.reg_read(UC_RISCV_REG_A1) == 2
+    assert machine.reg_read(UC_RISCV_REG_PC) == end
+
+    # Without `wfi` the same code runs to its end.
+    busy = assemble("li a1, 1\nnop\nli a1, 2\n")
+    machine = machine_with(busy)
+    machine.emu_start(CODE, CODE + len(busy))
+    assert machine.reg_read(UC_RISCV_REG_A1) == 2

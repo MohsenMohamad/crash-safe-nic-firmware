@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from nict import directed, lint, tables, trace
+from nict import defects, directed, lint, structure, tables, trace
 from nict.results import (
     InfrastructureError,
     Result,
@@ -180,10 +180,19 @@ JOBS = {
         tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"),
     ),
     "trace": Job(run=trace.run_trace, tools=()),
-    # Not a job of CI: before a stage is qualified, it has nothing to run on.
+    # Joins ci/jobs.txt with the firmware. Before that it checks nothing.
+    "static": Job(
+        run=structure.run_static,
+        tools=("cmake", "ninja", "gcc-15", "g++-15", "clang-21", "cppcheck", "readelf"),
+    ),
+    # Not jobs of CI: before a stage is qualified, it has nothing to run on.
     "directed": Job(
         run=lambda selection: directed.run_directed(selection, run_ctest),
         tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"),
+    ),
+    "defects": Job(
+        run=defects.run_defects,
+        tools=("cmake", "ninja", "gcc-15", "g++-15", "clang-21", "cppcheck", "git", "readelf"),
     ),
     "guest-smoke": Job(
         run=lambda selection: run_guest_tests("guest-smoke", selection or ["tests/guest"]),
@@ -195,7 +204,17 @@ JOBS = {
 # What closes a stage besides the rows of the witness and detector tables.
 STAGE_JOBS = {
     0: ("lint", "selftest", "capability", "gcc", "clang", "sanitize", "guest-smoke"),
-    1: ("lint", "selftest", "capability", "gcc", "clang", "sanitize", "trace", "guest-smoke"),
+    1: (
+        "lint",
+        "selftest",
+        "capability",
+        "gcc",
+        "clang",
+        "sanitize",
+        "static",
+        "trace",
+        "guest-smoke",
+    ),
 }
 
 
@@ -233,14 +252,23 @@ def run_core_rows(stage: int, core: Sequence[str]) -> list[Result]:
     if not core:
         return []
     witnesses = directed.rows(stage, core_only=True)
-    try:
-        results = directed.run_rows(witnesses, run_ctest)
-    except (InfrastructureError, OSError) as error:
-        results = [Result(test="directed", state=State.ERROR, reason=str(error))]
-    others = [row for row in core if row not in witnesses]
+    structural = [row for row in core if row.startswith(directed.STRUCTURE)]
+    planted = [row for row in core if row in defects.read_defects(stage)]
+    parts: dict[str, Callable[[], list[Result]]] = {
+        "directed": lambda: directed.run_rows(witnesses, run_ctest),
+        "static": lambda: structure.run_static(structural),
+        "defects": lambda: defects.run_defects(planted),
+    }
+    results = []
+    for name, run in parts.items():
+        try:
+            results += run()
+        except (InfrastructureError, OSError) as error:
+            results.append(Result(test=name, state=State.ERROR, reason=str(error)))
+    others = set(core) - {*witnesses, *structural, *planted}
     return results + [
         Result(test=row, state=State.ERROR, reason="NOT_RUN: nothing runs this row yet")
-        for row in others
+        for row in sorted(others)
     ]
 
 

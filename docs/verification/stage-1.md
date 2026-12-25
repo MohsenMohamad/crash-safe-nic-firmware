@@ -163,7 +163,7 @@ the check must fail.
 | F-73 | TIMER comes before TABLE in the priority | W-LOP-01, both pending after the start | CHK-LOOP, LOP-01: the clear of run 5, TIMER for TABLE | L1 only: one of the two pending |
 | F-75 | A static function of `core` copies an array by calling itself | W-FWK-03 | CHK-BUILD, FWK-03: a cycle | The same function as a loop |
 | F-98 | The first rotating run begins with LINK | W-LOP-02 L3 | CHK-LOOP, LOP-02: the clear of run 16, LINK for FATAL | W-LOP-02, only LINK |
-| F-105 | The sweep reads LINK_STATE and LINK_RATE and ignores them | W-LOP-14 LINK, loss | CHK-TIME, LOP-05: first entry more than 15 ms after the loss | W-LOP-14 MBOX |
+| F-105 | The sweep reads LINK_STATE and LINK_RATE and ignores them | W-LOP-14 LINK, loss | CHK-TIME with CHK-LOOP [masked](detectors.md#qualification-rules), LOP-05: first entry more than 15 ms after the loss | W-LOP-14 MBOX |
 | F-106 | FW_STATE := 1 comes before FEAT_OFFER | W-CPU-17, power-on | CHK-HOST, HIF-01: the write to FW_STATE | W-CPU-17, judged from the second start |
 | F-109 | `trace` calls a function of `health` | W-FWK-04 | CHK-BUILD, FWK-04: the call or its include | `health` calls `trace` |
 | M-35 | A clear also removes a bit that was set after it at the same time | W-RAC-12 LINK, change after the clear | CHK-REG, DEV-04: the next read of EV_PENDING, `0x00` for `0x80` | W-RAC-12 (b), one access later |
@@ -171,3 +171,6 @@ the check must fail.
 *Judged after* a point means that the neighbor reports only what happens behind it.
 The part before it contains the trigger of the defect itself, and the row next to
 it judges that part.
+
+F-105 needs the mask, because a level that differs already obliges the sweep
+(LOP-05). CHK-LOOP knows it at the end of that pass, long before the 15 ms end.
