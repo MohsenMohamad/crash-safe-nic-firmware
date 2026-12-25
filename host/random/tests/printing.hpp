@@ -4,6 +4,7 @@
 
 #include "host/random/operation.hpp"
 #include "host/random/player.hpp"
+#include "host/random/replay.hpp"
 #include "interface/testbench.hpp"
 
 // For messages of GoogleTest. Without them it prints the bytes of an object, and the names
@@ -17,4 +18,5 @@ namespace nic::random {
 inline void PrintTo(const Failure& failure, std::ostream* out) {
     *out << failure.check << " | " << failure.rule << " | " << failure.field;
 }
+inline void PrintTo(const Replay& replay, std::ostream* out) { *out << to_text(replay); }
 }  // namespace nic::random

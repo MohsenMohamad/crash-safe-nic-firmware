@@ -1,0 +1,71 @@
+#pragma once
+
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "host/random/operation.hpp"
+#include "host/random/player.hpp"
+#include "interface/testbench.hpp"
+
+/// The replay file: one JSON object per line, as host/random/README.md describes it. A
+/// file comes from outside, so every line is checked before anything runs.
+namespace nic::random {
+
+inline constexpr std::uint32_t kReplayVersion = 1;
+
+/// The program that wrote a file.
+struct Identity {
+    std::string commit;  ///< Ends in `+` if the source had local changes, or is `unknown`.
+    std::string build;   ///< The build ID of the program.
+    bool operator==(const Identity&) const = default;
+};
+
+/// How a recorded run ended. After `error` there is no verdict, and after `crash` the
+/// program ended, or was stopped, in the last operation of the file.
+enum class Ending : std::uint8_t { pass, fail, error, crash };
+
+struct RecordedEpisode {
+    Episode episode;
+    std::uint64_t steps = 0;
+    std::uint64_t hash = 0;  ///< The final state hash. 0 after a crash.
+    bool operator==(const RecordedEpisode&) const = default;
+};
+
+struct Replay {
+    Identity identity;
+    Profile profile = Profile::primary;
+    std::uint64_t seed = 0;
+    std::vector<RecordedEpisode> episodes;
+    Ending ending = Ending::pass;
+    Failure failure;  ///< With Ending::fail.
+    bool operator==(const Replay&) const = default;
+};
+
+// The lines of a file, each with its end. A run writes them one by one, so that a crash
+// leaves everything up to the operation that caused it.
+[[nodiscard]] std::string header_line(const Identity& identity, Profile profile,
+                                      std::uint64_t seed);
+[[nodiscard]] std::string episode_line(const Beginning& beginning);
+[[nodiscard]] std::string operation_line(const Operation& operation);
+[[nodiscard]] std::string episode_end_line(std::uint64_t steps, std::uint64_t hash);
+/// The last line. `text` is everything before it.
+[[nodiscard]] std::string ending_line(std::string_view text, Ending ending, const Failure& failure);
+
+[[nodiscard]] std::string to_text(const Replay& replay);
+
+/// The file, or one line about the first thing that is wrong with it.
+[[nodiscard]] std::expected<Replay, std::string> parse_replay(std::string_view text);
+
+/// Makes a whole file of what a crash has left: its last episode and the ending `crash`.
+/// Nothing if no episode has begun.
+[[nodiscard]] std::optional<std::string> close_after_crash(std::string_view text);
+
+/// Why this program cannot promise the recorded result, if it cannot. The same source
+/// gives the same run with every compiler.
+[[nodiscard]] std::optional<std::string> foreign(const Identity& file, const Identity& program);
+
+}  // namespace nic::random
