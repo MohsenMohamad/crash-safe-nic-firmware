@@ -12,14 +12,18 @@ cd "$(dirname "$0")/.."
 if [[ -z "${NICT_IN_CONTAINER:-}" ]]; then
     command -v docker >/dev/null || { echo "ERROR: docker is missing" >&2; exit 2; }
     image=$(ci/image.sh) || { echo "ERROR: the project image is not available" >&2; exit 2; }
-    mkdir -p build
+    # Whatever a job stores for the next run is of use with the same image only.
+    cache="build/cache/${image#nict:}"
+    mkdir -p "$cache"
+    find build/cache -mindepth 1 -maxdepth 1 ! -path "$cache" -exec rm -rf {} +
     # No network: everything a job needs is in the image or in the repository.
     # --init reaps what a killed test leaves behind.
+    # The user has no name in the image, and ctcache stores nothing without one.
     code=0
     docker run --rm --init --network none \
-        --user "$(id -u):$(id -g)" --env HOME=/tmp \
+        --user "$(id -u):$(id -g)" --env HOME=/tmp --env USER=nict \
         --env NICT_IN_CONTAINER=1 --env NICT_NEEDS --env NICT_SUMMARY=build/summary.md \
-        --env GITHUB_ACTIONS \
+        --env GITHUB_ACTIONS --env "NICT_CACHE=/work/$cache" \
         --volume "$PWD:/work" "$image" /work/ci/run.sh "$@" || code=$?
     # Docker reports its own failures as 125 and more.
     ((code <= 2)) || { echo "ERROR: the container ended with code $code" >&2; code=2; }

@@ -33,8 +33,8 @@
       "name": "tidy",
       "inherits": "clang",
       "cacheVariables": {
-        "CMAKE_C_CLANG_TIDY": "clang-tidy-21",
-        "CMAKE_CXX_CLANG_TIDY": "clang-tidy-21"
+        "CMAKE_C_CLANG_TIDY": "clang-tidy-cache;clang-tidy-21",
+        "CMAKE_CXX_CLANG_TIDY": "clang-tidy-cache;clang-tidy-21"
       }
     },
     {

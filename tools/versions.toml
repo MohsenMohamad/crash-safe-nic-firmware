@@ -20,6 +20,7 @@ snapshot = "20261224T000000Z"
 "Ninja" = { version = "1.13.2", probe = "ninja --version" }
 "GoogleTest" = { version = "1.17.0", probe = "pkg-config --modversion gtest" }
 "CBMC" = { version = "6.6.0", probe = "cbmc --version" }
+"ctcache" = { version = "c56963d2ae8f", probe = "sha256sum /usr/local/bin/clang-tidy-cache" }
 "cppcheck" = { version = "2.19.0", probe = "cppcheck --version" }
 "Unicorn" = { version = "2.1.4", probe = "python3 -c 'import unicorn; print(unicorn.__version__)'" }
 "QEMU" = { version = "10.2.1", probe = "qemu-system-x86_64 --version" }
@@ -88,6 +89,12 @@ zizmor = { version = "1.33.1", sha256 = "49eb92a95347e7da58c3123e4d5b297dbb6fe8e
 url = "https://github.com/github/gh-actions-lock/releases/download/v0.5.1/linux-amd64"
 sha256 = "94009f287cfcc046ff371824824c203a8a44c981ca2dac344052744897c29c3a"
 path = "/usr/local/bin/gh-actions-lock"
+mode = 0o755
+
+[[files]]
+url = "https://raw.githubusercontent.com/matus-chochlik/ctcache/311a479de1ef92d7f5547181c31fd856f8c6e7cd/src/ctcache/clang_tidy_cache.py"
+sha256 = "c56963d2ae8fc38d9790dac324ecbc637f7e5f3771c1df69a1e0d91c0c5da30e"
+path = "/usr/local/bin/clang-tidy-cache"
 mode = 0o755
 
 # The unmodified guest kernel, from the noble-updates pocket of the same snapshot.
