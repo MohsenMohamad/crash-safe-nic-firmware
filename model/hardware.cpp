@@ -299,7 +299,7 @@ bool Hardware::store_register(std::uint32_t offset, std::uint32_t value) {
             state_.queue_events &= ~value;
             return true;
         case REG_ERR_STICKY:
-            clear_misuse(value);
+            change_misuse(state_.err_sticky & ~value);
             return true;
         case REG_FEAT_OFFER_LOW:
             state_.features_offered[0] = value;
@@ -362,11 +362,11 @@ void Hardware::fire_timer_if_reached() {
     }
 }
 
-/// The level of FATAL is "ERR_STICKY not 0", so clearing the last bit changes it too.
-void Hardware::clear_misuse(std::uint32_t bits) {
-    const std::uint32_t before = state_.err_sticky;
-    state_.err_sticky &= ~bits;
-    if (before != 0 && state_.err_sticky == 0) {
+/// A change of ERR_STICKY by a write. The level of FATAL is the value of the register,
+/// so clearing one of several bits is a change of the level too.
+void Hardware::change_misuse(std::uint32_t err_sticky) {
+    if (err_sticky != state_.err_sticky) {
+        state_.err_sticky = err_sticky;
         level_changed(EVENT_FATAL);
     }
 }
@@ -508,15 +508,12 @@ void Hardware::set_misuse(std::uint32_t bits) {
         fault();
         return;
     }
-    const std::uint32_t before = state_.err_sticky;
-    state_.err_sticky |= bits;
-    if (state_.err_sticky == before) {
+    if ((bits & ~state_.err_sticky) == 0) {
         return;
     }
+    state_.err_sticky |= bits;
     record_register(Observed::level, REG_ERR_STICKY, state_.err_sticky);
-    if (before == 0) {
-        level_changed(EVENT_FATAL);
-    }
+    level_changed(EVENT_FATAL);
 }
 
 void Hardware::raise_event(std::uint32_t event) {

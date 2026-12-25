@@ -84,7 +84,7 @@ class Hardware {
     [[nodiscard]] bool store(std::uint32_t address, std::uint32_t value);
     [[nodiscard]] bool store_register(std::uint32_t offset, std::uint32_t value);
     void take_effect(Access& access);
-    void clear_misuse(std::uint32_t bits);
+    void change_misuse(std::uint32_t err_sticky);
 
     [[nodiscard]] bool timer_reached() const;
     void fire_timer_if_reached();
