@@ -62,8 +62,8 @@ the card.
 | [fuzz.hpp](fuzz.hpp) | Command sequences for libFuzzer |
 
 - **One process for each seed.** The firmware has one state structure, and a crash or an
-  endless loop then ends one seed only. Seed 17 runs in two processes, whose records must
-  be equal.
+  endless loop then ends one seed only. Seed 17 runs twice, the second time in a newly
+  started program with another address layout. Both records must be equal.
 - **Seeds are shifted.** Eight seeds are few for rare traits. A constant is added to each
   seed, so that the change set has every illegal share, a start near a wrap, and each
   family in six seeds or more, and the one seed of the stress set has every family.

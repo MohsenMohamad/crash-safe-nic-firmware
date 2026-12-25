@@ -23,7 +23,7 @@ enum class Flaw : std::uint8_t {
     gap_in_record,  ///< One entry of the record is missing.
     crash,          ///< The program ends at MAC_ADDR_SET.
     hang,           ///< MAC_ADDR_SET never returns.
-    process_id,     ///< The record depends on the process.
+    address,        ///< The record depends on the address layout of the process.
 };
 
 /// A small card with a firmware of its own, written from docs/spec, so that the random

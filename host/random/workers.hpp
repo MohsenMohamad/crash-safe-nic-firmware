@@ -21,8 +21,16 @@ enum class End : std::uint8_t {
     time_limit,  ///< Stopped, because the whole work took too long.
 };
 
-/// Runs in the new process. What it sends arrives as `output`.
+/// The exit code of a process after an exception of its work. The sanitizers end with 1.
+inline constexpr int kExceptionCode = 3;
+
+/// Runs in the new process. What it sends arrives as `output`, and so does what it writes
+/// to standard output.
 using Work = std::function<void(const std::function<void(std::string_view)>& send)>;
+
+/// Starts another program in the place of the process. Unlike a child by fork alone, it has
+/// a new address layout. `words` begin with its path.
+[[nodiscard]] Work program(std::vector<std::string> words);
 
 struct WorkResult {
     std::string output;

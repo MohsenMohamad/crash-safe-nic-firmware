@@ -19,5 +19,7 @@ int main(int argc, char** argv) {
         std::cout << "The first word is `none` or a flaw of host/random/tests/flaws.hpp\n";
         return 2;
     }
-    return nic::random::run_command_line(words.subspan(2), nic::random::with(flaw->second));
+    return nic::random::run_command_line(
+        words.subspan(2),
+        {.make = nic::random::with(flaw->second), .start = {nic::random::kThisProgram, words[1]}});
 }

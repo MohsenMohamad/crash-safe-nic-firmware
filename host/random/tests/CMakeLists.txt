@@ -13,4 +13,8 @@ add_executable(random_host_tests
     fuzz_test.cpp generator_test.cpp player_test.cpp random_test.cpp replay_test.cpp
     shrink_test.cpp workers_test.cpp)
 target_link_libraries(random_host_tests PRIVATE random_stand_in GTest::gtest_main)
+# The repeat of seed 17 starts this program.
+target_compile_definitions(random_host_tests
+    PRIVATE RANDOM_REHEARSAL="$<TARGET_FILE:random_rehearsal>")
+add_dependencies(random_host_tests random_rehearsal)
 gtest_discover_tests(random_host_tests)

@@ -255,11 +255,48 @@ void save_unfinished(const std::filesystem::path& directory, Ending ending) {
     std::filesystem::remove(running);
 }
 
+/// A command that only this program gives itself: one seed, whose directory is the output.
+/// It writes the report for `judge` in the place of a result.
+constexpr std::string_view kSeedCommand = "seed";
+
+std::vector<std::string> seed_command(const Program& program, Profile profile, const SeedRun& run) {
+    std::vector<std::string> words = program.start;
+    words.insert(
+        words.end(),
+        {std::string{kSeedCommand}, "--profile", std::string{name(profile)}, "--seeds",
+         std::to_string(run.seed), "--steps", std::to_string(run.steps), "--shrink-runs",
+         std::to_string(run.shrink_runs), "--output", run.directory.value_or("").string()});
+    if (run.record) {
+        words.emplace_back("--record");
+    }
+    return words;
+}
+
+int run_one(const Options& options, const Program& program, std::ostream& out) {
+    try {
+        const Card card{.profile = options.profiles.front(),
+                        .make = program.make,
+                        .step_limit = scaled(kStepLimit)};
+        run_seed(card,
+                 {.seed = options.seeds.front(),
+                  .steps = options.steps,
+                  .identity = this_program(),
+                  .directory = options.output,
+                  .record = options.record,
+                  .shrink_runs = options.shrink_runs},
+                 [&](const SeedReport& report) { out << to_text(report) << std::flush; });
+    } catch (const std::exception& error) {
+        std::println(stderr, "{}", error.what());
+        return kExceptionCode;
+    }
+    return 0;
+}
+
 /// All seeds of one command.
 class Campaign {
   public:
-    Campaign(Options options, checks::JudgedMachine::Make make, std::ostream& out)
-        : options_{std::move(options)}, make_{std::move(make)}, out_{&out} {}
+    Campaign(Options options, Program program, std::ostream& out)
+        : options_{std::move(options)}, program_{std::move(program)}, out_{&out} {}
 
     State run() {
         for (const Profile profile : options_.profiles) {
@@ -306,7 +343,14 @@ class Campaign {
                       .directory = directory,
                       .again = again};
         jobs_.push_back(job);
-        const Card card{.profile = profile, .make = make_, .step_limit = scaled(kStepLimit)};
+        if (again) {
+            // Not as a child like the others, because all of them have the address layout of
+            // this program. A result that depends on it must not come out equal.
+            works_.push_back(program(seed_command(program_, profile, job.run)));
+            return;
+        }
+        const Card card{
+            .profile = profile, .make = program_.make, .step_limit = scaled(kStepLimit)};
         works_.emplace_back([job, card](const auto& send) {
             run_seed(card, job.run, [&](const SeedReport& report) { send(to_text(report)); });
         });
@@ -372,7 +416,7 @@ class Campaign {
     }
 
     Options options_;
-    checks::JudgedMachine::Make make_;
+    Program program_;
     std::ostream* out_;
     std::vector<Job> jobs_;
     std::vector<Work> works_;
@@ -388,7 +432,7 @@ State error(std::ostream& out, std::string_view reason) {
     return State::error;
 }
 
-State run_file(const Options& options, const checks::JudgedMachine::Make& make, std::ostream& out) {
+State run_file(const Options& options, const Program& program, std::ostream& out) {
     if (!options.file) {
         return error(out, "replay needs a file");
     }
@@ -403,7 +447,8 @@ State run_file(const Options& options, const checks::JudgedMachine::Make& make, 
     if (other && !options.other_program) {
         return error(out, *other + ". --other-program runs it without comparing the record");
     }
-    const Card card{.profile = replay->profile, .make = make, .step_limit = scaled(kStepLimit)};
+    const Card card{
+        .profile = replay->profile, .make = program.make, .step_limit = scaled(kStepLimit)};
     const std::array<Work, 1> work = {
         [&](const auto& send) { send(to_text(rerun(card, *replay, !other))); }};
     const std::vector<WorkResult> results = run_workers(work, 1, scaled(options.limit));
@@ -416,31 +461,33 @@ State run_file(const Options& options, const checks::JudgedMachine::Make& make, 
     return report.state;
 }
 
-State run(std::span<const std::string_view> arguments, const checks::JudgedMachine::Make& make,
-          std::ostream& out) {
+State run(std::span<const std::string_view> arguments, const Program& program, std::ostream& out) {
     const std::string_view command = arguments.empty() ? std::string_view{} : arguments.front();
     if (command != "run" && command != "replay") {
         return error(out, kUsage);
     }
     const Options options = parse(arguments.subspan(1));
     if (command == "replay") {
-        return run_file(options, make, out);
+        return run_file(options, program, out);
     }
     if (options.file) {
         return error(out, std::format("run takes no file, but got '{}'", options.file->string()));
     }
     const Identity identity = this_program();
     std::println(out, "commit {}, build {}", identity.commit, identity.build);
-    return Campaign{options, make, out}.run();
+    return Campaign{options, program, out}.run();
 }
 
 }  // namespace
 
-int run_command_line(std::span<const std::string_view> arguments,
-                     const checks::JudgedMachine::Make& make, std::ostream& out) {
+int run_command_line(std::span<const std::string_view> arguments, const Program& program,
+                     std::ostream& out) {
     State state = State::error;
     try {
-        state = run(arguments, make, out);
+        if (!arguments.empty() && arguments.front() == kSeedCommand) {
+            return run_one(parse(arguments.subspan(1)), program, out);
+        }
+        state = run(arguments, program, out);
     } catch (const std::exception& error) {
         std::println(out, "{}", error.what());
     }
@@ -448,11 +495,10 @@ int run_command_line(std::span<const std::string_view> arguments,
     return std::to_underlying(state);
 }
 
-int run_command_line(std::span<char* const> words,
-                     const checks::JudgedMachine::Make& make) noexcept {
+int run_command_line(std::span<char* const> words, const Program& program) noexcept {
     try {
         const std::vector<std::string_view> arguments{words.begin(), words.end()};
-        return run_command_line(arguments, make, std::cout);
+        return run_command_line(arguments, program, std::cout);
     } catch (const std::exception& error) {
         std::cerr << error.what() << "\nresult: ERROR\n";
         return std::to_underlying(State::error);

@@ -2,19 +2,28 @@
 
 #include <iosfwd>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "host/checks/judged.hpp"
 
 namespace nic::random {
 
-/// The program of host/random/README.md for the cards that `make` makes. Returns its exit
-/// code: 0 PASS, 1 FAIL, 2 ERROR.
+/// A program for one kind of card.
+struct Program {
+    checks::JudgedMachine::Make make;
+    /// Starts a program for the same cards: a path, and words that go before the command.
+    std::vector<std::string> start;
+};
+/// The path of the program that runs.
+inline constexpr const char* kThisProgram = "/proc/self/exe";
+
+/// The program of host/random/README.md. Returns its exit code: 0 PASS, 1 FAIL, 2 ERROR.
 [[nodiscard]] int run_command_line(std::span<const std::string_view> arguments,
-                                   const checks::JudgedMachine::Make& make, std::ostream& out);
+                                   const Program& program, std::ostream& out);
 
 /// For `main`: the words of the command, and standard output.
-[[nodiscard]] int run_command_line(std::span<char* const> words,
-                                   const checks::JudgedMachine::Make& make) noexcept;
+[[nodiscard]] int run_command_line(std::span<char* const> words, const Program& program) noexcept;
 
 }  // namespace nic::random
