@@ -149,23 +149,40 @@ TEST_F(Events, OldGeneration) {
               (Entries{level(kStart, at(REG_TBL_OLDEST), 0), event(kStart, EVENT_TABLE)}));
 }
 
-// The level is "ERR_STICKY not 0". Another bit changes the register, not the level.
+// The level is the value of ERR_STICKY: a second bit is a change, and so is each clear.
 TEST_F(Events, Misuse) {
     device_->set_misuse(0x01);
     EXPECT_EQ(recording_.take(),
               (Entries{level(kStart, at(REG_ERR_STICKY), 0x01), event(kStart, EVENT_FATAL)}));
-    device_->set_misuse(0x11);
-    EXPECT_EQ(recording_.take(), Entries{level(kStart, at(REG_ERR_STICKY), 0x11)});
-    device_->write(at(REG_ERR_STICKY), 0xFFFFFFFE);
-    EXPECT_EQ(recording_.take(), Entries{write(kStart, at(REG_ERR_STICKY), 0xFFFFFFFE)});
+    device_->set_misuse(0x12);
+    EXPECT_EQ(recording_.take(),
+              (Entries{level(kStart, at(REG_ERR_STICKY), 0x13), event(kStart, EVENT_FATAL)}));
+    device_->set_misuse(0x11);  // Set already.
+    EXPECT_EQ(recording_.take(), Entries{});
+    device_->write(at(REG_ERR_STICKY), 0xFFFFFFEC);  // Bits that are clear.
+    EXPECT_EQ(recording_.take(), Entries{write(kStart, at(REG_ERR_STICKY), 0xFFFFFFEC)});
     device_->write(at(REG_ERR_STICKY), 0x01);
     EXPECT_EQ(recording_.take(), (Entries{write(kStart + 100, at(REG_ERR_STICKY), 0x01),
                                           event(kStart + 100, EVENT_FATAL)}));
+    EXPECT_EQ(peek(REG_ERR_STICKY), 0x12);
     device_->write(at(REG_ERR_STICKY), 0x1F);
-    EXPECT_EQ(recording_.take(), Entries{write(kStart + 200, at(REG_ERR_STICKY), 0x1F)});
+    EXPECT_EQ(recording_.take(), (Entries{write(kStart + 300, at(REG_ERR_STICKY), 0x1F),
+                                          event(kStart + 300, EVENT_FATAL)}));
+    device_->write(at(REG_ERR_STICKY), 0x1F);
+    EXPECT_EQ(recording_.take(), Entries{write(kStart + 400, at(REG_ERR_STICKY), 0x1F)});
     device_->set_misuse(0x20);
-    EXPECT_EQ(recording_.take(), Entries{fault(kStart + 300)});
+    EXPECT_EQ(recording_.take(), Entries{fault(kStart + 500)});
     EXPECT_EQ(peek(REG_ERR_STICKY), 0);
+}
+
+// Decision 33: an error between the read and the clear is served by another pass.
+TEST_F(Events, SecondMisuseSetsAClearedBitAgain) {
+    device_->set_misuse(0x02);
+    device_->write(at(REG_EV_PENDING), bit(EVENT_FATAL));
+    static_cast<void>(recording_.take());
+    device_->set_misuse(0x08);
+    static_cast<void>(recording_.take());
+    EXPECT_EQ(peek(REG_EV_PENDING), bit(EVENT_FATAL));
 }
 
 TEST_F(Events, NoChangeNoEvent) {
