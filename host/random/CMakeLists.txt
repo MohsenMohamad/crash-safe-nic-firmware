@@ -10,8 +10,8 @@ add_custom_target(random_host_commit
     VERBATIM)
 
 add_library(random_host_parts STATIC
-    campaign.cpp command_line.cpp commands.cpp frames.cpp generator.cpp identity.cpp
-    player.cpp random.cpp replay.cpp shrink.cpp workers.cpp)
+    campaign.cpp command_line.cpp commands.cpp frames.cpp fuzz.cpp generator.cpp
+    identity.cpp player.cpp random.cpp replay.cpp shrink.cpp workers.cpp)
 add_dependencies(random_host_parts random_host_commit)
 target_include_directories(random_host_parts PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(random_host_parts PUBLIC checks project_flags)
@@ -29,5 +29,17 @@ endforeach()
 
 add_executable(random_host main.cpp)
 target_link_libraries(random_host PRIVATE random_host_card)
+
+# With the option, build this target alone: every object asks for the coverage that only
+# libFuzzer brings. Without it, the program runs inputs from files.
+option(RANDOM_FUZZER "Link fuzz_commands with libFuzzer, which needs Clang" OFF)
+add_executable(fuzz_commands fuzz_target.cpp)
+target_link_libraries(fuzz_commands PRIVATE random_host_card)
+if(RANDOM_FUZZER)
+    target_compile_options(project_flags INTERFACE -fsanitize=fuzzer-no-link)
+    target_link_options(fuzz_commands PRIVATE -fsanitize=fuzzer)
+else()
+    target_sources(fuzz_commands PRIVATE fuzz_files.cpp)
+endif()
 
 add_subdirectory(tests)
