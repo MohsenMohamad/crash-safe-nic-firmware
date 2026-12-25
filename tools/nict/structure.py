@@ -29,7 +29,7 @@ INDIRECT_TARGETS: Mapping[str, frozenset[str]] = {}
 
 # docs/spec/device-interface.md, Address map. The offsets are not addresses.
 DEVICE_ADDRESSES = range(0x40000000, 0x40032000)
-BASE_CONSTANTS = frozenset({"REGISTER_BASE", "RETAINED_BASE"})
+BASE_CONSTANTS = frozenset({"REGISTER_BASE", "RETAINED_BASE", "SETTINGS_BASE", "COMMAND_BASE"})
 
 ANALYZER = ("-O1", "-fanalyzer", "-Werror", "-o", "/dev/null")
 CPPCHECK = (

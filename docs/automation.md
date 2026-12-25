@@ -133,7 +133,7 @@ storage](https://docs.github.com/en/actions/reference/limits).
 
 | T1 job | Checks |
 | --- | --- |
-| `lint` | Format, Python, shell and Ansible lint, document links, version table, register header, actions lockfile |
+| `lint` | Format, Python, shell and Ansible lint, document links, version table, register and settings headers, actions lockfile |
 | `capability`, `selftest` | [Capability tests](toolchain.md#capability-tests), [acceptance checks](#acceptance-checks) |
 | `gcc`, `clang` | Build, L1 to L3 |
 | `tidy-<n>` | clang-tidy, each job on its share of the files |
