@@ -1,6 +1,7 @@
 # The jobs of the change tier (T1), one per line. `gate` fails unless each of
 # them succeeded. A step adds its jobs here when it builds them. The files that
-# clang-tidy checks are shared among all jobs `tidy-<n>` of this list.
+# clang-tidy checks are shared among all jobs `tidy-<n>` of this list, and the
+# bounded checks among all jobs `cbmc-<n>`.
 lint
 selftest
 capability
@@ -9,6 +10,8 @@ clang
 tidy-1
 tidy-2
 tidy-3
+cbmc-1
+cbmc-2
 sanitize
 static
 rv32
