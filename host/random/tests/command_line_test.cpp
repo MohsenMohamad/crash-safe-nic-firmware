@@ -1,0 +1,205 @@
+#include "host/random/command_line.hpp"
+
+#include <gtest/gtest.h>
+#include <unistd.h>
+
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "host/random/campaign.hpp"
+#include "host/random/identity.hpp"
+#include "host/random/replay.hpp"
+#include "host/random/tests/flaws.hpp"
+#include "host/random/tests/printing.hpp"
+
+namespace nic::random {
+namespace {
+
+std::string read(const std::filesystem::path& path) {
+    std::ifstream stream{path, std::ios::binary};
+    return {std::istreambuf_iterator<char>{stream}, {}};
+}
+void write(const std::filesystem::path& path, std::string_view text) {
+    std::ofstream{path, std::ios::binary} << text;
+}
+
+/// Runs the command with a directory of its own, because tests run side by side.
+class CommandLine : public testing::Test {
+  protected:
+    struct Result {
+        int code = -1;
+        std::string output;
+
+        [[nodiscard]] bool says(std::string_view text) const { return output.contains(text); }
+    };
+
+    void SetUp() override {
+        const auto* const test = testing::UnitTest::GetInstance()->current_test_info();
+        directory_ = std::filesystem::path{testing::TempDir()} /
+                     std::format("random-host-{}-{}", test->name(), ::getpid());
+        std::filesystem::remove_all(directory_);
+        std::filesystem::create_directories(directory_);
+    }
+    void TearDown() override { std::filesystem::remove_all(directory_); }
+
+    static Result command(Flaw flaw, std::vector<std::string> words) {
+        const std::vector<std::string_view> arguments{words.begin(), words.end()};
+        std::ostringstream out;
+        Result result;
+        result.code = run_command_line(arguments, with(flaw), out);
+        result.output = out.str();
+        return result;
+    }
+    /// `run` in the small profile, with these words behind it.
+    [[nodiscard]] Result run(Flaw flaw, const std::vector<std::string>& more) const {
+        std::vector<std::string> words = {"run",      "--profile", "small", "--output",
+                                          directory_, "--jobs",    "2"};
+        words.insert(words.end(), more.begin(), more.end());
+        return command(flaw, words);
+    }
+    [[nodiscard]] std::filesystem::path file(std::string_view seed, std::string_view name) const {
+        return directory_ / seed / name;
+    }
+
+  private:
+    std::filesystem::path directory_;
+};
+
+/// The run is not long enough for the minimums, so it is an ERROR in itself.
+TEST_F(CommandLine, GivesEqualFilesForSeed17InTwoProcesses) {
+    const Result result = run(Flaw::none, {"--seeds", "17", "--steps", "1500", "--record"});
+    EXPECT_FALSE(result.says("first failure: seed")) << result.output;
+    const std::string record = read(file("small-17", kRecordFile));
+    EXPECT_FALSE(record.empty());
+    EXPECT_EQ(record, read(file("small-17-again", kRecordFile)));
+    const auto replay = parse_replay(record);
+    ASSERT_TRUE(replay) << replay.error();
+    EXPECT_EQ(replay->ending, Ending::pass);
+    // And the file gives this record again.
+    const Result again = command(Flaw::none, {"replay", file("small-17", kRecordFile)});
+    EXPECT_EQ(again.code, 0) << again.output;
+    EXPECT_TRUE(again.says("1500 steps")) << again.output;
+}
+
+TEST_F(CommandLine, FindsAnotherRecordInAnotherProcess) {
+    const Result result = run(Flaw::process_id, {"--seeds", "17", "--steps", "50"});
+    EXPECT_EQ(result.code, 2);
+    EXPECT_TRUE(result.says("another record in another process")) << result.output;
+}
+
+TEST_F(CommandLine, IsErrorWithTooLittleCoverage) {
+    const Result result = run(Flaw::none, {"--seeds", "257", "--steps", "300"});
+    EXPECT_EQ(result.code, 2);
+    EXPECT_TRUE(result.says("PASS seed 257")) << result.output;
+    EXPECT_TRUE(result.says("missing drops with LENGTH")) << result.output;
+    EXPECT_TRUE(result.says("missing X-01")) << result.output;
+}
+
+TEST_F(CommandLine, IsErrorWithoutSteps) {
+    const Result result = run(Flaw::none, {"--seeds", "257", "--steps", "0"});
+    EXPECT_EQ(result.code, 2);
+    EXPECT_TRUE(result.says("no step was executed")) << result.output;
+}
+
+TEST_F(CommandLine, IsErrorAfterACrashAndKeepsTheOperations) {
+    const Result result = run(Flaw::crash, {"--seeds", "257"});
+    EXPECT_EQ(result.code, 2);
+    EXPECT_TRUE(result.says("crash: ended by signal 6")) << result.output;
+    const std::filesystem::path path = file("small-257", kReplayFile);
+    const auto replay = parse_replay(read(path));
+    ASSERT_TRUE(replay) << replay.error();
+    EXPECT_EQ(replay->ending, Ending::crash);
+    EXPECT_FALSE(std::filesystem::exists(file("small-257", kRunningFile)));
+    // The last operation is the one that does it.
+    const Result again = command(Flaw::crash, {"replay", path});
+    EXPECT_EQ(again.code, 2);
+    EXPECT_TRUE(again.says("crash: ended by signal 6")) << again.output;
+    EXPECT_EQ(command(Flaw::none, {"replay", path}).code, 2);
+}
+
+TEST_F(CommandLine, IsErrorAtTheTimeLimit) {
+    const Result result = run(Flaw::hang, {"--seeds", "257", "--time-limit", "1"});
+    EXPECT_EQ(result.code, 2);
+    EXPECT_TRUE(result.says("stopped after the time limit")) << result.output;
+}
+
+TEST_F(CommandLine, FailsAndShrinksAndReplays) {
+    const Result result = run(Flaw::sticky_overflow, {"--seeds", "257"});
+    EXPECT_EQ(result.code, 1) << result.output;
+    EXPECT_TRUE(result.says("first failure: seed 257 small: CHECK")) << result.output;
+    for (const std::string_view name : {kReplayFile, kShrunkFile}) {
+        const std::filesystem::path path = file("small-257", name);
+        const Result again = command(Flaw::sticky_overflow, {"replay", path});
+        EXPECT_EQ(again.code, 1) << again.output;
+        EXPECT_TRUE(again.says("the recorded failure")) << again.output;
+        // The same program must fail again, so this is no good news.
+        EXPECT_EQ(command(Flaw::none, {"replay", path}).code, 2);
+        // Another flaw in the same episode does not count as the recorded one.
+        EXPECT_FALSE(command(Flaw::shown_shadow, {"replay", path}).says("the recorded failure"));
+    }
+}
+
+TEST_F(CommandLine, ComparesNothingWithAnotherProgram) {
+    const Result result = run(Flaw::sticky_overflow, {"--seeds", "257"});
+    const std::filesystem::path path = file("small-257", kShrunkFile);
+    auto replay = parse_replay(read(path));
+    ASSERT_TRUE(replay) << replay.error();
+    replay->identity = {.commit = "0123", .build = "4567"};
+    write(path, to_text(*replay));
+    const Result refused = command(Flaw::none, {"replay", path});
+    EXPECT_EQ(refused.code, 2);
+    EXPECT_TRUE(refused.says("the file is from commit 0123")) << refused.output;
+    // After a repair, the old file passes.
+    EXPECT_EQ(command(Flaw::none, {"replay", path, "--other-program"}).code, 0);
+    EXPECT_EQ(command(Flaw::sticky_overflow, {"replay", path, "--other-program"}).code, 1);
+}
+
+TEST_F(CommandLine, RefusesAFileForAnotherProfileAndNoFile) {
+    (void)run(Flaw::sticky_overflow, {"--seeds", "257"});
+    const std::filesystem::path path = file("small-257", kReplayFile);
+    const Result other = command(Flaw::none, {"replay", path, "--profile", "primary"});
+    EXPECT_EQ(other.code, 2);
+    EXPECT_TRUE(other.says("the file is for the profile small")) << other.output;
+    const Result missing = command(Flaw::none, {"replay", path.string() + "x"});
+    EXPECT_EQ(missing.code, 2);
+    EXPECT_TRUE(missing.says("cannot read")) << missing.output;
+}
+
+TEST_F(CommandLine, RefusesWrongWords) {
+    const std::vector<std::vector<std::string>> wrong = {
+        {},
+        {"start"},
+        {"replay"},
+        {"run", "file"},
+        {"run", "--steps"},
+        {"run", "--steps", "1x"},
+        {"run", "--steps", "-1"},
+        {"run", "--jobs", "0"},
+        {"run", "--time-limit", "0"},
+        {"run", "--seeds", ""},
+        {"run", "--seeds", "1,1"},
+        {"run", "--set", "all"},
+        {"run", "--profile", "large"},
+        {"run", "--verbose", "1"},
+    };
+    for (const auto& words : wrong) {
+        const Result result = command(Flaw::none, words);
+        EXPECT_EQ(result.code, 2) << result.output;
+        EXPECT_FALSE(result.says(" steps")) << result.output;
+    }
+}
+
+TEST(Identity, NamesThisProgram) {
+    const Identity identity = this_program();
+    EXPECT_EQ(identity.build.size(), 40);
+    EXPECT_FALSE(identity.commit.empty());
+}
+
+}  // namespace
+}  // namespace nic::random
