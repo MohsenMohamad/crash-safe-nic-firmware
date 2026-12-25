@@ -616,7 +616,7 @@ std::expected<Replay, std::string> parse_replay(std::string_view text) {
     return Reader{text}.read();
 }
 
-std::optional<std::string> close_after_crash(std::string_view text) {
+std::optional<std::string> close_unfinished(std::string_view text, Ending ending) {
     // The last line may be half written. Its operation has not acted then.
     text = text.substr(0, text.rfind('\n') + 1);
     constexpr std::string_view kEpisode = "{\"features\":";
@@ -630,7 +630,7 @@ std::optional<std::string> close_after_crash(std::string_view text) {
     std::string closed{text.substr(0, header)};
     closed += last;
     closed += episode_end_line(operations, 0);
-    return closed + ending_line(closed, Ending::crash, {});
+    return closed + ending_line(closed, ending, {});
 }
 
 std::optional<std::string> foreign(const Identity& file, const Identity& program) {

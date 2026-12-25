@@ -20,7 +20,7 @@ build/gcc/host/random/random_host replay build/random-host/small-31/shrunk.jsonl
 | `--seeds` | Numbers instead of a set | |
 | `--steps` | For each seed and profile, behind `--set` or alone | 20,000 |
 | `--jobs` | Seeds at one time | One for each CPU |
-| `--time-limit` | Seconds for one seed | 300 |
+| `--time-limit` | Seconds for one whole seed | 300 |
 | `--shrink-runs` | Episodes to try at most to make a failure smaller | 2,000 |
 | `--output` | Directory of the replay files | `build/random-host` |
 | `--record` | Also write a replay file of every whole seed | Off |
@@ -36,13 +36,18 @@ The last line is the result, and the exit code says the same.
 | Result | Code | When |
 | --- | ---: | --- |
 | PASS | 0 | Every seed ran to its end, no check failed, and all counts reach the plan |
-| FAIL | 1 | A check failed. `replay` gives it also for a failure that was expected |
-| ERROR | 2 | No verdict: an empty bin, too little activity, no step, an episode with something open, a mistake of the test bench, a crash, the time limit, or a damaged replay file |
+| FAIL | 1 | A check failed, a process crashed, or a step took longer than 10 s. `replay` gives it also for a failure that was expected |
+| ERROR | 2 | No verdict: an empty bin, too little activity, no step, an episode with something open, a mistake or an exception of the test bench, the time limit of a whole seed, or a damaged replay file |
 | NOT_RUN | 2 | Firmware or device model are not there for stage 2 |
 
 A single seed has too few drops for the minimums, so it ends with ERROR. Its own line
 still says PASS if no check failed. A failure ends its seed early, so missing counts say
-nothing in that run and the result is FAIL.
+nothing in that run and the result is FAIL. An ERROR of another seed does not change that.
+
+The deadlines come from [docs/automation.md](../../docs/automation.md#timeouts-and-hangs),
+and `NICT_TIME_SCALE` scales both. Nobody can tell from outside whether the card or the
+test bench is to blame for a crash. So every crash is a FAIL, also an exception that leaves
+the card.
 
 ## How a run works
 
@@ -59,6 +64,9 @@ nothing in that run and the result is FAIL.
 - **One process for each seed.** The firmware has one state structure, and a crash or an
   endless loop then ends one seed only. Seed 17 runs in two processes, whose records must
   be equal.
+- **Seeds are shifted.** Eight seeds are few for rare traits. A constant is added to each
+  seed, so that the change set has every illegal share, a start near a wrap, and each
+  family in six seeds or more, and the one seed of the stress set has every family.
 - **Decisions belong to operations.** An operation acts between two passes, or before or
   after the access with a number that counts from its start. So a decision stays the same
   if another operation is removed.
@@ -96,7 +104,8 @@ damage. It does not protect against a person, so all values are checked too.
 
 The same commit gives the same operations and hashes with every compiler. Only `build`
 differs. A file of another commit is refused, because its record cannot be promised.
-After a crash, the file ends with the operation in which it happened.
+After a crash or an expired step, the file ends with the operation in which it happened,
+and with `crash`.
 
 ## Fuzzing
 

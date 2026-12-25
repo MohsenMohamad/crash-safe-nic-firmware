@@ -13,14 +13,21 @@
 /// need two processes, and a crash or an endless loop ends only one of them.
 namespace nic::random {
 
+/// How a process came to its end.
+enum class End : std::uint8_t {
+    done,        ///< The work returned.
+    exception,   ///< The work threw one.
+    crash,       ///< A signal or a foreign exit code. SIGALRM is the limit of a step.
+    time_limit,  ///< Stopped, because the whole work took too long.
+};
+
 /// Runs in the new process. What it sends arrives as `output`.
 using Work = std::function<void(const std::function<void(std::string_view)>& send)>;
 
 struct WorkResult {
     std::string output;
-    /// Why the process did not come to its end: a signal, an exit code or the time limit.
-    /// Empty if it did.
-    std::string reason;
+    End end = End::done;
+    std::string reason;  ///< In words. Empty with End::done.
     double seconds = 0;
 };
 

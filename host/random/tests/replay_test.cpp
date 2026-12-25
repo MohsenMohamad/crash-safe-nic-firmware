@@ -220,7 +220,8 @@ TEST(CloseAfterCrash, KeepsTheLastEpisode) {
                                    : recorded.episode.operations.front());
     }
     // The program ended while it wrote this line.
-    const std::string file = close_after_crash(text + R"({"id":10,"run)").value_or("");
+    const std::string file =
+        close_unfinished(text + R"({"id":10,"run)", Ending::crash).value_or("");
     const auto read = parse_replay(file);
     ASSERT_TRUE(read) << read.error();
     EXPECT_EQ(read->ending, Ending::crash);
@@ -229,9 +230,9 @@ TEST(CloseAfterCrash, KeepsTheLastEpisode) {
     EXPECT_EQ(read->episodes.front().episode.operations.front().id, 9);
 }
 
-TEST(CloseAfterCrash, NeedsAnEpisode) {
-    EXPECT_FALSE(close_after_crash(""));
-    EXPECT_FALSE(close_after_crash(header_line({}, Profile::small, 1)));
+TEST(CloseUnfinished, NeedsAnEpisode) {
+    EXPECT_FALSE(close_unfinished("", Ending::crash));
+    EXPECT_FALSE(close_unfinished(header_line({}, Profile::small, 1), Ending::crash));
 }
 
 TEST(Foreign, NeedsTheSameSource) {

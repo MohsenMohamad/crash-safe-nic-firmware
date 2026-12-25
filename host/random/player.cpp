@@ -1,11 +1,18 @@
 #include "host/random/player.hpp"
 
+#include <sys/time.h>
+
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
 #include <format>
 #include <optional>
+#include <print>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -226,6 +233,45 @@ Played Table::finish(std::uint64_t steps) {
     return played;
 }
 
+/// Ends the process with SIGALRM if it is still there after this time. The timer belongs
+/// to the whole process, so nothing is touched without a limit: libFuzzer has one too.
+class Alarm {
+  public:
+    explicit Alarm(std::chrono::milliseconds limit) : limit_{limit} { set(limit_); }
+    ~Alarm() { set(std::chrono::milliseconds{0}); }
+    Alarm(const Alarm&) = delete;
+    Alarm& operator=(const Alarm&) = delete;
+    Alarm(Alarm&&) = delete;
+    Alarm& operator=(Alarm&&) = delete;
+
+  private:
+    void set(std::chrono::milliseconds time) const {
+        if (limit_.count() == 0) {
+            return;
+        }
+        const auto seconds = std::chrono::floor<std::chrono::seconds>(time);
+        const std::chrono::microseconds rest = time - seconds;
+        const itimerval timer{.it_interval = {},
+                              .it_value = {.tv_sec = seconds.count(), .tv_usec = rest.count()}};
+        (void)::setitimer(ITIMER_REAL, &timer, nullptr);
+    }
+
+    std::chrono::milliseconds limit_;
+};
+
+/// Runs a part of an episode in which the card acts. Nobody can tell whether the card or
+/// the test bench is to blame for an exception from there, so it counts as a crash.
+template <typename Part>
+auto on_card(const Card& card, const Part& part) {
+    try {
+        const Alarm alarm{card.step_limit};
+        return part();
+    } catch (const std::exception& error) {
+        std::println(stderr, "exception while the card ran: {}", error.what());
+        std::abort();
+    }
+}
+
 bool is_digit(char letter) { return letter >= '0' && letter <= '9'; }
 
 bool is_hexadecimal(char letter) {
@@ -267,21 +313,21 @@ Failure signature(const Failure& failure) {
 
 Played play(const Card& card, const Beginning& beginning, const Source& source,
             const Listener& listener) {
-    Table table{card, beginning};
+    Table table = on_card(card, [&] { return Table{card, beginning}; });
     std::uint64_t steps = 0;
     while (!table.stopped()) {
         const std::optional<Operation> operation = source(table.state());
         if (!operation) {
-            table.shut_down();
+            on_card(card, [&] { table.shut_down(); });
             break;
         }
         if (listener) {
             listener(*operation);
         }
-        table.run(*operation);
+        on_card(card, [&] { table.run(*operation); });
         ++steps;
     }
-    return table.finish(steps);
+    return on_card(card, [&] { return table.finish(steps); });
 }
 
 Played play(const Card& card, const Episode& episode) {

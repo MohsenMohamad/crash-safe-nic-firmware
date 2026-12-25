@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -28,6 +29,19 @@ std::string read(const std::filesystem::path& path) {
 void write(const std::filesystem::path& path, std::string_view text) {
     std::ofstream{path, std::ios::binary} << text;
 }
+
+/// Sets NICT_TIME_SCALE for as long as this object lives. Each test is a process.
+class Scale {
+  public:
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): this test has one thread
+    explicit Scale(const char* value) { ::setenv("NICT_TIME_SCALE", value, 1); }
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): this test has one thread
+    ~Scale() { ::unsetenv("NICT_TIME_SCALE"); }
+    Scale(const Scale&) = delete;
+    Scale& operator=(const Scale&) = delete;
+    Scale(Scale&&) = delete;
+    Scale& operator=(Scale&&) = delete;
+};
 
 /// Runs the command with a directory of its own, because tests run side by side.
 class CommandLine : public testing::Test {
@@ -107,9 +121,10 @@ TEST_F(CommandLine, IsErrorWithoutSteps) {
     EXPECT_TRUE(result.says("no step was executed")) << result.output;
 }
 
-TEST_F(CommandLine, IsErrorAfterACrashAndKeepsTheOperations) {
+TEST_F(CommandLine, FailsAfterACrashAndKeepsTheOperations) {
     const Result result = run(Flaw::crash, {"--seeds", "257"});
-    EXPECT_EQ(result.code, 2);
+    EXPECT_EQ(result.code, 1);
+    EXPECT_TRUE(result.says("FAIL seed 257")) << result.output;
     EXPECT_TRUE(result.says("crash: ended by signal 6")) << result.output;
     const std::filesystem::path path = file("small-257", kReplayFile);
     const auto replay = parse_replay(read(path));
@@ -118,15 +133,52 @@ TEST_F(CommandLine, IsErrorAfterACrashAndKeepsTheOperations) {
     EXPECT_FALSE(std::filesystem::exists(file("small-257", kRunningFile)));
     // The last operation is the one that does it.
     const Result again = command(Flaw::crash, {"replay", path});
-    EXPECT_EQ(again.code, 2);
+    EXPECT_EQ(again.code, 1);
     EXPECT_TRUE(again.says("crash: ended by signal 6")) << again.output;
     EXPECT_EQ(command(Flaw::none, {"replay", path}).code, 2);
 }
 
-TEST_F(CommandLine, IsErrorAtTheTimeLimit) {
+/// The step hangs for ever, so the scale only shortens the test.
+TEST_F(CommandLine, FailsAtTheDeadlineOfAStep) {
+    const Scale scale{"0.02"};
+    const Result result = run(Flaw::hang, {"--seeds", "257"});
+    EXPECT_EQ(result.code, 1);
+    EXPECT_TRUE(result.says("a step did not end before its deadline")) << result.output;
+    const std::filesystem::path path = file("small-257", kReplayFile);
+    const auto replay = parse_replay(read(path));
+    ASSERT_TRUE(replay) << replay.error();
+    EXPECT_EQ(replay->ending, Ending::crash);
+    EXPECT_EQ(command(Flaw::hang, {"replay", path}).code, 1);
+}
+
+TEST_F(CommandLine, IsErrorAtTheTimeLimitOfTheWholeSeed) {
     const Result result = run(Flaw::hang, {"--seeds", "257", "--time-limit", "1"});
     EXPECT_EQ(result.code, 2);
     EXPECT_TRUE(result.says("stopped after the time limit")) << result.output;
+    const auto replay = parse_replay(read(file("small-257", kReplayFile)));
+    ASSERT_TRUE(replay) << replay.error();
+    EXPECT_EQ(replay->ending, Ending::error);
+}
+
+TEST_F(CommandLine, IsErrorAfterAnExceptionOfTheTestBench) {
+    // A file in the place of the directory of this seed.
+    write(file("", "small-31"), "x");
+    const Result alone = run(Flaw::none, {"--seeds", "31", "--steps", "10"});
+    EXPECT_EQ(alone.code, 2);
+    EXPECT_TRUE(alone.says("the test bench threw an exception")) << alone.output;
+    // The failure of another seed counts more.
+    const Result both = run(Flaw::crash, {"--seeds", "257,31"});
+    EXPECT_EQ(both.code, 1);
+    EXPECT_TRUE(both.says("ERROR seed 31")) << both.output;
+}
+
+TEST_F(CommandLine, RefusesAWrongTimeScale) {
+    for (const char* const wrong : {"", "0", "-1", "nan", "2x"}) {
+        const Scale scale{wrong};
+        const Result result = run(Flaw::none, {"--seeds", "31", "--steps", "10"});
+        EXPECT_EQ(result.code, 2);
+        EXPECT_TRUE(result.says("NICT_TIME_SCALE cannot be")) << result.output;
+    }
 }
 
 TEST_F(CommandLine, FailsAndShrinksAndReplays) {
