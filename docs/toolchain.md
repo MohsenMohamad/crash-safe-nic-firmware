@@ -56,7 +56,8 @@ lcov, because `llvm-cov` already reports line and branch coverage.
 
 | Item | Pinned by |
 | --- | --- |
-| Base image, project image | Digest |
+| Base image | Digest |
+| Project image | Hash of its inputs, which is its tag |
 | Ubuntu packages | Exact version and snapshot date, `apt-get --snapshot` |
 | Guest kernel package | Snapshot date and SHA-256 |
 | ruff, zizmor, gh-actions-lock | Version and hash |
@@ -79,9 +80,10 @@ other actions. CI workflows use only `checkout`, `cache`,
 3. Run all capability tests, then the complete change and nightly [tiers](automation.md#ci-tiers).
 4. Compare with the old image: warnings, RV32 size, instruction counts, replay traces. Explain each difference.
 5. For a guest kernel or QEMU update, check every rule marked L in the [host interface](spec/host-interface.md) again.
-6. Merge the new digest as one commit.
+6. Merge the change as one commit. The workflow `image.yml` then publishes the new image.
 
-Rollback reverts that commit. The registry keeps the last three project images.
+Rollback reverts that commit. The registry of the repository keeps every image that
+was on `main`, under its tag.
 Updates are considered at the start of a stage or when a tool has a relevant
 defect.
 
