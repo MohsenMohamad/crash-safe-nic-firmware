@@ -1,6 +1,7 @@
 """The witnesses report NOT_RUN by name until the firmware and the device model
 exist, and a row that nobody tests does not pass."""
 
+import re
 import shutil
 
 import pytest
@@ -25,6 +26,7 @@ cmake_minimum_required(VERSION 4.2)
 project(sample LANGUAGES NONE)
 enable_testing()
 file(WRITE "${CMAKE_BINARY_DIR}/directed-missing.txt" "")
+file(WRITE "${CMAKE_BINARY_DIR}/directed-stage.txt" "2")
 foreach(test IN ITEMS {tests})
   add_test(NAME "${test}" COMMAND true)
 endforeach()
@@ -63,6 +65,47 @@ def test_every_row_is_not_run_without_a_candidate(project, libraries, missing):
         f"NOT_RUN: there is no CMake library {missing}"
     }
     assert exit_code(results) == 2
+
+
+@pytest.mark.parametrize(
+    ("firmware", "model", "built"), [("", "", 1), ("2", "", 1), ("", "2", 1), ("2", "2", 2)]
+)
+def test_the_lowest_stage_decides(project, firmware, model, built):
+    """The rows of stage 2 are linked and expected only if all parts have it."""
+    parts = SAMPLE.format(libraries="firmware model machine").replace("INTERFACE", "OBJECT x.c")
+    stages = {"firmware": firmware, "model": model, "machine": model}
+    properties = "".join(
+        f"set_target_properties({part} PROPERTIES NIC_STAGE {stage})\n"
+        for part, stage in stages.items()
+        if stage
+    )
+    before = "add_subdirectory(tests/directed)"
+    directory = project(parts.replace(before, properties + before))
+    (directory / "x.c").write_text("")
+    assert directed.missing_parts(directory) == []
+    assert (directory / directed.BUILT_STAGE).read_text() == str(built)
+    rules = (directory / "build" / directed.PRESET / "build.ninja").read_text()
+    link = next(
+        line for line in rules.splitlines() if "CXX_EXECUTABLE_LINKER__directed_tests" in line
+    )
+    assert ("command_test" in link) == (built == 2)
+
+
+def test_a_row_of_a_later_stage_is_not_run(project):
+    directory = project(CANDIDATE.replace('"2")', '"1")').replace("{tests}", '"W_LOP_01.X"'))
+    shutil.copytree(jobs.ROOT / "docs/verification", directory / "docs/verification")
+    results = directed.run_rows(["W-LOP-01", "W-CTL-01"], jobs.run_ctest, directory)
+    last = results[-1]
+    assert (last.test, last.state) == ("W-CTL-01", State.ERROR)
+    assert last.reason == "NOT_RUN: firmware and device model have stage 1"
+    assert exit_code(results) == 2
+
+
+def test_a_rehearsal_is_no_run_of_a_row():
+    assert directed.row_of("Event/W_RAC_12.Change/HOST") == "W-RAC-12"
+    assert directed.row_of("W_CTL_22_Unit.NeighborPairsWithMq") == "W-CTL-22"
+    assert directed.row_of("rehearsal.W_CTL_01.X") == ""
+    assert directed.row_of("rehearsal.Event/W_RAC_12.Change/HOST") == ""
 
 
 def test_the_jobs_of_ci_need_every_row_of_a_closed_stage(project, monkeypatch):
@@ -120,10 +163,11 @@ def test_a_check_that_is_switched_off_gives_no_verdict(project, monkeypatch):
 
 def test_the_sources_name_every_row():
     text = "".join(path.read_text() for path in (jobs.ROOT / "tests/directed").glob("*.cpp"))
-    for row in directed.rows(1, core_only=False, directory=jobs.ROOT / "docs/verification"):
-        suite = row.replace("-", "_")
-        assert f"({suite}, " in text, row
-        assert row.startswith("GATE") or f"({suite}, Neighbor" in text, row
+    for row in directed.rows(2, core_only=False, directory=jobs.ROOT / "docs/verification"):
+        # A row on two levels has a second suite, such as W_CTL_19_Device.
+        suite = row.replace("-", "_") + r"(_[A-Z][a-z]+)?"
+        assert re.search(rf"\({suite}, ", text), row
+        assert row.startswith("GATE") or re.search(rf"\({suite}, Neighbor", text), row
 
 
 def test_the_rows_of_stage_1():
