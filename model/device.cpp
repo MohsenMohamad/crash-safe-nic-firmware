@@ -8,6 +8,13 @@
 namespace nic {
 namespace {
 
+/// The test of a Device acts between its own accesses, so nothing has to ask it.
+class Unscheduled final : public Scheduler {
+  public:
+    void before(const Access& /*access*/, Stimulus& /*stimulus*/) noexcept override {}
+    void after(const Access& /*access*/, Stimulus& /*stimulus*/) noexcept override {}
+};
+
 class BareDevice final : public Stimulated<Device> {
   public:
     using Stimulated::Stimulated;
@@ -30,9 +37,14 @@ class BareDevice final : public Stimulated<Device> {
 
   private:
     Access perform(Access access) {
-        hardware().access(access);
+        // The test plays the CPU. If the watchdog restarts the CPU at the time of
+        // this access, the access is the first one after that start.
+        while (!hardware().access(access, unscheduled_, *this)) {
+        }
         return access;
     }
+
+    Unscheduled unscheduled_;
 };
 
 }  // namespace

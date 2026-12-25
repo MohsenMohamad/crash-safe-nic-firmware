@@ -2,6 +2,16 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
-add_executable(model_tests device_test.cpp events_test.cpp hardware_test.cpp timer_test.cpp)
+add_executable(model_tests device_test.cpp events_test.cpp hardware_test.cpp timer_test.cpp
+                           watchdog_test.cpp)
 target_link_libraries(model_tests PRIVATE model GTest::gtest_main)
 gtest_discover_tests(model_tests TEST_PREFIX model.)
+
+# The stand-in takes the place of the firmware.
+add_library(stand_in STATIC stand_in.c)
+target_include_directories(stand_in PUBLIC ${CMAKE_SOURCE_DIR})
+target_link_libraries(stand_in PRIVATE project_flags)
+
+add_executable(machine_tests machine_test.cpp)
+target_link_libraries(machine_tests PRIVATE machine stand_in GTest::gtest_main)
+gtest_discover_tests(machine_tests TEST_PREFIX model.)

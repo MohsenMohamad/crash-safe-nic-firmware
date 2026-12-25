@@ -7,6 +7,12 @@
 
 namespace nic {
 
+enum class Cpu : std::uint8_t {
+    started,  ///< The start sequence has not run since the last CPU start.
+    running,  ///< In the start sequence, in a pass or between two passes.
+    waiting,  ///< After an idle pass.
+};
+
 /// Everything that changes after power-on, so that one copy holds all of it.
 /// The registers have the power-on values of the device interface, except those
 /// that depend on the profile.
@@ -14,9 +20,11 @@ struct State {
     std::uint64_t now_ns = 0;
     std::uint64_t entries = 0;  ///< Entries recorded, which is the number of the next one.
     bool closed = false;
+    Cpu cpu = Cpu::started;
 
     std::uint32_t start_cause = 0;
     std::uint32_t boot_count = 0;
+    std::uint64_t watchdog_due_ns = 0;
     std::uint32_t timer_cmp = 0;
     bool timer_on = false;
     std::uint32_t fw_state = 0;

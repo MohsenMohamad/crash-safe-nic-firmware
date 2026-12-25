@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "interface/registers.h"
@@ -15,12 +16,23 @@
 namespace nic {
 namespace {
 
+class Nothing final : public Scheduler {
+  public:
+    void before(const Access& /*access*/, Stimulus& /*stimulus*/) noexcept override {}
+    void after(const Access& /*access*/, Stimulus& /*stimulus*/) noexcept override {}
+};
+
 class Copy : public testing::Test {
   public:
-    static void access(Hardware& hardware, Access access) { hardware.access(access); }
+    void access(Hardware& hardware, Access access) {
+        while (!hardware.access(access, scheduler_, *unused_)) {
+        }
+    }
+
+    Copy() { options_.time_us = 5; }
 
     /// Leaves everything in motion that can be.
-    static void first_part(Hardware& hardware) {
+    void first_part(Hardware& hardware) {
         access(hardware, {.address = at(REG_EV_PENDING), .value = 0xFF, .write = true});
         access(hardware, {.address = at(REG_QUEUE_PENDING), .value = 0x1D, .write = true});
         access(hardware, {.address = at(REG_TIMER_CMP), .value = 30'001, .write = true});
@@ -43,7 +55,7 @@ class Copy : public testing::Test {
         hardware.advance_to(20'000'050);
     }
 
-    static void second_part(Hardware& hardware) {
+    void second_part(Hardware& hardware) {
         for (std::uint32_t offset = 0; offset <= 0x340; offset += 4) {
             access(hardware, {.address = at(offset)});
         }
@@ -60,6 +72,9 @@ class Copy : public testing::Test {
     }
 
     Recording recording_;
+    Recording other_recording_;
+    Nothing scheduler_;
+    std::unique_ptr<Device> unused_ = make_device(Profile::small, {}, other_recording_);
     PowerOn options_ = with_seed(99);
 };
 
