@@ -18,6 +18,8 @@ neighbor that must pass with the same checks active. Checks and levels are in
 - (S) also runs in the small profile. (R) also runs in the RV32 build, from stage 7 on. (L1), (L2) name another level.
 - A deadline of 20 ms is checked with a tolerance of 100 µs on both sides, as the [reconciler](../spec/firmware.md#queue-reconciler) allows. "Not before 20 ms" therefore means not before 19.9 ms. Bounds such as "before 60 ms" have no tolerance.
 - Before stage 3 there are no rings. A command is written to the slot, its result is the CC_DONE value, and a frame is judged by the classifier result: drop reason or queue pair.
+- *After a clear start* means that the start sequence and its eight passes are over, nothing is pending and no sweep has run.
+- Before stage 3 the TABLE level is set by injection, and an injected pending bit stands for a level that changed and changed back.
 - "No event" means that the asynchronous event ring gets no entry. Before stage 4 nothing writes that ring, and the check runs again from stage 4 on.
 
 RSS vectors, [Microsoft example key](../spec/host-interface.md#rss_config), `T`
@@ -179,7 +181,7 @@ access earlier and one access later.
 | W-RAC-09 | C | 4 | SYS-02, CTL-04 | R9. Restart `[COMMIT → CC_DONE]`, VLAN_ADD 5 | TBL_GEN +2 in total, bank equal to one execution, one status OK | No restart: +1 |
 | W-RAC-10 | C | 3 | QRC-01, HRS-02 | R10. RESET_REQ with virtqueue 0 STOPPING, 1 HALTED, 2 ABORTING, 3 ERROR, 4 DISABLED, 5 RUN | ABORT, RELEASE, none, ABORT, none, ABORT. ABORTING keeps its first deadline | Same states without reset: the RUN column applies |
 | W-RAC-11 | C | 3 | DEV-02, QUE-02, SYS-08 | R11. RESET_REQ `[read of HOST_STATE → START]` | START refused, ERR_STICKY bit 0 set and cleared, trace record, sweep, no MISUSE event, no restart. The model marks it as explained by R11. The reset completes | RESET_REQ after START: ABORT follows |
-| W-RAC-12 | C | 1 | DEV-05, DEV-04 | R12. Level changes `[clear → read]`, for events 1, 3, 4, 6 and 7 | The first read sees the new level. The bit is set again. The extra pass writes nothing except the clear | Change before the clear: one pass |
+| W-RAC-12 | C | 1 | DEV-05, DEV-04 | R12. Level changes `[clear → read]`, for events 1, 3, 4, 6 and 7 | The first read sees the new level. The bit is set again. The extra pass has no further effect: it writes only the clear, its trace record, the watchdog and HOST_STATUS with the present value | Change before the clear: one pass |
 | W-RAC-13 | C | 3 | QUE-02, SYS-08, QRC-01 | R13. Between read and command: (a) STOPPING becomes HALTED before ABORT at 20 ms, (b) ABORTING becomes HALTED before FORCE, (c) host disables before START, (d) before RESUME | Refused, marked as explained by R13, no MISUSE event. The next pass acts on the new state | DMA ends after the ABORT access: discarded chain, no illegal command |
 | W-RAC-14 | C | 3 | HRS-01, RST-03, RST-04 | Command FULL and not started. RESET_REQ. The scheduler lets the CTRL event run in each pass until the control queue is aborted | DEFAULTS commits only after all queues are DISABLED. At RESET_DONE the bank equals the reset values | Command completed before RESET_REQ |
 | W-RAC-15 | C | 5 | VHU-04, QUE-02, SYS-05 | GET_VRING_BASE `[read of Q_HOST → START]` | Reply with the configured base. START refused. No memory access | GET_VRING_BASE after START: reply after HALTED |

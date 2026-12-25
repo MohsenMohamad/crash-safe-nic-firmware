@@ -36,7 +36,8 @@ def run_gate(tmp_path):
 
     def run(patch, tests):
         source = tmp_path / "source"
-        for name in ("adapter", "tests/unit", "CMakeLists.txt", "CMakePresets.json"):
+        parts = [path.parent.name for path in jobs.ROOT.glob("*/CMakeLists.txt")]
+        for name in (*parts, "tests/unit", "CMakeLists.txt", "CMakePresets.json"):
             original, copy = jobs.ROOT / name, source / name
             copy.parent.mkdir(parents=True, exist_ok=True)
             (shutil.copytree if original.is_dir() else shutil.copy)(original, copy)

@@ -15,7 +15,8 @@ The [specification](docs/spec/README.md) decides what is correct. The
 
 Firmware is written without reading the tests, the reference model or the
 planted defects of the same stage. The [verification
-plan](docs/verification/plan.md#independence) describes the roles.
+plan](docs/verification/plan.md#independence) describes the roles, and the
+[handoffs](docs/handoff/README.md) list what each may read.
 
 ## Bugs
 

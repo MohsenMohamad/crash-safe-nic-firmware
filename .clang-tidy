@@ -17,7 +17,7 @@ Checks: >
   -readability-identifier-length,
   -readability-magic-numbers
 WarningsAsErrors: "*"
-HeaderFilterRegex: "(adapter|model|firmware|host|tests)/"
+HeaderFilterRegex: "(interface|adapter|model|firmware|host|tests)/"
 CheckOptions:
   misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
   readability-function-cognitive-complexity.Threshold: 25

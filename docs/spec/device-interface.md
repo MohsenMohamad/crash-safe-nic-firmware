@@ -55,6 +55,10 @@ device access.
 | `0x0C4` | MB_DONE | W | | Write 1 to publish the reply and empty the slot |
 | `0x0C8` | EVT_HEAD | RW | 0 | Number of asynchronous events written |
 
+Power-on ends with the first CPU start, to which DEV-03 and DEV-06 apply.
+BOOT_COUNT 1 already counts it. The power-on values of EV_PENDING and
+QUEUE_PENDING are those before it.
+
 - **DEV-01** The timer fires once when it is armed and `(i32)(TIME_US - TIMER_CMP) ≥ 0`, including at the moment of arming. Firing disarms it.
 - **DEV-02** Raising RESET_REQ clears DRIVER_OK.
 - **DEV-03** A CPU start changes only START_CAUSE, BOOT_COUNT, TIMER_ON (0), FW_STATE (0), the pending bits (DEV-06), the watchdog and an open settings transaction (discarded).
@@ -73,7 +77,7 @@ device access.
 | 7 | LINK | LINK_STATE or LINK_RATE |
 
 - **DEV-04** The hardware sets a bit at every change of the level. Setting a set bit has no further effect.
-- **DEV-05** Firmware clears a bit first and reads the level afterwards.
+- **DEV-05** Firmware clears a bit first and reads the level afterwards. For QUEUE the bits are those of QUEUE_PENDING, and the levels are Q_STATE and Q_HOST.
 - **DEV-06** A CPU start clears TIMER and sets every other event bit and every queue bit.
 
 DEV-05 prevents a lost change. If firmware read the level first, a change
@@ -236,7 +240,7 @@ The interface permits these overlaps. Each has one required outcome.
 | R13 | The queue changes state, or the host disables it, between a firmware read and its command | The command is illegal and has no effect. The next pass reads the new state |
 
 R11 and R13 make ERR_STICKY bit 0 possible in correct operation. The firmware
-clears it, writes a trace record and starts a sweep. The other bits mean a
-firmware defect and raise a MISUSE event. The device model records for each
-illegal command whether R11 or R13 explains it. An unexplained one fails the
-test.
+clears it, writes a trace record and requests an [early
+sweep](firmware.md#sweep). The other bits mean a firmware defect and raise a
+MISUSE event. The device model records for each illegal command whether R11 or
+R13 explains it. An unexplained one fails the test.

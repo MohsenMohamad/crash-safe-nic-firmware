@@ -85,6 +85,14 @@ therefore kept outside the guest.
 - **AUT-33** No test is retried automatically.
 - **AUT-34** One diagnostic rerun is allowed. It is stored as attempt 2 and does not change the verdict.
 
+A frozen check that has no firmware or device model to run on is ERROR with the
+reason `NOT_RUN`. `ci/run.sh directed` runs the witnesses of `tests/directed` in
+the build preset `candidate`. While the CMake targets `firmware`, `model` and
+`machine` are not all there, it reports `NOT_RUN` for each selected row, with exit
+code 2. Until a stage is qualified, the other presets only compile its directed tests
+and do not list them. Its qualification adds them to `gcc`, `clang` and
+`sanitize`, so `directed` is never in `ci/jobs.txt`.
+
 CTest and pytest exit 0 if every test was skipped. The job therefore counts the
 results in the XML reports.
 
@@ -121,7 +129,7 @@ storage](https://docs.github.com/en/actions/reference/limits).
 | `gcc`, `clang` | Build, L1 to L3. `clang` adds clang-tidy |
 | `sanitize` | L1 to L3 and the change seed set of L4, with ASan and UBSan |
 | `static` | L0, cppcheck, `-fanalyzer`, L6 |
-| `rv32` | Build, size and stack limits. From stage 7 on, instruction limits and one comparison with the native build |
+| `rv32` | Build, [size and stack limits](plan.md#limits-of-the-rv32-image). From stage 7 on, instruction limits and one comparison with the native build |
 | `guest-smoke` | One boot, `smoke` tests |
 | `trace` | Every rule has one row in `trace.csv`. In a closed stage its tests exist. `check_ids` contains the detector of every listed defect |
 | `gate` | Result of all jobs above |
@@ -129,7 +137,7 @@ storage](https://docs.github.com/en/actions/reference/limits).
 - **AUT-40** `gate` always runs and fails unless every T1 job listed in `ci/jobs.txt` succeeded. Skipped and cancelled count as failure.
 - **AUT-41** The fix of a random failure adds its shrunk replay file to the T1 suites.
 - **AUT-43** `defects-part` runs all core defects and one seventh of the extended ones, so a week covers all.
-- **AUT-44** Each pull request run writes a summary to the job page: tests, coverage change, size, stack and, from stage 7 on, instruction counts. Growth of size, stack or instructions above 2% fails unless the pull request states a reason.
+- **AUT-44** Each pull request run writes a summary to the job page: tests, coverage change, size, stack and, from stage 7 on, instruction counts. Growth of size, stack or instructions above 2% of the committed `firmware/rv32/baseline.toml` fails. A pull request that raises the baseline states a reason.
 - **AUT-42** T2 runs the qualification seed set and new seeds derived from its run number.
 
 `gate` is the only check that blocks a merge. A red T2 or T3 blocks closing a

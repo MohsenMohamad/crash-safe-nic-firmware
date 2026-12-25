@@ -123,6 +123,7 @@ Known limits, which these tests check again:
 | AddressSanitizer | Silent on an overflow inside one structure | UBSan always runs with it |
 | CBMC | C11 by default. In 6.6.0 its compiler wrapper `goto-cc` rejects C23 attributes | Run `cbmc --c23` on source files |
 | Unicorn | Accepts misaligned RAM access. Has no interrupt model | `-mstrict-align`. No claim about interrupts |
+| Unicorn | `wfi` ends a run with the program counter behind it | The runner takes this as the wait of the loop and continues there |
 | Unicorn | Stale code is executed only within one run. Every new run translates again | CAP-12 rewrites the code during a run |
 | pytest | Version 9 ignores `--strict-markers` in `addopts` and only warns | `strict_markers = true` in `pyproject.toml` |
 
@@ -194,6 +195,7 @@ subinterpreters, template strings, `compression.zstd`.
 | `-march=rv32imc_zicsr -mabi=ilp32 -mstrict-align` | RV32 | Target CPU, no misaligned access |
 | `-Os -ffunction-sections -Wl,--gc-sections` | RV32 | Small image |
 | `-fstack-usage -Wstack-usage=256` | RV32 | Frame limit in bytes, initial choice |
+| `-fcallgraph-info=su` | RV32 | Call graph with the frame size of each function, for the stack depth |
 | `-nostdlib -lgcc -Wl,--fatal-warnings` | RV32 | Only compiler support code is linked |
 | `-Wl,--build-id=sha1 -ffile-prefix-map` | RV32, native | Binary identity independent of the build path |
 | `-fsanitize=address,undefined -fno-sanitize-recover=all` | Sanitizer | The first report fails the test |
