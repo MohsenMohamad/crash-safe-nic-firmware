@@ -28,6 +28,8 @@ class Result:
     test: str
     state: State
     reason: str = ""
+    # A measurement for the job page, whatever the state.
+    note: str = ""
 
 
 class InfrastructureError(Exception):
