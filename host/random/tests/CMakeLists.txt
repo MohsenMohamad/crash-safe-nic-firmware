@@ -1,7 +1,11 @@
+add_library(random_stand_in STATIC stand_in.cpp stand_in_card.cpp)
+target_link_libraries(random_stand_in PUBLIC random_host_parts)
+
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
 add_executable(random_host_tests
-    commands_test.cpp frames_test.cpp random_test.cpp)
-target_link_libraries(random_host_tests PRIVATE random_host_parts GTest::gtest_main)
+    bins_test.cpp commands_test.cpp frames_test.cpp generator_test.cpp player_test.cpp
+    random_test.cpp)
+target_link_libraries(random_host_tests PRIVATE random_stand_in GTest::gtest_main)
 gtest_discover_tests(random_host_tests)
