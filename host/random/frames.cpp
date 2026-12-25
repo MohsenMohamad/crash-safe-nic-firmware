@@ -138,6 +138,25 @@ Address accepted_address(Random& random, const Settings& settings) {
     return settings.mac;
 }
 
+Address any_address(Random& random) {
+    return random.percent(50) ? unicast_address(random) : multicast_address(random);
+}
+
+/// The destination for this aim.
+Address destination(Random& random, Aim aim, const Settings& settings) {
+    switch (aim) {
+        case Aim::mode:
+            return refused_address(random, settings);
+        case Aim::any:
+            return any_address(random);
+        case Aim::length:
+        case Aim::vlan:
+        case Aim::accept:
+            break;
+    }
+    return accepted_address(random, settings);
+}
+
 std::uint32_t refused_vlan(Random& random, const Settings& settings) {
     std::uint32_t identifier = vlan_identifier(random);
     while (settings.vlans.contains(identifier)) {
@@ -180,11 +199,13 @@ std::uint64_t accepted_length(Random& random, std::uint64_t packet) {
 
 ByteString frame_bytes(Random& random, Aim aim, const Settings& settings) {
     ByteString bytes;
-    put_address(bytes, aim == Aim::mode ? refused_address(random, settings)
-                                        : accepted_address(random, settings));
+    put_address(bytes, destination(random, aim, settings));
     put_address(bytes, unicast_address(random));
     std::optional<std::uint32_t> identifier;
-    if (aim == Aim::vlan || (aim == Aim::accept && settings.vlans.empty() && random.percent(5))) {
+    if (aim == Aim::any) {
+        identifier = random.percent(50) ? std::optional{vlan_identifier(random)} : std::nullopt;
+    } else if (aim == Aim::vlan ||
+               (aim == Aim::accept && settings.vlans.empty() && random.percent(5))) {
         identifier = refused_vlan(random, settings);
     } else if (aim == Aim::accept && !settings.vlans.empty() && random.percent(40)) {
         identifier = accepted_vlan(random, settings);
@@ -198,7 +219,7 @@ ByteString frame_bytes(Random& random, Aim aim, const Settings& settings) {
     std::uint64_t length = 0;
     if (aim == Aim::length) {
         length = refused_length(random);
-    } else if (aim == Aim::accept) {
+    } else if (aim == Aim::accept || aim == Aim::any) {
         length = accepted_length(random, bytes.size());
     } else {
         // Long enough for a tag.

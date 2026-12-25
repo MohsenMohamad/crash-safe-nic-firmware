@@ -72,7 +72,7 @@ INSTANTIATE_TEST_SUITE_P(
         // An overflow and, any number of operations later, a list that fits.
         ShrinkCase{.flaw = "sticky_overflow", .seed = 131, .operations = 2},
         ShrinkCase{.flaw = "early_completion", .seed = 17, .operations = 2},
-        ShrinkCase{.flaw = "forgotten_command", .seed = 257, .operations = 2},
+        ShrinkCase{.flaw = "forgotten_command", .seed = 17, .operations = 2},
         // Seen only by a read between the first write of a transaction and its commit.
         ShrinkCase{.flaw = "shown_shadow", .seed = 97, .operations = 2, .decision = true}),
     testing::PrintToStringParamName());

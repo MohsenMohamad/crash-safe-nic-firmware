@@ -34,8 +34,9 @@ constexpr std::array<std::string_view, kFamilies> kFamilyNames = {
 /// VERSION_1, CTRL_VQ and MQ are always there (HIF-03).
 constexpr std::uint64_t kNeeded =
     (std::uint64_t{1} << 32U) | (std::uint64_t{1} << 17U) | (std::uint64_t{1} << 22U);
-/// CTRL_RX, CTRL_VLAN, CTRL_MAC_ADDR, NOTF_COAL and RSS, on which commands depend, then MAC
-/// and STATUS.
+/// CTRL_RX, CTRL_VLAN, CTRL_MAC_ADDR, NOTF_COAL and RSS, on which commands depend.
+constexpr std::array<std::uint32_t, 5> kOfCommands = {18, 19, 23, 53, 60};
+/// The same, then MAC and STATUS.
 constexpr std::array<std::uint32_t, 7> kOptional = {18, 19, 23, 53, 60, 5, 16};
 constexpr std::uint32_t kControlVlan = 19;
 
@@ -91,6 +92,10 @@ bool table_nearly_full(const reference::Settings& settings, const reference::Lim
            nearly_full(settings.multicast.size(), limits.multicast);
 }
 
+bool is_rss_config(const ByteString& bytes) {
+    return bytes.size() > 2 && bytes[0] == 4 && bytes[1] == 1;
+}
+
 std::uint32_t one_beside(Random& random, std::size_t entries) {
     const auto count = static_cast<std::uint32_t>(entries);
     return count == 0 || random.percent(50) ? count + 1 : count - 1;
@@ -129,13 +134,49 @@ Generator::Generator(std::uint64_t seed, Profile profile)
     }
 }
 
+/// Each of them once, in a random order, then again. So a seed soon has an episode without
+/// each feature, which chance alone would often leave out.
+std::uint32_t Generator::feature_to_leave_out() {
+    if (to_leave_out_.empty()) {
+        to_leave_out_.assign(kOfCommands.begin(), kOfCommands.end());
+    }
+    const auto place = static_cast<std::ptrdiff_t>(random_.below(to_leave_out_.size()));
+    const std::uint32_t feature = to_leave_out_[static_cast<std::size_t>(place)];
+    to_leave_out_.erase(to_leave_out_.begin() + place);
+    return feature;
+}
+
+/// The commands that these features and the families of the seed allow.
+void Generator::collect_commands(std::uint64_t features) {
+    legal_.clear();
+    illegal_.clear();
+    limits_.clear();
+    for (const CommandChoice& choice : command_choices(features)) {
+        if (!traits_.has(family_of(choice.kind))) {
+            continue;
+        }
+        if (!choice.fault) {
+            legal_.push_back(choice);
+            continue;
+        }
+        illegal_.push_back(choice);
+        for (std::uint32_t limit = 0; limit < limit_count(choice); ++limit) {
+            limits_.push_back({.kind = choice.kind, .fault = choice.fault, .limit = limit});
+        }
+    }
+}
+
 Beginning Generator::begin() {
     Beginning beginning{.features = kNeeded};
-    const bool all = random_.percent(30);
+    const bool all = random_.percent(20);
     for (const std::uint32_t feature : kOptional) {
-        if (random_.percent(80) || all) {
+        if (random_.percent(90) || all) {
             beginning.features |= std::uint64_t{1} << feature;
         }
+    }
+    // Two in one episode, and most others are there.
+    for (int i = 0; i < 2 && !all; ++i) {
+        beginning.features &= ~(std::uint64_t{1} << feature_to_leave_out());
     }
     beginning.time_us = any_start(random_);
     beginning.tbl_gen = any_start(random_);
@@ -146,18 +187,12 @@ Beginning Generator::begin() {
         beginning.tbl_gen = (which & 2U) != 0 ? near_end(random_) : beginning.tbl_gen;
         beginning.cc_seq = (which & 4U) != 0 ? near_end(random_) : beginning.cc_seq;
     }
-    legal_.clear();
-    illegal_.clear();
-    for (const CommandChoice& choice : command_choices(beginning.features)) {
-        if (traits_.has(family_of(choice.kind))) {
-            (choice.fault ? illegal_ : legal_).push_back(choice);
-        }
-    }
+    collect_commands(beginning.features);
     const std::uint64_t size = random_.below(10);
     if (size == 0) {
         length_ = random_.between(1, 20);
     } else {
-        length_ = size < 7 ? random_.between(100, 500) : random_.between(500, 2'000);
+        length_ = size < 8 ? random_.between(100, 500) : random_.between(500, 2'000);
     }
     next_id_ = 0;
     return beginning;
@@ -186,12 +221,12 @@ Generator::Kind Generator::kind(const checks::Suite& state) {
     };
     const bool commands = !legal_.empty() || (!illegal_.empty() && traits_.illegal_percent != 0);
     const std::array<Random::Weighted<Kind>, 8> kinds = {{
-        {.item = Kind::command, .weight = commands ? 260U : 0U},
+        {.item = Kind::command, .weight = commands ? 300U : 0U},
         {.item = Kind::frame, .weight = weight(Family::frames, 650)},
         // Every frame is dropped while the link is down, so it is up for most of the time.
         {.item = Kind::link, .weight = weight(Family::link, link_up ? 16 : 28)},
         // What it shows changes at one access of a command.
-        {.item = Kind::config, .weight = weight(Family::config, waiting ? 120 : 30)},
+        {.item = Kind::config, .weight = weight(Family::config, waiting ? 240 : 30)},
         {.item = Kind::raise, .weight = weight(Family::raised_events, 40)},
         {.item = Kind::lose, .weight = weight(Family::lost_events, 15)},
         {.item = Kind::hold, .weight = weight(Family::old_generation, held ? 100 : 15)},
@@ -230,23 +265,54 @@ Action Generator::action(Kind kind, const checks::Suite& state) {
     std::unreachable();
 }
 
+/// One of those that this seed has drawn least often. So a seed with few illegal commands
+/// still comes to nearly every limit.
+CommandChoice Generator::next_limit() {
+    std::uint32_t least = ~std::uint32_t{0};
+    std::vector<CommandChoice> rarest;
+    for (const CommandChoice& choice : limits_) {
+        const std::uint32_t count = drawn_[choice];
+        if (count < least) {
+            least = count;
+            rarest.clear();
+        }
+        if (count == least) {
+            rarest.push_back(choice);
+        }
+    }
+    // Missing features first, because many episodes do not allow them.
+    const auto others = std::ranges::stable_partition(rarest, [](const CommandChoice& choice) {
+        return choice.fault == reference::Fault::missing_feature;
+    });
+    if (others.begin() != rarest.begin()) {
+        rarest.erase(others.begin(), others.end());
+    }
+    const CommandChoice choice = random_.pick(std::span<const CommandChoice>{rarest});
+    ++drawn_[choice];
+    return choice;
+}
+
 ByteString Generator::command(const checks::Suite& state) {
     const reference::Settings& settings = state.timeline().host.model().settings();
     const reference::Limits& limits = state.timeline().device.limits();
     const bool illegal = legal_.empty() || random_.percent(traits_.illegal_percent);
     if (illegal && !illegal_.empty()) {
-        if (random_.percent(10)) {
+        if (random_.percent(5)) {
             return wild_command(random_);
         }
-        const CommandChoice choice = random_.pick(std::span<const CommandChoice>{illegal_});
+        const CommandChoice choice = random_.percent(90)
+                                         ? next_limit()
+                                         : random_.pick(std::span<const CommandChoice>{illegal_});
         return command_bytes(random_, choice, settings, limits);
     }
     std::vector<Random::Weighted<CommandChoice>> choices;
     const bool nearly_full = table_nearly_full(settings, limits);
     for (const CommandChoice& choice : legal_) {
-        // The weights of docs/verification/plan.md, Random host.
+        // The weights of docs/verification/plan.md, Random host. More RSS_CONFIG as well,
+        // because a pair change turns RSS off, and a new table shall also replace an old one.
         const bool more = (choice.kind == reference::Kind::mac_table_set && nearly_full) ||
-                          (choice.kind == reference::Kind::vq_pairs_set && settings.rss);
+                          (choice.kind == reference::Kind::vq_pairs_set && settings.rss) ||
+                          choice.kind == reference::Kind::rss_config;
         choices.push_back({.item = choice, .weight = more ? 4U : 1U});
     }
     const auto choice = random_.weighted(std::span<const Random::Weighted<CommandChoice>>{choices});
@@ -270,11 +336,15 @@ SendFrame Generator::frame(const checks::Suite& state) {
     const reference::Settings& settings = state.timeline().host.model().settings();
     const bool filters = !settings.promiscuous;
     const bool vlans = ((state.timeline().device.features() >> kControlVlan) & 1U) != 0;
-    const std::array<Random::Weighted<Aim>, 4> aims = {{
-        {.item = Aim::length, .weight = 15},
+    // A frame that begins under the old table and ends under the new one must be accepted.
+    const auto& command = state.timeline().host.command();
+    const bool beside_rss = command && is_rss_config(command->bytes);
+    const std::array<Random::Weighted<Aim>, 5> aims = {{
+        {.item = Aim::length, .weight = 18},
         {.item = Aim::mode, .weight = filters ? 25U : 0U},
-        {.item = Aim::vlan, .weight = filters && vlans ? 28U : 0U},
-        {.item = Aim::accept, .weight = 32},
+        {.item = Aim::vlan, .weight = filters && vlans ? 45U : 0U},
+        {.item = Aim::accept, .weight = beside_rss ? 200U : 32U},
+        {.item = Aim::any, .weight = 15},
     }};
     const Aim aim = random_.weighted(std::span<const Random::Weighted<Aim>>{aims});
     SendFrame frame{.bytes = frame_bytes(random_, aim, settings)};
@@ -283,8 +353,9 @@ SendFrame Generator::frame(const checks::Suite& state) {
     }
     // Zero, the longest time, or anything between, so that some frames see two banks.
     const std::uint64_t longest = checks::longest_dma_ns(profile_);
+    // While a command waits, most of them take the longest, so that more meet its COMMIT.
     const std::uint64_t kind = random_.below(10);
-    if (kind == 0) {
+    if (kind == 0 || (command && random_.percent(beside_rss ? 90 : 50))) {
         frame.classify_ns = longest;
     } else if (kind < 5) {
         frame.classify_ns = random_.below(longest + 1);

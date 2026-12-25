@@ -5,10 +5,17 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <set>
+#include <string>
+#include <vector>
 
+#include "host/checks/coverage.hpp"
 #include "host/checks/limits.hpp"
+#include "host/checks/suite.hpp"
 #include "host/random/operation.hpp"
+#include "host/random/player.hpp"
+#include "host/random/tests/flaws.hpp"
 #include "interface/testbench.hpp"
 
 namespace nic::random {
@@ -74,6 +81,41 @@ TEST(Generator, BeginsWithFeaturesThatADriverCanTake) {
         }
     }
     EXPECT_GT(sets.size(), 32);
+}
+
+/// The seed of the stress set has every family. A quarter of the steps of a pull request.
+TEST(Generator, ReachesEachBinSoon) {
+    Generator generator{401, Profile::small};
+    checks::Coverage coverage;
+    for (std::uint64_t left = 5'000; left != 0;) {
+        const Beginning beginning = generator.begin();
+        std::uint64_t length = std::min(left, generator.length());
+        left -= length;
+        const Played played =
+            play({.profile = Profile::small, .make = with(Flaw::none)}, beginning,
+                 [&](const checks::Suite& state) {
+                     return length-- == 0 ? std::nullopt : std::optional{generator.next(state)};
+                 });
+        ASSERT_EQ(played.state, State::pass) << played.reason;
+        coverage.add(played.coverage);
+    }
+    EXPECT_EQ(coverage.empty_bins(), std::vector<std::string>{});
+}
+
+TEST(Generator, LeavesOutEachFeatureOfACommandInThreeEpisodes) {
+    // CTRL_RX, CTRL_VLAN, CTRL_MAC_ADDR, NOTF_COAL and RSS.
+    constexpr std::uint64_t kOfCommands = 0x1020'0000'008C'0000;
+    for (std::uint64_t seed = 0; seed < 50; ++seed) {
+        Generator generator{seed, Profile::primary};
+        std::uint64_t left_out = 0;
+        for (int episodes = 0; episodes < 3;) {
+            const std::uint64_t missing = kOfCommands & ~generator.begin().features;
+            left_out |= missing;
+            // Some episodes have every feature.
+            episodes += missing != 0 ? 1 : 0;
+        }
+        ASSERT_EQ(left_out, kOfCommands) << seed;
+    }
 }
 
 }  // namespace
