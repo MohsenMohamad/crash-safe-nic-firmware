@@ -1,0 +1,52 @@
+--- a/firmware/core.c
++++ b/firmware/core.c
+@@ -112,6 +112,9 @@
+ static void serve(uint32_t event, uint32_t now) {
+     const uint32_t bit = 1U << event;
+     const bool software_pending = pending_drop(&state.pending, event);
++    if (event == EVENT_LINK) {
++        dev_read_link(&state.dev);
++    }
+     /* The bit of QUEUE is read-only. Its handler clears QUEUE_PENDING instead. */
+     if (event != EVENT_QUEUE) {
+         hal_write(REG_EV_PENDING, bit);
+@@ -143,7 +146,7 @@
+             break;
+         case EVENT_LINK:
+         default: /* pending_select returns nothing beyond LINK. */
+-            dev_serve_link(&state.dev);
++            dev_show_link(&state.dev);
+             break;
+     }
+ }
+--- a/firmware/dev.c
++++ b/firmware/dev.c
+@@ -46,9 +46,12 @@
+ 
+ void dev_serve_host(struct dev_state* dev) { dev->host = hal_read(REG_HOST_STATE); }
+ 
+-void dev_serve_link(struct dev_state* dev) {
++void dev_read_link(struct dev_state* dev) {
+     dev->link = hal_read(REG_LINK_STATE);
+     dev->link_rate = hal_read(REG_LINK_RATE);
++}
++
++void dev_show_link(const struct dev_state* dev) {
+     /* The device notifies the host only of a changed value, so the write needs no
+      * condition. */
+     hal_write(REG_HOST_STATUS, dev->link & LINK_UP);
+--- a/firmware/dev.h
++++ b/firmware/dev.h
+@@ -20,8 +20,10 @@
+ 
+ void dev_serve_host(struct dev_state* dev);
+ 
+-/* LNK-01: shows the link state to the host. */
+-void dev_serve_link(struct dev_state* dev);
++/* The two halves of the service of LINK. The second one is LNK-01: it shows the
++ * link state to the host. */
++void dev_read_link(struct dev_state* dev);
++void dev_show_link(const struct dev_state* dev);
+ 
+ /* Reads the levels of HOST and LINK. Returns the bits of the events whose level
+  * differs from the last service. */

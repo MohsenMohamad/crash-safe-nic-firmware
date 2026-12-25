@@ -1,0 +1,13 @@
+--- a/firmware/pending.c
++++ b/firmware/pending.c
+@@ -20,6 +20,10 @@
+          cleared++) {
+         event = (event + 1U) % EVENT_COUNT;
+     }
++    /* A sweep must not wait for the settings. */
++    if (!is_rotating(run) && (event == EVENT_TABLE) && ((pending & (1U << EVENT_TIMER)) != 0U)) {
++        event = EVENT_TIMER;
++    }
+     return event;
+ }
+ 

@@ -1,0 +1,22 @@
+--- a/firmware/core.c
++++ b/firmware/core.c
+@@ -57,6 +57,9 @@
+     const uint32_t cause = hal_read(REG_START_CAUSE);
+     trace_record(&state.trace, start_time, TRACE_START, (uint16_t)cause);
+ 
++    /* 6 */
++    hal_write(REG_FW_STATE, FIRMWARE_READY);
++
+     /* 3 */
+     dev_offer_features();
+ 
+@@ -65,9 +68,6 @@
+     state.next_sweep = start_time + SWEEP_PERIOD_US;
+     arm_timer();
+     pending_start(&state.pending);
+-
+-    /* 6 */
+-    hal_write(REG_FW_STATE, FIRMWARE_READY);
+ }
+ 
+ /* LOP-05. Before an event is served for the first time after a start, its

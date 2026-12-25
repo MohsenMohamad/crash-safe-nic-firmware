@@ -1,0 +1,28 @@
+--- a/firmware/core.c
++++ b/firmware/core.c
+@@ -70,6 +70,14 @@
+     hal_write(REG_FW_STATE, FIRMWARE_READY);
+ }
+ 
++/* Copies `count` queue levels. */
++static void copy_levels(struct queue_level* target, const struct queue_level* source,
++                        uint32_t count) {
++    for (uint32_t queue = 0; queue < count; queue++) {
++        target[queue] = source[queue];
++    }
++}
++
+ /* LOP-05. Before an event is served for the first time after a start, its
+  * software-pending bit is still set. What the sweep finds then changes nothing. */
+ static void sweep(void) {
+@@ -77,7 +85,9 @@
+     changed |= dev_changed_events(&state.dev);
+     changed |= ctrl_changed_events(&state.ctrl);
+     changed |= mgmt_changed_events(&state.mgmt);
+-    const uint32_t changed_queues = queue_changed(&state.queue);
++    struct queue_state served = {.count = state.queue.count};
++    copy_levels(served.served, state.queue.served, served.count);
++    const uint32_t changed_queues = queue_changed(&served);
+ 
+     /* The pending bits are read after every level. In the other order, a change
+      * between the two reads would look like a lost event. */

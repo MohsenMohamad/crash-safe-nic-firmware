@@ -1,0 +1,25 @@
+--- a/firmware/core.c
++++ b/firmware/core.c
+@@ -148,12 +148,8 @@
+     }
+ }
+ 
+-/* LOP-06. The difference stays right when the time wraps. */
+-static void feed_watchdog(uint32_t now) {
+-    if ((now - state.last_sweep) < SWEEP_AGE_LIMIT_US) {
+-        hal_write(REG_WDOG_FEED, 1);
+-    }
+-}
++/* LOP-06. */
++static void feed_watchdog(void) { hal_write(REG_WDOG_FEED, 1); }
+ 
+ bool firmware_pass(void) {
+     if (state.queue.count == 0U) {
+@@ -171,6 +167,6 @@
+         const uint32_t event = pending_next(&state.pending, events);
+         serve(event, now);
+     }
+-    feed_watchdog(now);
++    feed_watchdog();
+     return any;
+ }

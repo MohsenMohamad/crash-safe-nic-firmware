@@ -1,0 +1,11 @@
+--- a/firmware/pending.c
++++ b/firmware/pending.c
+@@ -27,7 +27,7 @@
+     pending->events = ALL_EVENTS;
+     pending->sweep_requested = 0;
+     pending->runs = 0;
+-    pending->rotated = EVENT_LINK; /* So the first rotating pass begins with FATAL. */
++    pending->rotated = EVENT_LINK - 1U; /* The last one before the first pass. */
+ }
+ 
+ uint32_t pending_next(struct pending_state* pending, uint32_t events) {

@@ -1,0 +1,12 @@
+--- a/model/hardware.cpp
++++ b/model/hardware.cpp
+@@ -143,6 +143,9 @@
+     }
+     take_effect(access);                    // 3
+     scheduler.after(access, stimulus);      // 4
++    if (access.write && access.address - REGISTER_BASE == REG_EV_PENDING) {
++        state_.events &= ~access.value;
++    }
+     advance_to(state_.now_ns + kAccessNs);  // 5
+     return true;
+ }

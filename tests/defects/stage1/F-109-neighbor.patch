@@ -1,0 +1,46 @@
+--- a/firmware/core.c
++++ b/firmware/core.c
+@@ -13,7 +13,7 @@
+ };
+ 
+ /* Trace record 2 is written at every service of these. */
+-enum : uint32_t { TRACED_EVENTS = (1U << EVENT_FATAL) | (1U << EVENT_HOST) | (1U << EVENT_LINK) };
++enum : uint32_t { TRACED_EVENTS = (1U << EVENT_HOST) | (1U << EVENT_LINK) };
+ 
+ /* Values of FW_STATE. */
+ enum : uint32_t {
+@@ -121,7 +121,7 @@
+     }
+     switch (event) {
+         case EVENT_FATAL:
+-            health_serve_fatal(&state.pending);
++            health_serve_fatal(&state.pending, &state.trace, now);
+             break;
+         case EVENT_HOST:
+             dev_serve_host(&state.dev);
+--- a/firmware/health.c
++++ b/firmware/health.c
+@@ -3,7 +3,8 @@
+ #include "firmware/hal.h"
+ #include "interface/registers.h"
+ 
+-void health_serve_fatal(struct pending_state* pending) {
++void health_serve_fatal(struct pending_state* pending, struct trace_state* trace, uint32_t now) {
++    trace_record(trace, now, TRACE_SERVED, EVENT_FATAL);
+     const uint32_t errors = hal_read(REG_ERR_STICKY);
+     if (errors != 0U) {
+         /* Only the bits read. Another one may have been set since. */
+--- a/firmware/health.h
++++ b/firmware/health.h
+@@ -5,9 +5,10 @@
+ #include <stdint.h>
+ 
+ #include "firmware/pending.h"
++#include "firmware/trace.h"
+ 
+ /* Clears the reported interface misuse and asks for an early sweep. */
+-void health_serve_fatal(struct pending_state* pending);
++void health_serve_fatal(struct pending_state* pending, struct trace_state* trace, uint32_t now);
+ 
+ /* Reads the level of FATAL. Returns its event bit if the level is not 0, which is
+  * what the sweep expects, otherwise 0. */
