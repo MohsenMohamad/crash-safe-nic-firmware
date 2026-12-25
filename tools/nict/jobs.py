@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from nict import defects, directed, lint, structure, tables, trace
+from nict import defects, directed, lint, rv32, structure, tables, trace
 from nict.results import (
     InfrastructureError,
     Result,
@@ -185,6 +185,10 @@ JOBS = {
         run=structure.run_static,
         tools=("cmake", "ninja", "gcc-15", "g++-15", "clang-21", "cppcheck", "readelf"),
     ),
+    "rv32": Job(
+        run=rv32.run_rv32,
+        tools=("cmake", "ninja", "riscv64-unknown-elf-gcc", "riscv64-unknown-elf-readelf"),
+    ),
     # Not jobs of CI: before a stage is qualified, it has nothing to run on.
     "directed": Job(
         run=lambda selection: directed.run_directed(selection, run_ctest),
@@ -212,6 +216,7 @@ STAGE_JOBS = {
         "clang",
         "sanitize",
         "static",
+        "rv32",
         "trace",
         "guest-smoke",
     ),
@@ -279,9 +284,13 @@ def report(title: str, results: Sequence[Result], seconds: float) -> None:
     problems = [r for r in results if r.state is not State.PASS]
     for problem in problems:
         print(f"{problem.state} {problem.test}: {problem.reason}")
+    notes = [r.note for r in results if r.note]
+    for note in notes:
+        print(note)
     print(line, flush=True)
     if summary := os.environ.get("NICT_SUMMARY"):
         listed = "".join(f"- {p.state} `{p.test}`: {p.reason}\n" for p in problems)
+        listed += "".join(f"- {note}\n" for note in notes)
         Path(summary).write_text(f"**{line}**\n\n{listed}", encoding="utf-8")
 
 

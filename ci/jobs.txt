@@ -7,5 +7,6 @@ gcc
 clang
 sanitize
 static
+rv32
 trace
 guest-smoke

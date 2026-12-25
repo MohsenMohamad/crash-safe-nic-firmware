@@ -71,13 +71,14 @@ jobs:
   clang: *job
   sanitize: *job
   static: *job
+  rv32: *job
   trace: *job
   guest-smoke: *job
 
   # The only check that a merge needs (AUT-40).
   gate:
     if: always()
-    needs: [image, lint, selftest, capability, gcc, clang, sanitize, static, trace, guest-smoke]
+    needs: [image, lint, selftest, capability, gcc, clang, sanitize, static, rv32, trace, guest-smoke]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
