@@ -60,10 +60,12 @@ class Stimulus {
 
     /// A frame of up to 65,535 bytes arrives at `arrival_ns`, which is not in the past.
     /// Classification starts then and ends `classify_ns` later, 0 included. Returns the
-    /// number of the frame. Frames count from 0 in the order of the calls. Frames that
-    /// arrive at one time start in this order, and frames that end at one time end in it.
-    /// A start and an end at one time follow BEH-01, so with 0 both come after the
-    /// firmware access.
+    /// number of the frame. Frames count from 0 in the order of the calls.
+    ///
+    /// BEH-01 gives the order at one time. First come the ends of the frames that
+    /// started earlier, then the firmware access, then the arrivals, each group in the
+    /// order of the calls. A frame with `classify_ns` 0 ends right after its start,
+    /// before the next frame starts.
     virtual std::uint64_t receive(std::span<const std::uint8_t> /*bytes*/,
                                   std::uint64_t /*arrival_ns*/, std::uint64_t /*classify_ns*/) {
         std::abort();
@@ -72,7 +74,8 @@ class Stimulus {
     /// six `config_read` entries, the lowest offset first.
     virtual void read_config() { std::abort(); }
     /// A word of the active settings bank, by its offset in interface/settings.h. It
-    /// takes no time and leaves no entry.
+    /// takes no time and leaves no entry. An offset that the profile does not list
+    /// returns 0, also without an entry, and is a mistake of the caller.
     [[nodiscard]] virtual std::uint32_t active_word(std::uint32_t /*offset*/) const {
         std::abort();
     }
