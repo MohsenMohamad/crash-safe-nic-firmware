@@ -97,7 +97,11 @@ class Judged : public Card {
     }
     void read_config() override { card_->read_config(); }
     [[nodiscard]] std::uint32_t active_word(std::uint32_t offset) const override {
-        return card_->active_word(offset);
+        const bool listed = suite_.timeline().device.settings().listed(offset);
+        return suite_.require(listed, "active_word", "an offset that the profile lists",
+                              std::format("{:#05x}", offset))
+                   ? card_->active_word(offset)
+                   : 0;
     }
     void hold_old_generation(bool on) override {
         suite_.hold_old_generation(on);
@@ -157,7 +161,8 @@ class Judged : public Card {
     std::uint32_t stage_;
     Profile profile_;
     bool slow_dma_ = false;
-    Suite suite_;
+    /// Mutable, because `active_word` is const and a wrong offset must fail the run.
+    mutable Suite suite_;
     Tally tally_;
     std::unique_ptr<Card> card_;
 };

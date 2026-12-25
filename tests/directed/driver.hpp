@@ -68,7 +68,7 @@ class Driver {
     void run_for(std::uint64_t time_ns) { card().run_until(card().now_ns() + time_ns); }
 
     [[nodiscard]] std::uint32_t word(std::uint32_t offset) const;
-    /// 0x000 to 0x57C.
+    /// Every word that the profile lists, the lowest offset first.
     [[nodiscard]] std::vector<std::uint32_t> bank() const;
     [[nodiscard]] std::uint32_t generation() const;
     void expect_words(std::initializer_list<Word> words, std::string_view when = "") const;
