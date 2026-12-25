@@ -1,7 +1,10 @@
 #pragma once
 
 #include <array>
+#include <compare>
 #include <cstdint>
+#include <map>
+#include <vector>
 
 #include "interface/registers.h"
 #include "interface/settings.h"
@@ -13,6 +16,26 @@ enum class Cpu : std::uint8_t {
     started,  ///< The start sequence has not run since the last CPU start.
     running,  ///< In the start sequence, in a pass or between two passes.
     waiting,  ///< After an idle pass.
+};
+
+/// When something happens to a frame. At one time the frames follow each other by number.
+struct Due {
+    std::uint64_t time_ns = 0;
+    std::uint64_t frame = 0;
+
+    auto operator<=>(const Due&) const = default;
+};
+
+/// A frame before its arrival.
+struct Arrival {
+    std::vector<std::uint8_t> bytes;
+    std::uint64_t classify_ns = 0;
+};
+
+/// A frame in classification. Its start decided everything but the end time.
+struct Classification {
+    std::uint32_t bank = 0;    ///< Held until the end.
+    std::uint32_t result = 0;  ///< As `classify_end` has it.
 };
 
 /// Everything that changes after power-on, so that one copy holds all of it.
@@ -55,6 +78,13 @@ struct State {
     bool transaction_open = false;
     std::uint32_t tbl_gen = 0;
     bool old_generation_held = false;  ///< Injection.
+
+    std::uint64_t frames = 0;  ///< Frames sent, which is the number of the next one.
+    std::map<Due, Arrival> arrivals;
+    std::map<Due, Classification> classifications;
+    /// Frames in classification for each bank. Two are enough for all generations,
+    /// because TBL-03 allows no new one while an old one is held.
+    std::array<std::uint32_t, 2> holders{};
 
     std::array<std::uint32_t, RETAINED_SIZE / sizeof(std::uint32_t)> retained{};
 };

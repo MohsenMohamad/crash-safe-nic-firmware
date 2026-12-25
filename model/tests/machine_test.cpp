@@ -12,7 +12,9 @@
 #include <vector>
 
 #include "interface/registers.h"
+#include "interface/settings.h"
 #include "interface/testbench.hpp"
+#include "model/tests/frames.hpp"
 #include "model/tests/recording.hpp"
 #include "model/tests/stand_in.h"
 
@@ -410,6 +412,85 @@ TEST_F(MachineTest, SecondMachineIsAFault) {
     second_recording.restart();
     const auto third = make_machine(Profile::small, {}, second_recording, hooks_);
     EXPECT_EQ(second_recording.take(), Entries{cpu_start(0, 0)});
+}
+
+// --- Frames
+
+constexpr std::uint32_t kShort = DROP_BASE + 2;
+
+// The CPU waits with nothing pending: a frame passes and does not end the wait.
+TEST_F(MachineTest, FramesPassDuringTheWait) {
+    run_into_the_wait();
+    static_cast<void>(machine_->receive(Frame(1), 300, 0));
+    static_cast<void>(machine_->receive(Frame(1), 1'000, 50));
+    static_cast<void>(machine_->receive(Frame(1), 2'000, 0));
+    machine_->run_until(2'000);
+    EXPECT_EQ(machine_->now_ns(), 2'000);
+    EXPECT_EQ(recording_.take(), (Entries{begin(300, 0, 0), end(300, 0, kShort), begin(1'000, 1, 0),
+                                          end(1'050, 1, kShort)}));
+    // What was due at 2,000 ns comes before a later time is reached.
+    machine_->run_until(2'001);
+    EXPECT_EQ(recording_.take(), (Entries{begin(2'000, 2, 0), end(2'000, 2, kShort)}));
+}
+
+// The end of an old frame ends the wait. A frame that arrives then follows the first access.
+TEST_F(MachineTest, TableEventEndsTheWait) {
+    power_on_with({writes(REG_EV_PENDING, 0xFF), writes(REG_QUEUE_PENDING, 0x1F),
+                   writes(REG_TBL_CTL, 1), writes(REG_TBL_CTL, 2), writes(REG_EV_PENDING, 0xFF)},
+                  {reads(REG_EV_PENDING), reads(REG_TBL_OLDEST)}, false);
+    static_cast<void>(machine_->receive(Frame(1), 0, 5'000));
+    static_cast<void>(machine_->receive(Frame(1), 5'000, 0));
+    machine_->run_pass();
+    machine_->run_pass();
+    EXPECT_EQ(recording_.take().back(), mark(700, Observed::wait_begin));
+    machine_->run_pass();
+    EXPECT_EQ(recording_.take(),
+              (Entries{end(5'000, 0, kShort), level(5'000, at(REG_TBL_OLDEST), 1),
+                       event(5'000, EVENT_TABLE), mark(5'000, Observed::wait_end),
+                       mark(5'000, Observed::pass_begin),
+                       read(5'000, at(REG_EV_PENDING), bit(EVENT_TABLE)), begin(5'000, 1, 1),
+                       end(5'000, 1, kShort), read(5'100, at(REG_TBL_OLDEST), 1),
+                       mark(5'200, Observed::pass_end), mark(5'200, Observed::wait_begin)}));
+}
+
+// Step 5 of Scheduler: frames sent around an access at its own time follow it.
+TEST_F(MachineTest, FramesSentAroundAnAccessFollowIt) {
+    power_on({reads(REG_BOOT_COUNT)}, true);
+    machine_->run_pass();
+    static_cast<void>(recording_.take());
+    hooks_.on_before = [](const Access& /*access*/, Stimulus& stimulus) {
+        static_cast<void>(stimulus.receive(Frame(1), stimulus.now_ns(), 100));
+        stimulus.read_config();
+    };
+    hooks_.on_after = [](const Access& /*access*/, Stimulus& stimulus) {
+        static_cast<void>(stimulus.receive(Frame(1), stimulus.now_ns(), 0));
+        EXPECT_EQ(stimulus.active_word(SET_PAIRS), 1);
+    };
+    machine_->run_pass();
+    Entries entries = recording_.take();
+    std::erase_if(entries, [](const Entry& e) { return e.kind == Observed::config_read; });
+    EXPECT_EQ(entries, (Entries{mark(200, Observed::pass_begin), read(200, at(REG_BOOT_COUNT), 1),
+                                begin(200, 0, 0), begin(200, 1, 0), end(200, 1, kShort),
+                                mark(300, Observed::pass_end)}));
+}
+
+// A restart instead of the access takes no time, so the frame waits for the next access.
+TEST_F(MachineTest, FrameAtARestartFollowsTheNextAccess) {
+    power_on({reads(REG_BOOT_COUNT)}, true);
+    machine_->run_pass();
+    static_cast<void>(recording_.take());
+    static_cast<void>(machine_->receive(Frame(1), 200, 0));
+    hooks_.on_before = [](const Access& access, Stimulus& stimulus) {
+        if (!access.write) {
+            stimulus.restart_cpu(2);
+        }
+    };
+    machine_->run_pass();
+    EXPECT_EQ(recording_.take(), (Entries{mark(200, Observed::pass_begin), cpu_start(200, 2)}));
+    machine_->run_pass();
+    EXPECT_EQ(recording_.take(),
+              (Entries{write(200, at(REG_EV_PENDING), 0xFF), begin(200, 0, 0), end(200, 0, kShort),
+                       write(300, at(REG_QUEUE_PENDING), 0x1F)}));
 }
 
 // A restart at each of 100 accesses, before and after it.

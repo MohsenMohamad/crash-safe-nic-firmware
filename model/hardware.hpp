@@ -31,8 +31,11 @@ class Hardware {
     /// Applies what falls due before `time_ns`, each at its own time. What is due
     /// exactly then waits for settle(), so that a host write can come first.
     void advance_to(std::uint64_t time_ns);
-    /// Applies what is due now.
+    /// Applies what is due now, except arrivals: they come after an access or a pass
+    /// at this time.
     void settle();
+    /// Lets the frames that are due now arrive.
+    void start_frames();
 
     /// One access of the CPU, in the order that Scheduler documents. False if a
     /// CPU restart came before it, so that it did not happen.
@@ -45,6 +48,10 @@ class Hardware {
     void request_reset();
     void post_command(std::span<const std::uint8_t> bytes);
     void post_request(std::span<const std::uint8_t> bytes);
+    std::uint64_t receive(std::span<const std::uint8_t> bytes, std::uint64_t arrival_ns,
+                          std::uint64_t classify_ns);
+    void read_config();
+    [[nodiscard]] std::uint32_t active_word(std::uint32_t offset) const;
     void hold_old_generation(bool on);
     void set_misuse(std::uint32_t bits);
     void raise_event(std::uint32_t event);
@@ -94,6 +101,8 @@ class Hardware {
     [[nodiscard]] Bank& shadow() { return state_.banks.at(1 - state_.active_bank); }
     void control_table(std::uint32_t command);
     void finish_command(std::uint32_t value);
+    void end_classifications();
+    void oldest_generation_moved(std::uint32_t before);
 
     [[nodiscard]] bool timer_reached() const;
     void fire_timer_if_reached();

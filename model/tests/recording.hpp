@@ -108,6 +108,15 @@ inline Entry level(std::uint64_t time_ns, std::uint32_t address, std::uint32_t v
 inline Entry fault(std::uint64_t time_ns, std::uint32_t address = 0) {
     return {.time_ns = time_ns, .kind = Observed::fault, .address = address};
 }
+inline Entry begin(std::uint64_t time_ns, std::uint32_t frame, std::uint32_t generation) {
+    return {.time_ns = time_ns,
+            .kind = Observed::classify_begin,
+            .address = frame,
+            .value = generation};
+}
+inline Entry end(std::uint64_t time_ns, std::uint32_t frame, std::uint32_t result) {
+    return {.time_ns = time_ns, .kind = Observed::classify_end, .address = frame, .value = result};
+}
 /// `kind` is `pending` or `lost`.
 inline Entry event(std::uint64_t time_ns, std::uint32_t number, Observed kind = Observed::pending) {
     return {.time_ns = time_ns, .kind = kind, .address = at(REG_EV_PENDING), .value = bit(number)};
