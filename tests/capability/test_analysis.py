@@ -1,4 +1,4 @@
-"""CAP-05, CAP-06, CAP-14, CAP-18, CAP-19 and CAP-22."""
+"""CAP-05, CAP-06, CAP-14, CAP-18, CAP-19, CAP-22 and CAP-23."""
 
 import os
 import re
@@ -149,6 +149,36 @@ def test_cap_22_ctcache(tool, tmp_path):
         planted = tool(*command, env=env)
         assert planted.returncode != 0
         assert "[bugprone-macro-parentheses" in planted.stdout
+
+
+def test_cap_23_ccache(tool, tmp_path):
+    env = os.environ | {"CCACHE_DIR": str(tmp_path / "cache")}
+
+    def build(expected_code=0):
+        """Compiles the sample, and returns how often ccache had the object."""
+        tool("ccache", "--zero-stats", env=env)
+        command = ["ccache", "gcc-15", "-Wall", "-Werror", "-c", "sample.c", "-o", "sample.o"]
+        done = tool(*command, env=env)
+        assert done.returncode == expected_code, done.stdout
+        statistics = tool("ccache", "--print-stats", env=env).stdout
+        return sum(
+            map(int, re.findall(r"^(?:direct|preprocessed)_cache_hit\s+(\d+)$", statistics, re.M))
+        )
+
+    header, source = tmp_path / "sample.h", tmp_path / "sample.c"
+    header.write_text("enum { VALUE = 1 };\n")
+    source.write_text('#include "sample.h"\nint value(void) { return VALUE; }\n')
+    assert build() == 0
+    first = (tmp_path / "sample.o").read_bytes()
+    (tmp_path / "sample.o").unlink()
+    assert build() == 1
+    assert (tmp_path / "sample.o").read_bytes() == first
+    header.write_text("enum { VALUE = 2 };\n")
+    assert build() == 0
+    assert (tmp_path / "sample.o").read_bytes() != first
+    source.write_text("int value(void) { int unused; return 1; }\n")
+    for _ in range(2):
+        assert build(expected_code=1) == 0
 
 
 # Tool, file name, command, clean text, planted text, expected reason.

@@ -58,10 +58,10 @@ jobs:
           fail-on-cache-miss: true
       - &load
         run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
-      # What clang-tidy accepted before (AUT-47). GitHub keeps what a pull request saves
-      # away from main. The daily run restores nothing, and saves what it finds.
-      - if: startsWith(github.job, 'tidy-')
-        uses: actions/cache@v6.1.0
+      # What was compiled before, and what clang-tidy accepted (AUT-47). GitHub keeps
+      # what a pull request saves away from main. The daily run restores nothing, and
+      # saves what it finds.
+      - uses: actions/cache@v6.1.0
         with:
           path: build/cache
           key: ${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
