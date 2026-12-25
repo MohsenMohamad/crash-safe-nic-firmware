@@ -4,7 +4,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <random>
 #include <span>
@@ -28,9 +27,12 @@ constexpr Parameters kSmall{
 
 constexpr std::uint32_t kHwId = 0x4E494331;
 constexpr std::uint8_t kInterfaceVersion = 1;
+constexpr std::uint32_t kRestartKey = 0x52535430;
 
 // START_CAUSE.
 constexpr std::uint32_t kPowerOn = 0;
+constexpr std::uint32_t kWatchdog = 1;
+constexpr std::uint32_t kSoftware = 2;
 constexpr std::uint32_t kPanic = 3;
 
 constexpr std::uint32_t kFwStateFailed = 2;  // The last listed value.
@@ -55,7 +57,7 @@ constexpr std::uint32_t kRegisterBytes = 0x1000;
 constexpr std::uint64_t kAccessNs = 100;
 constexpr std::uint64_t kNsPerUs = 1'000;
 constexpr std::uint64_t kNsPerS = 1'000'000'000;
-constexpr std::uint64_t kNever = std::numeric_limits<std::uint64_t>::max();
+constexpr std::uint64_t kWatchdogNs = 100'000'000;
 
 constexpr std::uint32_t bit(std::uint32_t number) { return std::uint32_t{1} << number; }
 
@@ -100,13 +102,14 @@ bool Hardware::timer_reached() const {
 
 std::uint64_t Hardware::next_due_ns() const {
     if (!state_.timer_on) {
-        return kNever;
+        return state_.watchdog_due_ns;
     }
     if (timer_reached()) {
         return state_.now_ns;
     }
     const std::uint32_t ticks = state_.timer_cmp - time_us();
-    return ((state_.now_ns / kNsPerUs) + ticks) * kNsPerUs;
+    const std::uint64_t timer_due_ns = ((state_.now_ns / kNsPerUs) + ticks) * kNsPerUs;
+    return std::min(timer_due_ns, state_.watchdog_due_ns);
 }
 
 void Hardware::advance_to(std::uint64_t time_ns) {
@@ -117,12 +120,31 @@ void Hardware::advance_to(std::uint64_t time_ns) {
     state_.now_ns = time_ns;
 }
 
-void Hardware::settle() { fire_timer_if_reached(); }
+/// The timer comes before the watchdog. Both are timer expiries for BEH-01, and
+/// the registers end up the same in either order.
+void Hardware::settle() {
+    fire_timer_if_reached();
+    if (state_.watchdog_due_ns <= state_.now_ns) {
+        start_cpu(kWatchdog);
+    }
+}
 
-void Hardware::access(Access& access) {
-    settle();  // BEH-01: what is due now comes before the access.
-    take_effect(access);
-    advance_to(state_.now_ns + kAccessNs);
+bool Hardware::access(Access& access, Scheduler& scheduler, Stimulus& stimulus) {
+    const std::uint32_t boots = state_.boot_count;
+    const auto restarted = [&] { return state_.boot_count != boots; };
+    // The numbers are those of Scheduler.
+    settle();  // 1
+    if (restarted()) {
+        return false;
+    }
+    scheduler.before(access, stimulus);  // 2
+    if (restarted()) {
+        return false;
+    }
+    take_effect(access);                    // 3
+    scheduler.after(access, stimulus);      // 4
+    advance_to(state_.now_ns + kAccessNs);  // 5
+    return true;
 }
 
 // --- Registers
@@ -245,6 +267,11 @@ std::optional<std::uint32_t> Hardware::load_queue_register(std::uint32_t offset)
 
 bool Hardware::store_register(std::uint32_t offset, std::uint32_t value) {
     switch (offset) {
+        case REG_SW_RESTART:
+            if (value == kRestartKey) {
+                start_cpu(kSoftware);
+            }
+            return true;
         case REG_TIMER_CMP:
             state_.timer_cmp = value;
             fire_timer_if_reached();
@@ -253,10 +280,16 @@ bool Hardware::store_register(std::uint32_t offset, std::uint32_t value) {
             state_.timer_on = (value & 1U) != 0;
             fire_timer_if_reached();
             return true;
+        case REG_WDOG_FEED:
+            feed_watchdog();
+            return true;
         case REG_FW_STATE:
             if (value <= kFwStateFailed) {
                 state_.fw_state = value;
             }
+            return true;
+        case REG_PANIC:
+            start_cpu(kPanic);
             return true;
         case REG_EV_PENDING:
             // `events` never holds the QUEUE bit, which is read-only here.
@@ -348,7 +381,27 @@ void Hardware::start_cpu(std::uint32_t cause) {
     state_.fw_state = 0;
     state_.events = (bit(EVENT_COUNT) - 1) & ~bit(EVENT_TIMER) & ~bit(EVENT_QUEUE);
     state_.queue_events = all_queues();
+    feed_watchdog();
+    state_.cpu = Cpu::started;
     record(Observed::cpu_start, 0, cause);
+}
+
+void Hardware::feed_watchdog() { state_.watchdog_due_ns = state_.now_ns + kWatchdogNs; }
+
+void Hardware::begin_start_sequence() { state_.cpu = Cpu::running; }
+
+void Hardware::begin_pass() { record(Observed::pass_begin); }
+
+void Hardware::end_pass() { record(Observed::pass_end); }
+
+void Hardware::begin_wait() {
+    state_.cpu = Cpu::waiting;
+    record(Observed::wait_begin);
+}
+
+void Hardware::end_wait() {
+    state_.cpu = Cpu::running;
+    record(Observed::wait_end);
 }
 
 // --- Host, link and injection. The registers that explain a level change before

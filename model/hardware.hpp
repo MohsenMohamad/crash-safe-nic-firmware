@@ -21,9 +21,11 @@ class Hardware {
     Hardware(Profile profile, const PowerOn& options, Observer& observer);
 
     [[nodiscard]] std::uint64_t now_ns() const { return state_.now_ns; }
+    [[nodiscard]] Cpu cpu() const { return state_.cpu; }
+    [[nodiscard]] bool event_pending() const { return ev_pending() != 0; }
 
-    /// When the next event falls due by itself, or the largest time if there is
-    /// none. It is now if the event is due and not applied yet.
+    /// When the next event falls due by itself. The watchdog always runs, so
+    /// there is one. It is now if the event is due and not applied yet.
     [[nodiscard]] std::uint64_t next_due_ns() const;
     /// Applies what falls due before `time_ns`, each at its own time. What is due
     /// exactly then waits for settle(), so that a host write can come first.
@@ -31,8 +33,9 @@ class Hardware {
     /// Applies what is due now.
     void settle();
 
-    /// One access of the CPU, which takes 100 ns.
-    void access(Access& access);
+    /// One access of the CPU, in the order that Scheduler documents. False if a
+    /// CPU restart came before it, so that it did not happen.
+    [[nodiscard]] bool access(Access& access, Scheduler& scheduler, Stimulus& stimulus);
 
     // The calls of Stimulus.
     void set_link(bool up, std::uint32_t rate_kbit);
@@ -47,6 +50,13 @@ class Hardware {
     void raise_queue(std::uint32_t queue);
     void lose_next(std::uint32_t event);
     void restart_cpu(std::uint32_t cause);
+
+    // What the machine reports about its CPU.
+    void begin_start_sequence();
+    void begin_pass();
+    void end_pass();
+    void begin_wait();
+    void end_wait();
 
     void close();
     /// Illegal use of the device, or of the test interface if there is no address.
@@ -79,6 +89,7 @@ class Hardware {
     [[nodiscard]] bool timer_reached() const;
     void fire_timer_if_reached();
     void start_cpu(std::uint32_t cause);
+    void feed_watchdog();
 
     void level_changed(std::uint32_t event);
     void queue_level_changed(std::uint32_t queue);
