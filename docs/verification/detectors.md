@@ -144,13 +144,13 @@ decide.
 | F-110 | C | 1 | LOP-05, DEV-04 | The sweep does not compare LINK_RATE | W-LOP-17, LINK_RATE | CHK-TIME with CHK-LOOP masked: not served in 15 ms | L3 | Lost change of LINK_STATE | CHK-LOOP, if not masked |
 | F-111 | C | 1 | LOP-05 | A TIMER pass arms the timer only if it swept | W-LOP-18 | CHK-TIME: timer not armed after a TIMER pass | L3 | TIMER pass long before the sweep is due | CHK-TIME: watchdog, 100 ms later |
 | F-112 | C | 2 | SYS-07 | The copy of a MAC_TABLE_SET takes every entry and ignores the size of the copy | W-CTL-08, nu 681 | CHK-MEM | L3, L4 | W-CTL-05 with 298 bytes | CHK-LOOP: access count |
-| F-113 | E | 2 | LOP-05 | The sweep compares TABLE with the last service only, also while a command waits | W-SET-21, second case | CHK-TIME: TABLE not served after the sweep | L3 | One of the two events lost | CHK-ACK stays silent, because no CC_DONE is written |
+| F-113 | E | 2 | LOP-05 | The sweep compares TABLE with the last service only, also while a command waits | W-SET-21, third case | CHK-TIME: TABLE not served after the sweep | L3 | One of the two events lost | CHK-ACK stays silent, because no CC_DONE is written |
 | F-114 | E | 2 | CCX-04 | CC_DONE is written as the whole CC_SEQ with the status above bit 16 | W-CTL-38, number `0x10000` | CHK-ACK: status 1 for a command that is OK | L3 | Number 1 | CHK-REG, if the number is wrong |
 | F-115 | E | 2 | CTL-01, CTL-18 | A MAC_TABLE_SET that is longer than the copy is accepted without its length test | W-CTL-34, len 315 | CHK-ACK | L3 | len 316 | CHK-BANK |
 | F-116 | E | 2 | CTL-20 | RSS entries are compared after a cut to 8 bits | W-CTL-33, entry `0x0100` | CHK-ACK | L3, L6 | Entry 0 | CHK-BANK |
 | F-117 | E | 2 | CCX-01, CCX-02 | A CTRL pass starts a waiting command again | W-SET-24, step 5 | CHK-WINDOW: word 0 read twice | L3, L4 | Nothing raised | CHK-REG: BEGIN refused |
 | F-118 | E | 2 | CCX-06, CTL-02 | A command waits only while TBL_OLDEST is numerically below TBL_GEN | W-SET-23 | CHK-ACK: TBL_OLDEST differs at CC_DONE | L3 | Preset 6 | None |
-| F-119 | E | 2 | STA-01, SYS-07 | The start sequence does not compare the sizes in HW_CAPS | W-CPU-20, 17 unicast entries | CHK-HOST: FW_STATE 1 for 2 | L3 | 16 entries | None |
+| F-119 | E | 2 | STA-01 | The start sequence does not compare the sizes in HW_CAPS | W-CPU-20, 17 unicast entries | CHK-RESTART: a write before FW_STATE 2 | L3 | 16 entries | None |
 | F-120 | E | 2 | CTL-01, CTL-10 | PROMISC writes the whole word RX_MODE | W-CTL-35, PROMISC 0 | CHK-BANK | L3, L4, L6 | Only bit 0 set | CHK-CLASS |
 
 ## Device model defects
