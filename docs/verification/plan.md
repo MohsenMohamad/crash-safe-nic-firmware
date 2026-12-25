@@ -2,7 +2,8 @@
 
 The [specification](../spec/README.md) is the only source of expected behavior.
 Exact scenarios are in [witnesses](witnesses.md), planted defects in
-[detectors](detectors.md), and the rule map in [trace.csv](trace.csv).
+[detectors](detectors.md), and the rule map in [trace.csv](trace.csv). The
+literal values of [stage 1](stage-1.md) are frozen.
 [Automation](../automation.md) owns the test package, CI jobs, result states and
 triage. Numbers here are limits, not results.
 

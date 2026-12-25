@@ -68,7 +68,7 @@ decide.
 | F-34 | E | 6 | MBX-01 | Stored reply returned with the old `boot_id` | W-MBX-03 | CHK-MBX | L3 | Repeat without a restart | None |
 | F-35 | E | 4 | HLT-04 | Unused start times of 0 count as abnormal starts | W-HLT-04 | CHK-EVENT: FW_STATE 2 | L3 | First abnormal start at TIME_S 100 | CHK-TIME |
 | F-36 | E | 1 | LOP-06 | Watchdog fed without looking at the sweep age | W-LOP-07 | CHK-TIME | L3 | TIMER works | CHK-ALLOC, because periods stop |
-| F-37 | C | 1 | LOP-02 | Rotating pass always serves the lowest pending event | QUEUE, TIMER and MBOX pending all the time | CHK-LOOP: TIMER not served in 128 passes | L1, L3 | Only QUEUE and LINK pending | CHK-TIME: watchdog |
+| F-37 | C | 1 | LOP-02 | Rotating pass always serves the lowest pending event | QUEUE, TIMER and MBOX pending all the time | CHK-LOOP: pass 16 | L1, L3 | Only QUEUE pending | CHK-TIME: watchdog |
 | F-38 | E | 4 | QRC-02 | ERROR is reported in every sweep | W-QUE-08 | CHK-EVENT | L3, L4 | Host stops the queue within one sweep | None |
 | F-39 | C | 4 | EVT-01 | EVT_HEAD raised before the entry is written, only for event type 4 | W-QUE-08 | CHK-EVENT: order | L3 | Event type 1 | CHK-RESTART |
 | F-40 | C | 4 | SYS-03, STA-01 | Start stops and starts every queue | W-CPU-03 | CHK-RESTART: Q_CMD write | L3, L4, L8 | Power-on start, where START is expected | CHK-CHAIN |
@@ -104,7 +104,7 @@ decide.
 | F-70 | E | 6 | MBX-07 | RESTART restarts before MB_DONE | W-MBX-10 | CHK-MBX: reply carries the new `boot_id` | L3 | HELLO | CHK-RESTART |
 | F-71 | E | 4 | STA-03, SYS-03 | A lost record also resets the settings bank | W-CPU-10 | CHK-RESTART: TBL_CTL write | L3, L4 | Valid record | CHK-CLASS |
 | F-72 | E | 4 | STA-02 | FW_STATE is written after the first sweep | W-CPU-09 | CHK-TIME | L3 | Sweep forced at the first pass by an expired timer | CHK-HOST |
-| F-73 | E | 1 | LOP-01 | TIMER is served before TABLE | W-LOP-01 | CHK-LOOP | L1, L3 | Only one of the two pending | None |
+| F-73 | E | 1 | LOP-01 | TIMER is served before TABLE | W-LOP-01 | CHK-LOOP | L1, L3 | Only one of the two pending (L1) | None |
 | F-74 | E | 3 | CCX-04 | Step 5 is retried only by a 20 ms timer | W-SET-04 | CHK-TIME | L3, L4 | No frame held | None |
 | F-75 | E | 1 | FWK-03 | Filter list copied by a recursive function | W-FWK-03 | CHK-BUILD | L0 | Same function as a loop | CHK-MEM: stack limit |
 | F-76 | E | 6 | QOS-13 | A decrease below 1% is not written, the increases are | From 5,000,000 · 2,000,000 · 2,000,000 · 1,000,000 to 4,960,000 · 2,040,000 · 2,000,000 · 1,000,000 | CHK-RATE: sum 10,040,000 | L1, L4 | Decrease of 10% | CHK-ALLOC, which must be masked |
@@ -180,7 +180,7 @@ decide.
 | M-32 | E | 5 | VHU-02 | Features answered while FW_STATE is 0 at power-on | W-VHU-02 | CHK-HOST | L3 | Later CPU restart | None |
 | M-33 | E | 5 | VHU-03 | Enable 1 without a kick descriptor enables the queue | W-VHU-03, enable first | CHK-HOST | L3 | Kick first | CHK-QUEUE |
 | M-34 | E | 5 | VHU-05 | The base of the first queue decides the reset | W-VHU-06, control queue base 39 | CHK-HOST: RESET_REQ | L3, L8 | All bases 0 | CHK-RESTART |
-| M-35 | E | 1 | DEV-04 | A clear also removes a change of the same timestamp that is ordered later | W-RAC-12 | CHK-REG | L2, L5 | Change one access later | CHK-EVENT: LOST_EVENT |
+| M-35 | E | 1 | DEV-04 | A clear also removes a change of the same timestamp that is ordered later | W-RAC-12 | CHK-REG | L3, L5 | Change one access later | CHK-EVENT: LOST_EVENT |
 | M-36 | E | 4 | DEV-06 | A CPU start does not set the queue bits | W-CPU-03 | CHK-REG | L2 | Power-on start with no enabled queue | CHK-TIME |
 | M-37 | E | 3 | QUE-01 | A host-enable change does not set the pending bit | W-QUE-16 | CHK-REG | L2, L5 | State change | CHK-EVENT: LOST_EVENT |
 | M-38 | E | 3 | QUE-02 | STOP is accepted in HALTED | W-QUE-09 | CHK-REG | L2 | STOP in RUN | CHK-QUEUE |
