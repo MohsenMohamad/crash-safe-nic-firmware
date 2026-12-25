@@ -45,11 +45,11 @@ void firmware_start(void) {
     (void)memset(&state, 0, sizeof state);
 
     /* 1 */
-    state.queue.count = dev_check_hardware();
-    if (state.queue.count == 0U) {
+    if (!dev_check_hardware(&state.sizes)) {
         hal_write(REG_FW_STATE, FIRMWARE_FAILED);
         return;
     }
+    state.queue.count = (2U * state.sizes.pairs) + 1U;
     const uint32_t start_time = hal_read(REG_TIME_US);
 
     /* 2 */
@@ -130,10 +130,10 @@ static void serve(uint32_t event, uint32_t now) {
             queue_serve(&state.queue, software_pending);
             break;
         case EVENT_CTRL:
-            ctrl_serve_command(&state.ctrl);
+            ctrl_serve_command(&state.ctrl, &state.sizes, &state.trace, now);
             break;
         case EVENT_TABLE:
-            ctrl_serve_table(&state.ctrl);
+            ctrl_serve_table(&state.ctrl, &state.sizes, &state.trace, now);
             break;
         case EVENT_TIMER:
             serve_timer(now);

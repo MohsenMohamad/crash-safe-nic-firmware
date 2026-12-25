@@ -6,8 +6,10 @@
 #include <stdint.h>
 
 enum trace_code : uint8_t {
-    TRACE_START = 1,  /* Argument: START_CAUSE */
-    TRACE_SERVED = 2, /* Argument: event */
+    TRACE_START = 1,     /* Argument: START_CAUSE */
+    TRACE_SERVED = 2,    /* Argument: event */
+    TRACE_COMMAND = 4,   /* Argument: class * 256 + command */
+    TRACE_COMPLETED = 5, /* Argument: status */
 };
 
 struct trace_state {

@@ -3,12 +3,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <ostream>
 #include <string>
 #include <vector>
 
+#include "firmware/tests/commands.hpp"
 #include "firmware/tests/scripted_device.hpp"
 #include "interface/registers.h"
 
@@ -176,7 +178,7 @@ INSTANTIATE_TEST_SUITE_P(
              .change = [](ScriptedDevice& device) { device.queue_reg(0, REG_Q_HOST) = 1; }},
         Loss{.name = "CommandState",
              .event = EVENT_CTRL,
-             .change = [](ScriptedDevice& device) { device.reg(REG_CC_STATE) = 1; }},
+             .change = [](ScriptedDevice& device) { device.reg(REG_CC_STATE) = 0x00020001; }},
         Loss{.name = "CommandNumber",
              .event = EVENT_CTRL,
              .change = [](ScriptedDevice& device) { device.reg(REG_CC_SEQ) = 1; }},
@@ -224,6 +226,115 @@ TEST_F(Sweep, FindsALossThatFollowsItsReadInTheNextSweep) {
     EXPECT_TRUE(timer_pass(2 * period));
     EXPECT_EQ(device.pass(), true);
     EXPECT_EQ(device.take_accesses().at(2), writes(REG_EV_PENDING, 1U << EVENT_HOST));
+}
+
+// The levels of CTRL and TABLE around a command, docs/spec/firmware.md, "Sweep".
+class SweepAndCommand : public Sweep {
+  public:
+    SweepAndCommand() { device.reg(REG_FEAT_DRIVER_LOW) = static_cast<std::uint32_t>(offered); }
+
+    // Serves this event without a trace of it: the bit is not set again.
+    void lose(std::uint32_t event) { device.reg(REG_EV_PENDING) &= ~(1U << event); }
+};
+
+TEST_F(SweepAndCommand, ExpectsAnEmptySlotAfterCcDone) {
+    device.post(vlan_add(7));
+    EXPECT_EQ(device.pass(), true);
+    EXPECT_EQ(device.statuses().size(), 1U);
+    lose(EVENT_CTRL);  // The slot is empty, which the firmware knows.
+    EXPECT_TRUE(timer_pass(period));
+    EXPECT_EQ(device.pass(), false);
+}
+
+TEST_F(SweepAndCommand, FindsACommandWhoseEventWasLost) {
+    device.post(vlan_add(7));
+    EXPECT_EQ(device.pass(), true);
+    device.post(vlan_add(8));
+    lose(EVENT_CTRL);
+    EXPECT_TRUE(timer_pass(period));
+    EXPECT_EQ(device.pass(), true);
+    EXPECT_EQ(device.statuses().size(), 2U);
+}
+
+// Whatever the last service of TABLE read, the waiting command goes on.
+TEST_F(SweepAndCommand, FindsTheLostEndOfAWait) {
+    std::uint32_t time = 0;
+    for (const bool after_commit : {false, true}) {
+        for (const bool table_served : {false, true}) {
+            SCOPED_TRACE(testing::Message() << after_commit << table_served);
+            const std::size_t done = device.statuses().size();
+            if (after_commit) {
+                device.hold();
+            } else {
+                device.reg(REG_TBL_OLDEST) = device.reg(REG_TBL_GEN) - 1;
+            }
+            device.post(vlan_add(7));
+            EXPECT_EQ(device.pass(), true);
+            lose(EVENT_TABLE);
+            if (table_served) {
+                device.raise(EVENT_TABLE);
+                EXPECT_EQ(device.pass(), true);
+            }
+            // As long as the command has to wait, nothing is lost.
+            time += period;
+            EXPECT_TRUE(timer_pass(time));
+            EXPECT_EQ(device.pass(), false);
+            EXPECT_EQ(device.statuses().size(), done);
+
+            device.release();
+            lose(EVENT_TABLE);
+            time += period;
+            EXPECT_TRUE(timer_pass(time));
+            EXPECT_EQ(device.pass(), true);
+            EXPECT_EQ(device.statuses().size(), done + 1);
+            device.settle();
+        }
+    }
+}
+
+// The TABLE pass that drops a command reads the slot, but does not serve CTRL.
+TEST_F(SweepAndCommand, FindsALostCommandBehindADroppedOne) {
+    device.hold();
+    device.post(vlan_add(7));
+    EXPECT_EQ(device.pass(), true);
+    device.reg(REG_CC_STATE) = 0;
+    device.post(vlan_add(8));
+    lose(EVENT_CTRL);
+    device.release();
+    EXPECT_EQ(device.pass(), true);
+    EXPECT_EQ(device.pass(), false);
+    EXPECT_TRUE(device.statuses().empty());
+    EXPECT_TRUE(timer_pass(period));
+    EXPECT_EQ(device.pass(), true);
+    EXPECT_EQ(device.statuses().size(), 1U);
+}
+
+// The last service of TABLE is what a TABLE pass read last, also in step 5. A CTRL pass
+// reads the same registers and serves nothing of TABLE.
+TEST_F(SweepAndCommand, ComparesWithTheLastTablePassWhenNothingWaits) {
+    for (const bool commits_in_table_pass : {false, true}) {
+        begin(0);
+        device.reg(REG_TBL_OLDEST) = device.reg(REG_TBL_GEN) - (commits_in_table_pass ? 1 : 0);
+        device.hold();
+        device.post(vlan_add(7));
+        EXPECT_EQ(device.pass(), true);
+        if (commits_in_table_pass) {
+            device.reg(REG_TBL_OLDEST) = device.reg(REG_TBL_GEN);
+            device.raise(EVENT_TABLE);
+            EXPECT_EQ(device.pass(), true);
+        }
+        ASSERT_NE(device.reg(REG_TBL_OLDEST), device.reg(REG_TBL_GEN));
+        // The next command is refused, so nothing waits any more.
+        device.reg(REG_CC_STATE) = 0;
+        device.post(vlan_add(4096));
+        lose(EVENT_TABLE);
+        EXPECT_EQ(device.pass(), true);
+        lose(EVENT_CTRL);
+        EXPECT_TRUE(timer_pass(period));
+        EXPECT_EQ(device.pass(), !commits_in_table_pass);
+        device.release();
+        device.settle();
+    }
 }
 
 TEST(SmallProfile, TouchesItsFiveQueuesOnly) {

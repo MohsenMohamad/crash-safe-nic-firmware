@@ -11,7 +11,8 @@ target_compile_definitions(rv32_memory PRIVATE
 target_link_libraries(rv32_memory PRIVATE project_flags)
 
 add_executable(firmware_tests
-    loop_test.cpp memory_test.cpp restart_test.cpp scripted_device.cpp seam.c
-    select_test.cpp start_test.cpp sweep_test.cpp)
+    command_test.cpp commands.cpp loop_test.cpp memory_test.cpp restart_test.cpp
+    scripted_device.cpp seam.c select_test.cpp start_test.cpp sweep_test.cpp
+    validate_test.cpp)
 target_link_libraries(firmware_tests PRIVATE firmware rv32_memory project_flags GTest::gtest_main)
 gtest_discover_tests(firmware_tests TEST_PREFIX "firmware/")

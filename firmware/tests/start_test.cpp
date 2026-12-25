@@ -112,6 +112,17 @@ INSTANTIATE_TEST_SUITE_P(
     testing::Values(Hardware{.identity = 0x4E494332, .capabilities = ScriptedDevice::primary},
                     Hardware{.identity = 0x4E494331, .capabilities = 0x20100204},
                     Hardware{.identity = 0x4E494331, .capabilities = 0x20100100},
-                    Hardware{.identity = 0x4E494331, .capabilities = 0x20100105}));
+                    Hardware{.identity = 0x4E494331, .capabilities = 0x20100105},
+                    Hardware{.identity = 0x4E494331, .capabilities = 0x20110104},
+                    Hardware{.identity = 0x4E494331, .capabilities = 0x21100104}));
+
+// The largest sizes are those of the primary profile, and no limit is below them.
+TEST(Start, AcceptsEverySizeThatTheAddressMapHasRoomFor) {
+    for (const std::uint32_t capabilities : {0x20100101U, 0x00000104U, 0x20000103U, 0x00100102U}) {
+        ScriptedDevice device(capabilities);
+        ASSERT_TRUE(device.start());
+        EXPECT_EQ(device.reg(REG_FW_STATE), 1U) << std::hex << capabilities;
+    }
+}
 
 }  // namespace

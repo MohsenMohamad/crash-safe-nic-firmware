@@ -16,12 +16,14 @@
 #include "firmware/mgmt.h"
 #include "firmware/pending.h"
 #include "firmware/queue.h"
+#include "firmware/settings.h"
 #include "firmware/trace.h"
 
 struct core_state {
     struct pending_state pending;
     struct trace_state trace;
-    struct queue_state queue; /* `count` is 0 after a failed hardware check */
+    struct settings_sizes sizes; /* As start step 1 checked them */
+    struct queue_state queue;    /* `count` is 0 after a failed hardware check */
     struct ctrl_state ctrl;
     struct dev_state dev;
     struct mgmt_state mgmt;
