@@ -217,6 +217,16 @@ FAULTS = {
         '#include "interface/registers.h"\n    state.sum = (uint32_t)RETAINED_BASE;',
         "W-FWK-02", "firmware/core.c:8: RETAINED_BASE outside hal",
     ),
+    "settings-outside": (
+        "firmware/core.c", "    state.sum = 0;",
+        '#include "interface/settings.h"\n    state.sum = (uint32_t)SETTINGS_BASE;',
+        "W-FWK-02", "firmware/core.c:8: SETTINGS_BASE outside hal",
+    ),
+    "command-outside": (
+        "firmware/core.c", "    state.sum = 0;",
+        '#include "interface/settings.h"\n    state.sum = (uint32_t)COMMAND_BASE;',
+        "W-FWK-02", "firmware/core.c:8: COMMAND_BASE outside hal",
+    ),
     "access-outside": (
         "firmware/core.c", "hal_put(0, state.sum);", "device_write32(0, state.sum);",
         "W-FWK-02", "firmware/core.c:14: device_write32 is called outside hal",

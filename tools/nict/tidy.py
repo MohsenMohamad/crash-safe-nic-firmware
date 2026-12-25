@@ -44,10 +44,12 @@ def part_of(name: str, parts: Sequence[str]) -> str:
 
 
 def share(objects: Sequence[str], part: str, jobs: Sequence[str]) -> list[str]:
-    """The objects that this part checks, if these are the jobs of CI."""
-    parts = [job for job in jobs if PART.fullmatch(job)]
+    """The objects that this part checks, if these are the jobs of CI. The parts of one
+    job have the same name in front of their number."""
+    kind = re.compile(rf"{re.escape(part.rpartition('-')[0])}-\d+")
+    parts = [job for job in jobs if kind.fullmatch(job)]
     if part not in parts:
-        raise InfrastructureError(f"{part} is not in ci/jobs.txt, so no file belongs to it")
+        raise InfrastructureError(f"{part} is not in ci/jobs.txt, so nothing belongs to it")
     return [name for name in objects if part_of(name, parts) == part]
 
 

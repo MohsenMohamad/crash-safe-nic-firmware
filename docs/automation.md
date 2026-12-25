@@ -133,12 +133,13 @@ storage](https://docs.github.com/en/actions/reference/limits).
 
 | T1 job | Checks |
 | --- | --- |
-| `lint` | Format, Python, shell and Ansible lint, document links, version table, register header, actions lockfile |
+| `lint` | Format, Python, shell and Ansible lint, document links, version table, register and settings headers, actions lockfile |
 | `capability`, `selftest` | [Capability tests](toolchain.md#capability-tests), [acceptance checks](#acceptance-checks) |
 | `gcc`, `clang` | Build, L1 to L3 |
 | `tidy-<n>` | clang-tidy, each job on its share of the files |
 | `sanitize` | L1 to L3 and the change seed set of L4, with ASan and UBSan |
-| `static` | L0, cppcheck, `-fanalyzer`, L6 |
+| `cbmc-<n>` | L6: bounded checks on the firmware of closed stages and on samples, each job its share |
+| `static` | L0, cppcheck, `-fanalyzer` |
 | `rv32` | Build, [size and stack limits](plan.md#limits-of-the-rv32-image). From stage 7 on, instruction limits and one comparison with the native build |
 | `guest-smoke` | One boot, `smoke` tests |
 | `trace` | Every rule has one row in `trace.csv`. In a closed stage its tests exist. `check_ids` contains the detector of every listed defect |
@@ -151,6 +152,7 @@ storage](https://docs.github.com/en/actions/reference/limits).
 - **AUT-45** Every file that is compiled is checked by exactly one of the jobs `tidy-<n>` in `ci/jobs.txt`. Another job there makes the shares smaller. `ci/run.sh tidy` checks all files.
 - **AUT-46** A T1 job that takes more than 8 minutes shows a warning on its page, and is made faster before the next stage starts. Hosted machines differ by a factor of almost two, so a job of 8 minutes can already use up the budget.
 - **AUT-47** A job `tidy-<n>` leaves out a file that passed before, unless its source, a header, the command, the rules or the image has changed. In the same way, the builds take unchanged objects from ccache. `main` never uses a result from a pull request, because GitHub [keeps their caches apart](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching). The daily run starts without any of this, and `ci/run.sh tidy` checks every file.
+- **AUT-48** Every bounded check of `tests/cbmc` runs in exactly one of the jobs `cbmc-<n>` in `ci/jobs.txt`. The checks of the firmware join them when their stage is closed. `ci/run.sh cbmc [name...]` runs all or the named ones on the firmware of any stage, and reports `NOT_RUN` for a function that does not exist.
 - **AUT-42** T2 runs the qualification seed set and new seeds derived from its run number.
 
 `gate` is the only check that blocks a merge. A red T2 or T3 blocks closing a

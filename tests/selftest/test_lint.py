@@ -6,7 +6,9 @@ from nict import jobs, tables
 from nict.lint import (
     broken_links,
     header_differences,
+    settings_differences,
     specified_constants,
+    specified_settings,
     version_differences,
     workflow_problems,
 )
@@ -175,3 +177,44 @@ def test_a_wrong_register_header_is_reported(old, new, problem):
     header = (jobs.ROOT / "interface/registers.h").read_text()
     assert old in header
     assert problem in list(header_differences(header.replace(old, new), specification))
+
+
+def test_the_settings_header_equals_the_specification():
+    specification = (jobs.ROOT / "docs/spec/device-interface.md").read_text()
+    header = (jobs.ROOT / "interface/settings.h").read_text()
+    assert list(settings_differences(header, specification)) == []
+    # Read by hand from the tables.
+    specified = specified_settings(specification)
+    expected = {
+        "COMMAND_BASE": 0x40010000,
+        "COMMAND_SIZE": 4096,
+        "SET_MAC_HIGH": 0x00C,
+        "SET_RSS_KEY": 0x020,
+        "SET_COALESCING_STRIDE": 8,
+        "SET_MAX_USECS": 4,
+        "SET_MULTICAST": 0x480,
+    }
+    assert {name: specified[name] for name in expected} == expected
+    unknown = specification.replace("| RSS hash types |", "| Hash types |")
+    with pytest.raises(InfrastructureError, match="unknown row: Hash types"):
+        specified_settings(unknown)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        ("SETTINGS_BASE = 0x40001000", "SETTINGS_BASE = 0x40002000",
+         "SETTINGS_BASE: header 0x40002000, specification 0x40001000"),
+        ("SET_UNICAST_COUNT = 0x010", "SET_UNICAST_COUNT = 0x014",
+         "SET_UNICAST_COUNT: header 0x14, specification 0x10"),
+        ("SET_FILTER_STRIDE = 0x8", "SET_FILTER_STRIDE = 0x6",
+         "SET_FILTER_STRIDE: header 0x6, specification 0x8"),
+        ("    SET_VLAN = 0x200,\n", "", "SET_VLAN: missing in the header"),
+        ("SET_VLAN =", "SET_VLANS =", "SET_VLANS: not in the tables of the specification"),
+    ],
+)  # fmt: skip
+def test_a_wrong_settings_header_is_reported(old, new, problem):
+    specification = (jobs.ROOT / "docs/spec/device-interface.md").read_text()
+    header = (jobs.ROOT / "interface/settings.h").read_text()
+    assert old in header
+    assert problem in list(settings_differences(header.replace(old, new), specification))

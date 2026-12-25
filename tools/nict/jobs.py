@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from nict import defects, directed, lint, rv32, structure, tables, tidy, trace
+from nict import bounded, defects, directed, lint, rv32, structure, tables, tidy, trace
 from nict.results import (
     InfrastructureError,
     Result,
@@ -161,6 +161,10 @@ def tidy_job(name: str) -> Job:
     )
 
 
+def bounded_job(name: str) -> Job:
+    return Job(run=lambda selection: bounded.run_bounded(name, selection), tools=("cbmc",))
+
+
 JOBS = {
     "lint": Job(
         run=lint.run_lint,
@@ -176,7 +180,16 @@ JOBS = {
     ),
     "selftest": Job(
         run=lambda selection: run_guest_tests("selftest", ["tests/selftest", *selection]),
-        tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15", "git", "qemu-system-x86_64"),
+        tools=(
+            "cbmc",
+            "cmake",
+            "ctest",
+            "g++-15",
+            "gcc-15",
+            "git",
+            "ninja",
+            "qemu-system-x86_64",
+        ),
     ),
     "capability": Job(
         run=lambda selection: run_pytest(
@@ -194,6 +207,7 @@ JOBS = {
         tools=("cmake", "ctest", "ninja", "clang-21", "clang++-21"),
     ),
     "tidy": tidy_job("tidy"),
+    "cbmc": bounded_job("cbmc"),
     "sanitize": Job(
         run=lambda selection: build_and_test("sanitize", selection),
         tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"),
@@ -244,7 +258,12 @@ STAGE_JOBS = {
 
 
 def run_job(name: str, selection: Sequence[str]) -> list[Result]:
-    job = tidy_job(name) if tidy.PART.fullmatch(name) else JOBS.get(name)
+    if tidy.PART.fullmatch(name):
+        job: Job | None = tidy_job(name)
+    elif bounded.PART.fullmatch(name):
+        job = bounded_job(name)
+    else:
+        job = JOBS.get(name)
     if job is None:
         return [Result(test=name, state=State.ERROR, reason="unknown job, or not built yet")]
     missing = [tool for tool in job.tools if shutil.which(tool) is None]

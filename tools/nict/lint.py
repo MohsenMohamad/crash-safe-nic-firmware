@@ -4,13 +4,13 @@ table, register header."""
 import re
 import subprocess
 import tomllib
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 import yaml
 
 from nict import tables
-from nict.results import Result, State
+from nict.results import InfrastructureError, Result, State
 
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 HEADING = re.compile(r"^#+\s+(.*)$")
@@ -49,6 +49,10 @@ def run_lint(_: Sequence[str]) -> list[Result]:
         ),
         "register header": lambda: header_differences(
             Path("interface/registers.h").read_text(encoding="utf-8"),
+            Path("docs/spec/device-interface.md").read_text(encoding="utf-8"),
+        ),
+        "settings header": lambda: settings_differences(
+            Path("interface/settings.h").read_text(encoding="utf-8"),
             Path("docs/spec/device-interface.md").read_text(encoding="utf-8"),
         ),
         "workflow jobs": lambda: workflow_problems(
@@ -161,9 +165,63 @@ def specified_constants(specification: str) -> dict[str, int]:
     return constants
 
 
+# How the rows of the settings bank window begin, and the constants of their offsets.
+SETTINGS = {
+    "RX_MODE": ("SET_RX_MODE",),
+    "PAIRS": ("SET_PAIRS",),
+    "MAC bytes": ("SET_MAC_LOW", "SET_MAC_HIGH"),
+    "Unicast and multicast entry counts": ("SET_UNICAST_COUNT", "SET_MULTICAST_COUNT"),
+    "RSS:": ("SET_RSS",),
+    "RSS hash types": ("SET_HASH_TYPES",),
+    "RSS key": ("SET_RSS_KEY",),
+    "Coalescing": ("SET_COALESCING",),
+    "RSS table": ("SET_RSS_TABLE",),
+    "VLAN bitmap": ("SET_VLAN",),
+    "Unicast entries": ("SET_UNICAST",),
+    "Multicast entries": ("SET_MULTICAST",),
+}
+
+
+def specified_settings(specification: str) -> dict[str, int]:
+    """The two windows, the rows of the settings bank window, and the places in an entry."""
+    constants: dict[str, int] = {}
+    for address, size, use in tables.markdown_rows(specification, ("Base", "Size", "Content")):
+        if use == "Settings bank window":
+            constants["SETTINGS_BASE"] = int(address.strip("`"), 0)
+        elif use.startswith("Control command window"):
+            constants["COMMAND_BASE"] = int(address.strip("`"), 0)
+            constants["COMMAND_SIZE"] = int(size.removesuffix(" KiB")) * 1024
+    for offsets, content in tables.markdown_rows(specification, ("Offset", "Content")):
+        numbers = [int(number, 0) for number in re.findall(r"0x[0-9A-F]+", offsets)]
+        names = next((n for text, n in SETTINGS.items() if content.startswith(text)), ())
+        if not names:
+            raise InfrastructureError(f"the settings bank window has an unknown row: {content}")
+        # A range gives its last byte too.
+        constants |= dict(zip(names, numbers, strict=False))
+        if entry := re.search(r"at `0x[0-9A-F]+ \+ (\d+)q`: packets, microseconds", content):
+            constants["SET_COALESCING_STRIDE"] = int(entry[1])
+            constants |= {"SET_MAX_PACKETS": 0, "SET_MAX_USECS": 4}
+        elif entry := re.search(r"(\d+) bytes each: bytes 0.3, bytes 4.5", content):
+            constants["SET_FILTER_STRIDE"] = int(entry[1])
+            constants |= {"SET_FILTER_LOW": 0, "SET_FILTER_HIGH": 4}
+    return constants
+
+
+def settings_differences(header: str, specification: str) -> Iterator[str]:
+    """The header has every place of the two windows, and no other."""
+    specified = specified_settings(specification)
+    yield from _differences(header, specified)
+    for name in specified:
+        if not re.search(rf"\b{name}\b", header):
+            yield f"{name}: missing in the header"
+
+
 def header_differences(header: str, specification: str) -> Iterator[str]:
     """Every constant of the header is a place in the specification."""
-    specified = specified_constants(specification)
+    yield from _differences(header, specified_constants(specification))
+
+
+def _differences(header: str, specified: Mapping[str, int]) -> Iterator[str]:
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", header, flags=re.DOTALL)
     enums = re.findall(r"enum : uint32_t \{(.*?)\};", code, re.DOTALL)
     given: dict[str, int] = {}

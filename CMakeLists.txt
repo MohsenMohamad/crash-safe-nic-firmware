@@ -28,6 +28,7 @@ add_subdirectory(firmware/tests)
 add_subdirectory(host)
 add_subdirectory(tests/reference)
 add_subdirectory(tests/checks)
+add_subdirectory(tests/cbmc)
 add_subdirectory(tests/unit)
 # Behind the libraries that it links.
 add_subdirectory(tests/directed)

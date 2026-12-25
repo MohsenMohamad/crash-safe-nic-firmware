@@ -1,0 +1,4 @@
+# In C a comparison is an int, so this rule reports every condition that joins one
+# with a bool.
+Checks: "-readability-implicit-bool-conversion"
+InheritParentConfig: true

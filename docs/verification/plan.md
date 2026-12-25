@@ -189,6 +189,11 @@ ERROR.
 | Record commit | Stopped after any number of writes. Constant checksum | The old or the new record is loaded, from the write order alone | Stops between instructions, several commits |
 | Mailbox handler, one target per opcode | Any 256 bytes and any stored `seq` and `crc`. Arbitrary checksum result, stubbed policy check | The first failing check decides. The `seq` rules hold | Policy arithmetic, checksum, timing |
 
+`ci/run.sh cbmc` runs the targets that exist, on the firmware and on the functions of
+`tests/cbmc/samples`, correct and with one fault each. An access is invalid if it
+leaves its object, so a read behind the bytes of a short command shows only if the
+result depends on it. A wrap is a failure if the result is wrong.
+
 No loop of the first three targets needs more than 312 rounds, so an unwinding limit
 of 313 with unwinding assertions is complete. The stub of the device for the settings
 edit holds one word at an address that is left open, and any value for the others.
