@@ -1,0 +1,20 @@
+--- a/firmware/core.c
++++ b/firmware/core.c
+@@ -21,6 +21,9 @@
+     FIRMWARE_FAILED = 2,
+ };
+ 
++/* When the watchdog was fed last, to see it in a debugger. */
++static uint32_t last_feed;
++
+ /* FWK-01 asks for exactly one object of this kind. */
+ // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+ static struct core_state state;
+@@ -152,6 +155,7 @@
+ static void feed_watchdog(uint32_t now) {
+     if ((now - state.last_sweep) < SWEEP_AGE_LIMIT_US) {
+         hal_write(REG_WDOG_FEED, 1);
++        last_feed = now;
+     }
+ }
+ 

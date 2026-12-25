@@ -1,0 +1,19 @@
+--- a/firmware/trace.c
++++ b/firmware/trace.c
+@@ -1,6 +1,7 @@
+ #include "firmware/trace.h"
+ 
+ #include "firmware/hal.h"
++#include "firmware/health.h"
+ #include "interface/registers.h"
+ 
+ /* docs/spec/management.md, "Retained RAM layout". */
+@@ -25,6 +26,8 @@
+         hal_write_retained(HEADER_MAGIC, MAGIC);
+     }
+     trace->count = hal_read_retained(HEADER_COUNT);
++    /* Shows errors of the last start in the record of accesses. */
++    (void)health_changed_events();
+ }
+ 
+ /* The count comes last. If the CPU stops before it, the header does not include

@@ -142,7 +142,7 @@ def test_slf_05_missing_tool_is_named(tmp_path):
 
 @pytest.mark.parametrize(
     "arguments",
-    [["no-such-job"], ["stage", "1"], ["stage"], ["stage", "zero"], []],
+    [["no-such-job"], ["stage", "99"], ["stage"], ["stage", "zero"], []],
     ids=" ".join,
 )
 def test_unknown_work_is_an_error(arguments):

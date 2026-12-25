@@ -1,0 +1,19 @@
+--- a/firmware/dev.c
++++ b/firmware/dev.c
+@@ -56,14 +56,11 @@
+ 
+ uint32_t dev_changed_events(const struct dev_state* dev) {
+     const uint32_t host = hal_read(REG_HOST_STATE);
+-    const uint32_t link = hal_read(REG_LINK_STATE);
+-    const uint32_t link_rate = hal_read(REG_LINK_RATE);
++    (void)hal_read(REG_LINK_STATE);
++    (void)hal_read(REG_LINK_RATE);
+     uint32_t changed = 0;
+     if (host != dev->host) {
+         changed |= 1U << EVENT_HOST;
+     }
+-    if ((link != dev->link) || (link_rate != dev->link_rate)) {
+-        changed |= 1U << EVENT_LINK;
+-    }
+     return changed;
+ }

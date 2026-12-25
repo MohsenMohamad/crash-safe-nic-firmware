@@ -1,0 +1,16 @@
+--- a/firmware/core.c
++++ b/firmware/core.c
+@@ -77,12 +77,12 @@
+     changed |= dev_changed_events(&state.dev);
+     changed |= ctrl_changed_events(&state.ctrl);
+     changed |= mgmt_changed_events(&state.mgmt);
++    const uint32_t pending_queues = hal_read(REG_QUEUE_PENDING);
+     const uint32_t changed_queues = queue_changed(&state.queue);
+ 
+     /* The pending bits are read after every level. In the other order, a change
+      * between the two reads would look like a lost event. */
+     const uint32_t pending = hal_read(REG_EV_PENDING);
+-    const uint32_t pending_queues = hal_read(REG_QUEUE_PENDING);
+     uint32_t lost = changed & ~pending;
+     /* Queue by queue, so that a pending queue does not hide the loss of another. */
+     if ((changed_queues & ~pending_queues) != 0U) {

@@ -1,0 +1,20 @@
+--- a/firmware/core.c
++++ b/firmware/core.c
+@@ -13,7 +13,7 @@
+ };
+ 
+ /* Trace record 2 is written at every service of these. */
+-enum : uint32_t { TRACED_EVENTS = (1U << EVENT_FATAL) | (1U << EVENT_HOST) | (1U << EVENT_LINK) };
++static const bool traced_events[EVENT_COUNT] = {true, true, false, false, false, false, false, true};
+ 
+ /* Values of FW_STATE. */
+ enum : uint32_t {
+@@ -116,7 +116,7 @@
+     if (event != EVENT_QUEUE) {
+         hal_write(REG_EV_PENDING, bit);
+     }
+-    if ((TRACED_EVENTS & bit) != 0U) {
++    if (traced_events[event]) {
+         trace_record(&state.trace, now, TRACE_SERVED, (uint16_t)event);
+     }
+     switch (event) {

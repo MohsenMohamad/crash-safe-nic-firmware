@@ -1,0 +1,14 @@
+--- a/firmware/core.c
++++ b/firmware/core.c
+@@ -101,10 +101,8 @@
+     if (wanted) {
+         sweep();
+         state.last_sweep = now;
++        arm_timer();
+     }
+-    /* Also when nothing was due: the clear can have erased a timer that fired
+-     * just before it. */
+-    arm_timer();
+ }
+ 
+ /* DEV-05: the event is cleared first, and its handler reads the level afterwards.

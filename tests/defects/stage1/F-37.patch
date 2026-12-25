@@ -1,0 +1,15 @@
+--- a/firmware/pending.c
++++ b/firmware/pending.c
+@@ -32,11 +32,7 @@
+ 
+ uint32_t pending_next(struct pending_state* pending, uint32_t events) {
+     pending->runs++;
+-    const uint32_t event = pending_select(events, pending->runs, pending->rotated);
+-    if (is_rotating(pending->runs)) {
+-        pending->rotated = event;
+-    }
+-    return event;
++    return pending_select(events, pending->runs, pending->rotated);
+ }
+ 
+ bool pending_drop(struct pending_state* pending, uint32_t event) {
