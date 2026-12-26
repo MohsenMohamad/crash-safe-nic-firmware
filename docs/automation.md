@@ -115,6 +115,7 @@ a port that another test can use, and its result does not depend on the wall clo
 | `replay.jsonl` | Original and shrunk operations, if the suite has them |
 | `registers.jsonl` | Device access trace |
 | `firmware.bin` | Firmware trace and panic record |
+| `wire.pcap` | Frames on the wire port, from stage 3 on |
 | `*.log`, `core` | Model, QEMU and guest output, core dump |
 
 - **AUT-35** Every failure has one directory with these files. A pass keeps only its result record.

@@ -127,7 +127,7 @@ here can show a weak barrier.
 | Fuzzing runs sequences of operations against the reference model | 2 |
 | MC/DC is reported for the firmware. Each gap gets a reason. There is no percentage target | 2 |
 | Ten [blind defects](verification/plan.md#blind-defects) after stages 4 and 6 | 4 |
-| Mutation testing at the end of a stage or weekly, not for each pull request | 8 |
+| Mutation testing at the end of a stage or weekly, not for each pull request | 3 |
 | Each failure found by fuzzing, mutation or a blind defect adds a permanent check | 2 |
 
 "Every event order" always means every order of the reduced small system.

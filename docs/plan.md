@@ -267,16 +267,42 @@ case, and the page says so. The start sequence gets a row too, against STA-02.
 | Step | Content |
 | --- | --- |
 | 3a | Rings, DMA with latency, transmit limiter with a fixed rate, START |
-| 3b | STOP, ABORT, FORCE, RESUME, recovery, malformed rings |
-| 3c | Host reset and the race table |
-| 3d | Coalescing |
-| 3e | Exhaustive exploration of the small profile. E1 first |
-| 3f | Guest smoke test. The connection of stage 0 is joined to the real device model and firmware, with the guest clock and the order functions |
+| 3b | Linux joins. The connection of stage 0 meets the real device model and firmware, with the guest clock and the order functions. The guest boots, pings and changes its MAC address |
+| 3c | STOP, ABORT, FORCE, RESUME, recovery, malformed rings |
+| 3d | Host reset and the race table. The driver reload joins the guest test |
+| 3e | Coalescing |
+| 3f | Exhaustive exploration of the small profile. E1 first |
+| 3g | Tools for finding a fault, below |
+
+Linux comes this early because it is the only partner that does not share our reading
+of the specification.
+
+**Second reading.** Before the expected results of the race table are frozen, a
+separate role that has not seen them works out the same cases from the virtio standard
+and the register description. The two versions are compared. Each difference is settled in the
+specification first.
+
+**Mutation script.** A script makes small changes to the firmware and the device model,
+one at a time, and reports which ones no test notices. It runs once at the end of each
+stage, outside pull requests, and each survivor gets a reason or a new test. From here on it
+replaces most defects planted by hand. Those for races and restarts stay, because a
+small mechanical change rarely looks like one. The contract of the stage marks the rows
+that it replaces.
+
+### Tools for finding a fault
+
+| Tool | Use |
+| --- | --- |
+| Packet capture | The device model writes the frames on its wire port to a pcap file with virtual timestamps. Wireshark and tcpdump open it |
+| A shrunk failure in the documents | One long random run cut down to the few steps that cause the failure, with both replay files. A real failure if there is one. Otherwise a planted one, and the page says so |
+| `docs/debugging.md` | The way from a red job to the cause: repeat, shrink, read the timeline and the packets, stop in GDB. It follows one example with real output |
 
 Gate: every race has a passing witness in both event orders, except the parts
 that need a CPU restart sweep. The exploration ends without a violation and
 reports its state count and exclusions. The order functions of VHU-07 are
-reviewed by hand, also in the compiled code. The guest smoke test passes.
+reviewed by hand, also in the compiled code. The guest test passes. The mutation
+script has no survivor without a reason. The commands of `docs/debugging.md` run in
+`selftest`.
 
 ## Stage 4: restart
 
@@ -292,13 +318,13 @@ is reported within its bound.
 
 *Stopping point A: a complete, smaller project.* Settings, queues, reset and
 restart work and are verified in process. Linux has run only the smoke test of
-step 3f, so support for an unmodified Linux guest is not claimed here.
+step 3b, so support for an unmodified Linux guest is not claimed here.
 
 ## Stage 5: guest
 
 | Step | Content |
 | --- | --- |
-| 5a | Vhost adapter with the pause, reload and close rules, completing the connection of step 3f |
+| 5a | Vhost adapter with the pause, reload and close rules, completing the connection of step 3b |
 | 5b | Python test package with results and artifacts |
 | 5c | Guest suite |
 
