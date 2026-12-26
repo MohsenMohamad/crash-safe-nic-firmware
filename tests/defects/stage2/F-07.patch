@@ -1,0 +1,15 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -366,11 +366,7 @@
+     }
+     settings_commit();
+     const uint32_t settled = read_settled();
+-    if (settled != 0U) {
+-        complete(ctrl, STATUS_OK, trace, now);
+-    } else {
+-        execution->waits = CTRL_WAITS_TO_END;
+-    }
++    complete(ctrl, STATUS_OK, trace, now);
+     return settled;
+ }
+ 

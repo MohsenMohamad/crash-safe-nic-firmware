@@ -1,0 +1,14 @@
+--- a/firmware/settings.c
++++ b/firmware/settings.c
+@@ -105,7 +105,10 @@
+             set_bits(SET_RX_MODE, MODE_ALL_MULTICAST, command[FIELD_VALUE] != 0U);
+             break;
+         case COMMAND_MAC_ADDR_SET:
+-            write_address(SET_MAC_LOW, &command[FIELD_VALUE]);
++            hal_write_settings(SET_MAC_LOW, settings_field32(command, FIELD_VALUE));
++            settings_commit();
++            settings_begin();
++            hal_write_settings(SET_MAC_HIGH, settings_field16(command, FIELD_VALUE + 4U));
+             break;
+         case COMMAND_VLAN_ADD:
+             set_vlan(settings_field16(command, FIELD_VALUE), true);

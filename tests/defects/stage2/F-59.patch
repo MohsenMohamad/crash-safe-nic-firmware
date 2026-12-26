@@ -1,0 +1,11 @@
+--- a/firmware/ctrl.h
++++ b/firmware/ctrl.h
+@@ -11,7 +11,7 @@
+ 
+ /* The longest command that is stored in full is an RSS_CONFIG of 309 bytes. This is
+  * the same in whole words. */
+-enum : uint32_t { CTRL_COPY_SIZE = 312 };
++enum : uint32_t { CTRL_COPY_SIZE = 4096 };
+ 
+ /* What an execution waits for. Only a command that returns OK waits. */
+ enum : uint32_t {

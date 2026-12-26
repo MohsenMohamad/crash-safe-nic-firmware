@@ -1,0 +1,58 @@
+--- a/firmware/ctrl.h
++++ b/firmware/ctrl.h
+@@ -18,6 +18,7 @@
+     CTRL_IDLE = 0,          /* There is no execution, or it does not wait */
+     CTRL_WAITS_TO_EDIT = 1, /* Step 4 */
+     CTRL_WAITS_TO_END = 2,  /* Step 5 */
++    CTRL_WAITS_TO_COMMIT = 3,
+ };
+ 
+ /* One execution, docs/spec/firmware.md, "Control command execution". It is all 0
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -354,8 +354,7 @@
+ 
+ /* From BEGIN in step 4 on. Returns the level of TABLE that step 5 read. If the CPU stops
+  * before CC_DONE, the command is still in the slot and runs again (R8, R9). */
+-static uint32_t edit_and_complete(struct ctrl_state* ctrl, const struct settings_sizes* sizes,
+-                                  struct trace_state* trace, uint32_t now) {
++static uint32_t edit(struct ctrl_state* ctrl, const struct settings_sizes* sizes) {
+     struct ctrl_execution* execution = &ctrl->execution;
+     settings_begin();
+     if (code_of(execution->command) == COMMAND_MAC_TABLE_SET) {
+@@ -364,6 +363,13 @@
+     } else {
+         settings_edit(execution->command, execution->length, sizes->pairs);
+     }
++    execution->waits = CTRL_WAITS_TO_COMMIT;
++    return 1;
++}
++
++static uint32_t commit_and_complete(struct ctrl_state* ctrl, struct trace_state* trace,
++                                    uint32_t now) {
++    struct ctrl_execution* execution = &ctrl->execution;
+     settings_commit();
+     const uint32_t settled = read_settled();
+     if (settled != 0U) {
+@@ -402,7 +408,7 @@
+         return;
+     }
+     /* `settled` keeps its value: it belongs to the service of TABLE. */
+-    (void)edit_and_complete(ctrl, sizes, trace, now);
++    (void)edit(ctrl, sizes);
+ }
+ 
+ void ctrl_serve_table(struct ctrl_state* ctrl, const struct settings_sizes* sizes,
+@@ -424,7 +430,11 @@
+         complete(ctrl, STATUS_OK, trace, now);
+         return;
+     }
+-    ctrl->settled = edit_and_complete(ctrl, sizes, trace, now);
++    if (execution->waits == CTRL_WAITS_TO_COMMIT) {
++        ctrl->settled = commit_and_complete(ctrl, trace, now);
++        return;
++    }
++    ctrl->settled = edit(ctrl, sizes);
+ }
+ 
+ uint32_t ctrl_changed_events(const struct ctrl_state* ctrl) {

@@ -1,0 +1,34 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -140,11 +140,11 @@
+         return false;
+     }
+     const uint32_t mask = settings_field16(command, FIELD_MASK);
+-    /* `mask` & (`mask` + 1) is 0 exactly if `mask` + 1 is a power of two. */
+-    if ((mask > MAX_MASK) || ((mask & (mask + 1U)) != 0U)) {
+-        return false;
+-    }
+-    const uint32_t tail = FIELD_TABLE + (2U * (mask + 1U));
++    const uint16_t entries = (uint16_t)(mask + 1U);
++    if ((entries > (MAX_MASK + 1U)) || ((entries & (entries - 1U)) != 0U)) {
++        return false;
++    }
++    const uint32_t tail = FIELD_TABLE + (2U * entries);
+     /* From here on, every offset is inside the command. */
+     if (length != (tail + RSS_TAIL_SIZE)) {
+         return false;
+--- a/firmware/settings.c
++++ b/firmware/settings.c
+@@ -75,9 +75,10 @@
+     }
+     /* An entry has two bytes in the command and one in the bank. Bytes above the mask
+      * have no meaning and become 0. */
+-    for (uint32_t entry = 0; entry <= mask; entry += WORD_SIZE) {
++    const uint16_t entries = (uint16_t)(mask + 1U);
++    for (uint32_t entry = 0; entry < entries; entry += WORD_SIZE) {
+         uint32_t word = 0;
+-        for (uint32_t byte = 0; (byte < WORD_SIZE) && ((entry + byte) <= mask); byte++) {
++        for (uint32_t byte = 0; (byte < WORD_SIZE) && ((entry + byte) < entries); byte++) {
+             word |= settings_field16(command, FIELD_TABLE + (2U * (entry + byte))) << (8U * byte);
+         }
+         hal_write_settings(SET_RSS_TABLE + entry, word);

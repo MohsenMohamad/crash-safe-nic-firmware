@@ -1,0 +1,13 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -273,10 +273,6 @@
+     const uint32_t copied_count = (count + start) - from;
+     execution->multicast.count = settings_field32(execution->command, copied_count);
+     execution->multicast.entries = copied_count + COUNT_SIZE;
+-    if (!ctrl_mac_table_fits(execution->unicast.count, execution->multicast.count,
+-                             execution->length - HEADER_SIZE)) {
+-        return false;
+-    }
+     if (execution->multicast.count <= sizes->multicast) {
+         /* The word with the end of the count can hold the start of the first entry. */
+         const uint32_t end = count + COUNT_SIZE;

@@ -1,0 +1,13 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -267,8 +267,8 @@
+     }
+     /* Without the first list, the copy goes on with the word in which the second count
+      * begins. That is behind the words already read, because the list is not empty. */
+-    const uint32_t from =
+-        (execution->unicast.count <= sizes->unicast) ? start : (count - (count % WORD_SIZE));
++    (void)sizes;
++    const uint32_t from = start;
+     copy_command(execution, start, from, count + COUNT_SIZE);
+     const uint32_t copied_count = (count + start) - from;
+     execution->multicast.count = settings_field32(execution->command, copied_count);

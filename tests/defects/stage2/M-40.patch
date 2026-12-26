@@ -1,0 +1,10 @@
+--- a/model/hardware.cpp
++++ b/model/hardware.cpp
+@@ -171,6 +171,7 @@
+     if (restarted()) {
+         return false;
+     }
++    start_frames();
+     scheduler.before(access, stimulus);  // 2
+     if (restarted()) {
+         return false;

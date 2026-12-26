@@ -1,0 +1,11 @@
+--- a/model/classifier.cpp
++++ b/model/classifier.cpp
+@@ -71,7 +71,7 @@
+     std::uint32_t low = 0;   ///< Bytes 0 to 3, byte 0 lowest.
+     std::uint32_t high = 0;  ///< Bytes 4 and 5.
+ 
+-    bool operator==(const Address&) const = default;
++    bool operator==(const Address& other) const { return low == other.low; }
+ };
+ 
+ constexpr Address kBroadcast{.low = 0xFFFFFFFF, .high = 0xFFFF};

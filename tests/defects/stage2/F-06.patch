@@ -1,0 +1,11 @@
+--- a/firmware/settings.c
++++ b/firmware/settings.c
+@@ -58,8 +58,6 @@
+ 
+ static void set_pairs(uint32_t count) {
+     hal_write_settings(SET_PAIRS, count);
+-    /* CTL-16. The other RSS fields have no meaning while RSS is off. */
+-    hal_write_settings(SET_RSS, 0);
+ }
+ 
+ /* CTL-20. The pair count is not touched. */

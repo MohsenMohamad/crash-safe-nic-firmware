@@ -1,0 +1,11 @@
+--- a/model/classifier.cpp
++++ b/model/classifier.cpp
+@@ -124,7 +124,7 @@
+         return {.vlan = std::nullopt, .type = type, .payload = frame.subspan(kShortestFrame)};
+     }
+     return {.vlan = big16(frame, 14) & 0xFFFU,
+-            .type = big16(frame, 16),
++            .type = type,
+             .payload = frame.subspan(kTaggedHeader)};
+ }
+ 

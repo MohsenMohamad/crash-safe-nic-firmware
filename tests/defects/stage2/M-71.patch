@@ -1,0 +1,11 @@
+--- a/model/classifier.cpp
++++ b/model/classifier.cpp
+@@ -175,7 +175,7 @@
+     Flow flow{.ip_type = kIpv6, .port_type = 0, .addresses = payload.subspan(8, 32), .ports = {}};
+     const std::size_t packet = kIpv6Header + big16(payload, 4);
+     if (std::min(payload.size(), packet) >= kIpv6Header + kPortBytes) {
+-        flow.port_type = port_type(payload[6], kTcpv6, kUdpv6);
++        flow.port_type = port_type(payload[6], kTcpv6, 0);
+         flow.ports = payload.subspan(kIpv6Header, kPortBytes);
+     }
+     return flow;

@@ -1,0 +1,11 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -92,7 +92,7 @@
+             return FEATURE_CTRL_VQ | FEATURE_RSS;
+         case COMMAND_COAL_TX_SET:
+         case COMMAND_COAL_RX_SET:
+-            return FEATURE_CTRL_VQ | FEATURE_NOTF_COAL;
++            return FEATURE_CTRL_VQ;
+         default:
+             return 0;
+     }

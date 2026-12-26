@@ -1,0 +1,17 @@
+--- a/firmware/settings.c
++++ b/firmware/settings.c
+@@ -133,12 +133,11 @@
+ /* Stores one list, or none of it if it does not fit. Returns whether it fits. */
+ static bool replace_list(const uint8_t* command, const struct settings_list* list, uint32_t size,
+                          uint32_t count_offset, uint32_t table_offset) {
+-    const uint32_t count = (list->count <= size) ? list->count : 0U;
+-    hal_write_settings(count_offset, count);
+-    for (uint32_t entry = 0; entry < count; entry++) {
++    for (uint32_t entry = 0; entry < list->count; entry++) {
+         write_address(table_offset + (entry * SET_FILTER_STRIDE),
+                       &command[list->entries + (entry * SETTINGS_ADDRESS_SIZE)]);
+     }
++    hal_write_settings(count_offset, (list->count <= size) ? list->count : 0U);
+     return list->count <= size;
+ }
+ 

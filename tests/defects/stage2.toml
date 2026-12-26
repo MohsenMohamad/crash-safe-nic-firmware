@@ -1,0 +1,312 @@
+# What each planted defect of stage 2 must lead to, from docs/verification/stage-2.md.
+# stage1.toml explains the keys. For CHK-MEM the program runs with sanitizers. There
+# `rule` is the kind of the error, and `field` its place in the source.
+
+[F-01]
+trigger = "W_CTL_03.SecondCountWrapsToTheRightLength"
+neighbor = "W_CTL_01.WorkedExampleTwice"
+check = "CHK-ACK"
+rule = "CTL-18"
+field = "CC_DONE for MAC_TABLE_SET"
+
+[F-02]
+trigger = "W_CTL_05.NeighborOneTooMany"
+neighbor = "W_CTL_05.BothListsFull"
+check = "CHK-BANK"
+rule = "CTL-11"
+field = "unicast count"
+
+[F-03]
+trigger = "W_CTL_17.WrongKeyLength"
+neighbor = "W_CTL_14.WholeCommand"
+check = "CHK-BANK"
+rule = "CTL-01"
+field = "RSS"
+
+[F-04]
+trigger = "W_CTL_16.TransmitQueuesBelowTheEntries"
+neighbor = "W_CTL_14.WholeCommand"
+check = "CHK-ACK"
+rule = "CTL-20"
+field = "CC_DONE for RSS_CONFIG"
+
+[F-05]
+trigger = "W_CTL_15.NeighborLargestMask"
+neighbor = "W_CTL_14.WholeCommand"
+check = "CHK-ACK"
+rule = "CTL-20"
+field = "CC_DONE for RSS_CONFIG"
+
+[F-06]
+trigger = "W_CTL_18.PairsSwitchRssOff"
+neighbor = "W_CTL_13.Limits"
+check = "CHK-BANK"
+rule = "CTL-16"
+field = "RSS"
+
+[F-07]
+trigger = "W_SET_21.FrameHoldsTheOldBank"
+neighbor = "W_CTL_14.WholeCommand"
+check = "CHK-ACK"
+rule = "CCX-06"
+field = "TBL_OLDEST at CC_DONE with OK"
+
+[F-08]
+trigger = "W_CTL_08.NeighborTruncated"
+neighbor = "W_CTL_08.WholeWindow"
+check = "CHK-BANK"
+rule = "CTL-13"
+field = "multicast overflow"
+
+[F-42]
+trigger = "W_CTL_01.WorkedExampleTwice"
+neighbor = "W_CTL_11.FirstAndLastIdentifier"
+check = "CHK-WINDOW"
+rule = "CCX-01"
+field = "reads of 0x40010000"
+
+[F-49]
+trigger = "W_CTL_22.WithoutTheFeature"
+neighbor = "W_CTL_25.EveryQueueOfTheDirection"
+check = "CHK-ACK"
+rule = "HIF-02"
+field = "CC_DONE for COAL_TX_SET"
+
+[F-50]
+trigger = "W_CTL_06.MulticastOverflow"
+neighbor = "W_CTL_06.NeighborFull"
+check = "CHK-BANK"
+rule = "CTL-12"
+field = "unicast overflow"
+
+[F-51]
+trigger = "W_CTL_11.FirstAndLastIdentifier"
+neighbor = "W_CTL_39.DeletesOneOfThree"
+check = "CHK-ACK"
+rule = "CTL-15"
+field = "CC_DONE for VLAN_DEL"
+
+[F-52]
+trigger = "W_CTL_12.HostReadsOneAddressOrTheOther"
+neighbor = "W_CTL_12.NeighborMulticastAddress"
+check = "CHK-HOST"
+rule = "CTL-14"
+field = "configuration space at 4"
+
+[F-53]
+trigger = "W_CTL_25.EveryQueueOfTheDirection"
+neighbor = "W_CTL_25.NeighborAllPairs"
+check = "CHK-BANK"
+rule = "COA-04"
+field = "coalescing of virtqueue 3"
+
+[F-59]
+trigger = "W_CTL_08.WholeWindow"
+neighbor = "W_CTL_01.WorkedExampleTwice"
+check = "CHK-LOOP"
+rule = "LOP-04"
+field = "accesses of the pass"
+
+[F-79]
+trigger = "W_CTL_06.MulticastOverflow"
+neighbor = "W_CTL_06.NeighborFull"
+check = "CHK-REG"
+rule = "address map"
+field = "write to the settings window"
+
+[F-81]
+trigger = "W_SET_22.WaitsForTheOldGeneration"
+neighbor = "W_SET_22.NeighborNothingHeld"
+check = "CHK-REG"
+rule = "TBL-03"
+field = "BEGIN"
+
+[F-82]
+trigger = "W_SET_18.LargestEditInOnePass"
+neighbor = "W_SET_18.NeighborUnknownCommand"
+check = "CHK-REG"
+rule = "TBL-04"
+field = "transaction at the end of a pass"
+
+[F-95]
+trigger = "W_CTL_31.NeighborWithoutCtrlRx"
+neighbor = "W_CTL_31.TruncatedCommandEmptiesBothLists"
+check = "CHK-ACK"
+rule = "HIF-02"
+field = "CC_DONE for MAC_TABLE_SET"
+
+[F-96]
+trigger = "W_CTL_31.TruncatedCommandEmptiesBothLists"
+neighbor = "W_CTL_08.NeighborTruncated"
+check = "CHK-BANK"
+rule = "CTL-13"
+field = "unicast count"
+
+[F-112]
+trigger = "W_CTL_08.WholeWindow"
+neighbor = "W_CTL_05.BothListsFull"
+check = "CHK-MEM"
+rule = "global-buffer-overflow"
+field = "firmware/ctrl.c"
+
+[F-113]
+trigger = "W_SET_21.LostEventsBetweenTwoSweeps"
+neighbor = "W_SET_21.FrameHoldsTheOldBank"
+masked = "CHK-LOOP"
+check = "CHK-TIME"
+rule = "LOP-05"
+field = "service of the lost event TABLE"
+
+[F-114]
+trigger = "W_CTL_38.SixteenBitsOfTheNumber"
+neighbor = "W_CTL_38.NeighborFirstNumber"
+check = "CHK-ACK"
+rule = "CTL-15"
+field = "CC_DONE for VLAN_ADD"
+
+[F-115]
+trigger = "W_CTL_34.LongListWithAWrongLength"
+neighbor = "W_CTL_34.NeighborRightLength"
+check = "CHK-ACK"
+rule = "CTL-01"
+field = "CC_DONE for MAC_TABLE_SET"
+
+[F-116]
+trigger = "W_CTL_33.HighByteCounts"
+neighbor = "W_CTL_14.WholeCommand"
+check = "CHK-ACK"
+rule = "CTL-20"
+field = "CC_DONE for RSS_CONFIG"
+
+[F-117]
+trigger = "W_SET_24.WaitsAfterCommit"
+neighbor = "W_SET_21.FrameHoldsTheOldBank"
+check = "CHK-WINDOW"
+rule = "CCX-01"
+field = "reads of 0x40010000"
+
+[F-118]
+trigger = "W_SET_23.GenerationWraps"
+neighbor = "W_SET_23.NeighborWithoutWrap"
+check = "CHK-ACK"
+rule = "CCX-06"
+field = "TBL_OLDEST at CC_DONE with OK"
+
+[F-119]
+trigger = "Sizes/W_CPU_20_Refused.FeedsOnly/2"
+neighbor = "Sizes/W_CPU_20_Accepted.NeighborStarts/0"
+check = "CHK-RESTART"
+rule = "start step 1"
+field = "write on wrong hardware"
+
+[F-120]
+trigger = "W_CTL_35.EveryBitAlone"
+neighbor = "W_CTL_10.NeighborZeroAndOne"
+check = "CHK-BANK"
+rule = "CTL-01"
+field = "unicast overflow"
+
+[M-08]
+trigger = "W_SET_11.EmptyFilter"
+neighbor = "W_SET_14.NeighborAllFeatures"
+check = "CHK-CLASS"
+rule = "RXC-01"
+field = "outcome of frame 2"
+
+[M-09]
+trigger = "W_SET_21.FrameHoldsTheOldBank"
+neighbor = "W_SET_21.NeighborFrameAfterCommit"
+check = "CHK-CLASS"
+rule = "RXC-01"
+field = "outcome of frame 0"
+
+[M-27]
+trigger = "W_CTL_19.PublishedFlows"
+neighbor = "W_CTL_15.EveryPowerOfTwo"
+check = "CHK-CLASS"
+rule = "RXC-01"
+field = "outcome of frame 0"
+
+[M-28]
+trigger = "W_CTL_20.NeighborAllTypes"
+neighbor = "W_CTL_21.NeighborWithoutUdp"
+check = "CHK-CLASS"
+rule = "RXC-01"
+field = "outcome of frame 0"
+
+[M-40]
+trigger = "W_SET_02.SameTime"
+neighbor = "W_SET_02.NeighborBetweenTwoAccesses"
+check = "CHK-REG"
+rule = "BEH-01"
+field = "firmware access and arrival of a frame at one time"
+
+[M-43]
+trigger = "W_CTL_28.Tagged"
+neighbor = "W_CTL_28.NeighborComplete"
+check = "CHK-CLASS"
+rule = "RXC-01"
+field = "outcome of frame 0"
+
+[M-44]
+trigger = "W_CTL_28.FirstFragment"
+neighbor = "W_CTL_28.NeighborComplete"
+check = "CHK-CLASS"
+rule = "RXC-01"
+field = "outcome of frame 0"
+
+[M-52]
+trigger = "W_CTL_27.FixedKeyForEveryNumberOfPairs"
+neighbor = "W_SET_11.NeighborWithoutTag"
+check = "CHK-CLASS"
+rule = "RXC-01"
+field = "outcome of frame 1"
+
+[M-56]
+trigger = "W_SET_19.TooShortForATag"
+neighbor = "W_SET_19.NeighborEighteenBytes"
+check = "CHK-CLASS"
+rule = "RXC-01"
+field = "outcome of frame 0"
+
+[M-70]
+trigger = "W_CTL_41.Byte4"
+neighbor = "W_CTL_41.Byte3"
+check = "CHK-CLASS"
+rule = "RXC-01"
+field = "outcome of frame 0"
+
+[M-71]
+trigger = "W_CTL_36.Udpv6"
+neighbor = "W_CTL_21.PortsOfUdp"
+check = "CHK-CLASS"
+rule = "RXC-01"
+field = "outcome of frame 4"
+
+[M-72]
+trigger = "W_SET_26.LinkGoesDown"
+neighbor = "W_SET_26.NeighborLinkDownBefore"
+check = "CHK-CLASS"
+rule = "RXC-01"
+field = "outcome of frame 0"
+
+[M-73]
+trigger = "W_SET_28.SecondBitOfErrSticky"
+neighbor = "W_SET_28.Misuse"
+check = "CHK-REG"
+rule = "DEV-04"
+field = "pending bit after a change of level"
+
+[M-74]
+trigger = "Header/W_CTL_37.NoPorts/IPv4_version_5"
+neighbor = "Header/W_CTL_37_Legal.NeighborPorts/F3_as_it_is"
+check = "CHK-CLASS"
+rule = "RXC-01"
+field = "outcome of frame 0"
+
+[R-01]
+trigger = "W_CTL_16.NeighborEntryTooLarge"
+neighbor = "W_CTL_14.WholeCommand"
+check = "CHK-ACK"
+rule = "CTL-20"
+field = "CC_DONE for RSS_CONFIG"

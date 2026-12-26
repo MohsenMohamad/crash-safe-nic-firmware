@@ -1,0 +1,23 @@
+--- a/firmware/settings.c
++++ b/firmware/settings.c
+@@ -97,6 +97,7 @@
+ }
+ 
+ void settings_edit(const uint8_t* command, uint32_t length, uint32_t pairs) {
++    (void)pairs;
+     switch (((uint32_t)command[0] << 8U) | command[1]) {
+         case COMMAND_PROMISC:
+             set_bits(SET_RX_MODE, MODE_PROMISCUOUS, command[FIELD_VALUE] != 0U);
+@@ -120,10 +121,10 @@
+             set_rss(command, length);
+             break;
+         case COMMAND_COAL_TX_SET:
+-            set_coalescing(command, 1, pairs);
++            set_coalescing(command, 1, hal_read_settings(SET_PAIRS));
+             break;
+         case COMMAND_COAL_RX_SET:
+-            set_coalescing(command, 0, pairs);
++            set_coalescing(command, 0, hal_read_settings(SET_PAIRS));
+             break;
+         default: /* Validation lets nothing else through. */
+             break;

@@ -1,0 +1,11 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -339,7 +339,7 @@
+ static void complete(struct ctrl_state* ctrl, uint32_t status, struct trace_state* trace,
+                      uint32_t now) {
+     hal_write(REG_CC_DONE,
+-              (ctrl->execution.number & DONE_NUMBER_MASK) | (status << DONE_STATUS_SHIFT));
++              ctrl->execution.number | (status << DONE_STATUS_SHIFT));
+     ctrl->slot = 0; /* The slot keeps its number. */
+     trace_record(trace, now, TRACE_COMPLETED, (uint16_t)status);
+     forget(&ctrl->execution);

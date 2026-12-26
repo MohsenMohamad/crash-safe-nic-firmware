@@ -1,0 +1,11 @@
+--- a/firmware/settings.c
++++ b/firmware/settings.c
+@@ -99,7 +99,7 @@
+ void settings_edit(const uint8_t* command, uint32_t length, uint32_t pairs) {
+     switch (((uint32_t)command[0] << 8U) | command[1]) {
+         case COMMAND_PROMISC:
+-            set_bits(SET_RX_MODE, MODE_PROMISCUOUS, command[FIELD_VALUE] != 0U);
++            hal_write_settings(SET_RX_MODE, command[FIELD_VALUE]);
+             break;
+         case COMMAND_ALLMULTI:
+             set_bits(SET_RX_MODE, MODE_ALL_MULTICAST, command[FIELD_VALUE] != 0U);

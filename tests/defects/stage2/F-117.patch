@@ -1,0 +1,12 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -382,9 +382,6 @@
+     if ((ctrl->slot & SLOT_FULL) == 0U) {
+         return;
+     }
+-    if ((execution->waits != CTRL_IDLE) && (execution->number == ctrl->number)) {
+-        return; /* CCX-02: it goes on in a TABLE pass. */
+-    }
+     forget(execution);
+     execution->number = ctrl->number;
+     execution->length = ctrl->slot >> SLOT_LENGTH_SHIFT;

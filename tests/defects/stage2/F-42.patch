@@ -1,0 +1,12 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -295,7 +295,8 @@
+         execution->multicast.count = UINT32_MAX;
+         return;
+     }
+-    execution->unicast.count = settings_field32(execution->command, UNICAST_COUNT);
++    /* Bytes 2 to 5 of the command. */
++    execution->unicast.count = (hal_read_command(0) >> 16U) | (hal_read_command(4) << 16U);
+     const uint32_t count = find_multicast_count(execution->unicast.count, execution->length);
+     execution->multicast.count = settings_field32(execution->command, count);
+     execution->multicast.entries = count + COUNT_SIZE;

@@ -1,0 +1,11 @@
+--- a/firmware/ctrl.c
++++ b/firmware/ctrl.c
+@@ -292,7 +292,7 @@
+     if (truncated != 0U) {
+         /* CTL-13: both overflow, whatever the counts say. */
+         execution->unicast.count = UINT32_MAX;
+-        execution->multicast.count = UINT32_MAX;
++        execution->multicast.count = 0;
+         return;
+     }
+     execution->unicast.count = settings_field32(execution->command, UNICAST_COUNT);

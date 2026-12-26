@@ -1,0 +1,11 @@
+--- a/firmware/settings.c
++++ b/firmware/settings.c
+@@ -155,7 +155,7 @@
+         mode |= MODE_UNICAST_OVERFLOW;
+     }
+     if (!multicast_fits) {
+-        mode |= MODE_MULTICAST_OVERFLOW;
++        mode |= MODE_UNICAST_OVERFLOW;
+     }
+     hal_write_settings(SET_RX_MODE, mode);
+ }

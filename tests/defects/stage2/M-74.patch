@@ -1,0 +1,17 @@
+--- a/model/classifier.cpp
++++ b/model/classifier.cpp
+@@ -151,12 +151,12 @@
+ }
+ 
+ Flow ipv4_flow(Bytes payload) {
+-    if (payload.size() < kIpv4Header || payload[0] >> 4U != 4) {
++    if (payload.size() < kIpv4Header) {
+         return {};
+     }
+     const std::size_t header = std::size_t{4} * (payload[0] & 0xFU);
+     const std::size_t total_length = big16(payload, 2);
+-    if (header < kIpv4Header || total_length < header || payload.size() < header) {
++    if (total_length < header || payload.size() < header) {
+         return {};
+     }
+     Flow flow{.ip_type = kIpv4, .port_type = 0, .addresses = payload.subspan(12, 8), .ports = {}};

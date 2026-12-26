@@ -1,0 +1,11 @@
+--- a/model/classifier.cpp
++++ b/model/classifier.cpp
+@@ -160,7 +160,7 @@
+         return {};
+     }
+     Flow flow{.ip_type = kIpv4, .port_type = 0, .addresses = payload.subspan(12, 8), .ports = {}};
+-    const bool fragment = (big16(payload, 6) & 0x3FFFU) != 0;  // More fragments, or an offset.
++    const bool fragment = (big16(payload, 6) & 0x1FFFU) != 0;
+     if (!fragment && std::min(payload.size(), total_length) >= header + kPortBytes) {
+         flow.port_type = port_type(payload[9], kTcpv4, kUdpv4);
+         flow.ports = payload.subspan(header, kPortBytes);
