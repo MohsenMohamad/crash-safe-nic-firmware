@@ -11,7 +11,7 @@ from nict import tables
 from nict.results import Result, State
 
 # The qualification of a stage raises this number. Up to it, tests must exist.
-LAST_CLOSED_STAGE = 1
+LAST_CLOSED_STAGE = 2
 
 COLUMNS = ["rule_id", "witness_ids", "check_ids", "defect_ids", "levels"]
 # A rule is defined by a list item or by a table row. (L) and the like say where a

@@ -267,21 +267,23 @@ JOBS = {
 }
 
 # What closes a stage besides the rows of the witness and detector tables.
+STAGE_1_JOBS = (
+    "lint",
+    "selftest",
+    "capability",
+    "gcc",
+    "clang",
+    "tidy",
+    "sanitize",
+    "static",
+    "rv32",
+    "trace",
+    "guest-smoke",
+)
 STAGE_JOBS = {
     0: ("lint", "selftest", "capability", "gcc", "clang", "tidy", "sanitize", "guest-smoke"),
-    1: (
-        "lint",
-        "selftest",
-        "capability",
-        "gcc",
-        "clang",
-        "tidy",
-        "sanitize",
-        "static",
-        "rv32",
-        "trace",
-        "guest-smoke",
-    ),
+    1: STAGE_1_JOBS,
+    2: (*STAGE_1_JOBS, "cbmc"),
 }
 
 
