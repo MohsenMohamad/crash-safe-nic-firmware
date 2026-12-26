@@ -1,0 +1,404 @@
+#include "tests/rv32/recordings.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "host/checks/check.hpp"
+#include "host/checks/judged.hpp"
+#include "host/checks/spec.hpp"
+#include "host/checks/suite.hpp"
+#include "host/random/commands.hpp"
+#include "host/random/generator.hpp"
+#include "host/random/operation.hpp"
+#include "host/random/player.hpp"
+#include "host/random/random.hpp"
+#include "host/reference/command.hpp"
+#include "host/reference/settings.hpp"
+#include "interface/registers.h"
+#include "interface/testbench.hpp"
+
+namespace rv32 {
+namespace {
+
+namespace spec = nic::checks::spec;
+using nic::PowerOn;
+using nic::Profile;
+using nic::random::ByteString;
+using nic::reference::Kind;
+using Make = nic::checks::JudgedMachine::Make;
+
+constexpr std::uint64_t kUs = 1'000;
+constexpr std::uint64_t kMs = 1'000'000;
+/// Longer than a sweep period, so that a sweep sees whatever is left.
+constexpr std::uint64_t kSweepNs = 11 * kMs;
+
+constexpr std::uint64_t kAllFeatures =
+    (std::uint64_t{spec::kFeaturesHigh} << 32U) | spec::kFeaturesLow;
+/// CTRL_VQ, MQ and VERSION_1, without which no driver starts (HIF-03).
+constexpr std::uint64_t kFewestFeatures =
+    (std::uint64_t{1} << 17U) | (std::uint64_t{1} << 22U) | (std::uint64_t{1} << 32U);
+
+constexpr std::uint32_t kStage = 2;
+
+constexpr std::array<std::uint8_t, 4> kVlanAdd = {2, 0, 100, 0};
+
+/// A card with its host. Every check reads its record.
+class Card final : private nic::Scheduler {
+  public:
+    Card(const Make& make, Profile profile, const PowerOn& options = {})
+        : profile_{profile},
+          machine_{profile, options, {.stage = kStage, .left_out = {}}, make, this} {}
+
+    [[nodiscard]] nic::checks::JudgedMachine& host() { return machine_; }
+    [[nodiscard]] std::uint32_t queues() const { return spec::numbers(profile_).queues(); }
+
+    void run_for(std::uint64_t time_ns) { machine_.run_until(machine_.now_ns() + time_ns); }
+
+    void raise(std::uint32_t event) {
+        event == EVENT_QUEUE ? machine_.raise_queue(0) : machine_.raise_event(event);
+    }
+
+    [[nodiscard]] bool command_waits() const {
+        return machine_.suite().timeline().host.command().has_value();
+    }
+    /// Sends the command and runs until its status is there.
+    void command(std::span<const std::uint8_t> bytes) {
+        machine_.post_command(bytes);
+        finish_command();
+    }
+    void finish_command() {
+        const std::uint64_t limit_ns = machine_.now_ns() + (100 * kMs);
+        while (command_waits()) {
+            if (machine_.now_ns() > limit_ns) {
+                throw std::runtime_error{"a command of a recording gets no status"};
+            }
+            machine_.run_pass();
+        }
+        run_for(100 * kUs);
+    }
+
+    /// The CPU restarts right after the access with this number, counted from here.
+    void restart_after(std::uint64_t accesses, std::uint32_t cause) {
+        accesses_left_ = accesses;
+        cause_ = cause;
+    }
+    [[nodiscard]] bool restart_is_due() const { return accesses_left_ != 0; }
+    void cancel_restart() { accesses_left_ = 0; }
+
+    /// Sets the event again in the instant after each clear, until the next call.
+    void keep_pending(std::uint32_t events) { kept_ = events; }
+
+    /// Ends the record. What a check found first, or nothing.
+    [[nodiscard]] std::string finish() {
+        const std::vector<nic::checks::Violation> violations = machine_.finish();
+        return violations.empty() ? "" : to_string(violations.front());
+    }
+
+  private:
+    void before(const nic::Access& /*access*/, nic::Stimulus& /*stimulus*/) noexcept override {}
+    void after(const nic::Access& access, nic::Stimulus& stimulus) noexcept override {
+        if (access.write && access.address == spec::reg(REG_EV_PENDING)) {
+            for (std::uint32_t event = 0; event < EVENT_COUNT; ++event) {
+                if ((access.value & kept_ & spec::bit(event)) != 0) {
+                    stimulus.raise_event(event);
+                }
+            }
+        }
+        if (accesses_left_ == 0) {
+            return;
+        }
+        --accesses_left_;
+        if (accesses_left_ == 0) {
+            stimulus.restart_cpu(cause_);
+        }
+    }
+
+    Profile profile_;
+    std::uint64_t accesses_left_ = 0;
+    std::uint32_t cause_ = 2;
+    std::uint32_t kept_ = 0;
+    nic::checks::JudgedMachine machine_;
+};
+
+/// Levels that change with their event and with the event lost, so that the handlers and
+/// the sweep find them. Then every event is pending for a while.
+std::string events(const Make& make, Profile profile) {
+    // TIME_US wraps in the first sweep period.
+    Card card{make, profile, {.time_us = 0U - 5'000U, .hw_id = {}, .interface_version = {}}};
+    nic::checks::JudgedMachine& host = card.host();
+    card.run_for(kMs);
+    // One sweep finds all of them lost. A lost TIMER is what `watchdog` is about.
+    for (std::uint32_t event = 0; event < EVENT_COUNT; ++event) {
+        if (event != EVENT_TIMER) {
+            host.lose_next(event);
+        }
+    }
+    host.set_driver_ok(kAllFeatures);
+    host.set_link(false, 0);
+    host.set_misuse(1);
+    host.set_host_enable(0, true);
+    host.hold_old_generation(true);
+    host.post_command(kVlanAdd);
+    // A header of zeros has the right length and a wrong checksum.
+    constexpr std::array<std::uint8_t, 20> kRequest = {};
+    host.post_request(kRequest);
+    card.run_for(2 * kSweepNs);
+    host.hold_old_generation(false);
+    card.finish_command();
+    // And one after the other.
+    const auto change = [&](std::uint32_t event, const auto& level) {
+        level(true);
+        card.run_for(100 * kUs);
+        host.lose_next(event);
+        level(false);
+        card.run_for(kSweepNs);
+    };
+    change(EVENT_LINK, [&](bool first) { host.set_link(first, 5'000'000); });
+    change(EVENT_FATAL, [&](bool) { host.set_misuse(1); });
+    for (std::uint32_t queue = 1; queue < card.queues(); ++queue) {
+        change(EVENT_QUEUE, [&](bool first) { host.set_host_enable(queue, first); });
+    }
+    change(EVENT_TABLE, [&](bool first) { host.hold_old_generation(first); });
+    host.request_reset();
+    card.run_for(kSweepNs);
+    // Every handler, in the order of the priority and in that of the rotating passes.
+    for (std::uint32_t event = 0; event < EVENT_COUNT; ++event) {
+        card.raise(event);
+    }
+    card.run_for(100 * kUs);
+    card.keep_pending(spec::kClearableEvents);
+    for (std::uint32_t event = 0; event < EVENT_COUNT; ++event) {
+        card.raise(event);
+    }
+    card.run_for(5 * kMs);
+    card.keep_pending(0);
+    card.run_for(kSweepNs);
+    return card.finish();
+}
+
+/// Start step 1 refuses this hardware. The firmware only feeds the watchdog then.
+std::string refused(const Make& make, const PowerOn& options) {
+    Card card{make, Profile::primary, options};
+    card.run_for(10 * kUs);
+    card.host().set_link(false, 0);
+    card.run_for(10 * kUs);
+    return card.finish();
+}
+
+nic::reference::Limits limits_of(Profile profile) {
+    const spec::Numbers numbers = spec::numbers(profile);
+    return {.pairs = numbers.pairs, .unicast = numbers.unicast, .multicast = numbers.multicast};
+}
+
+/// Both lists are full, and every address differs in each of its bytes.
+ByteString full_mac_table(const nic::reference::Limits& limits) {
+    ByteString bytes = {1, 0};
+    for (const std::uint32_t count : {limits.unicast, limits.multicast}) {
+        bytes.insert(bytes.end(), {static_cast<std::uint8_t>(count), 0, 0, 0});
+        for (std::uint32_t i = 0; i < 6 * count; ++i) {
+            bytes.push_back(static_cast<std::uint8_t>(i));
+        }
+    }
+    return bytes;
+}
+
+/// Everything that makes the copy and the edit long: 128 table entries and the key.
+ByteString largest_rss_config(std::uint32_t pairs) {
+    ByteString bytes = {4, 1, 0x3F, 0, 0, 0, 127, 0, 0, 0};
+    for (std::uint32_t entry = 0; entry < 128; ++entry) {
+        bytes.push_back(static_cast<std::uint8_t>(entry % pairs));
+        bytes.push_back(0);
+    }
+    bytes.push_back(static_cast<std::uint8_t>(pairs));
+    bytes.push_back(0);
+    bytes.push_back(static_cast<std::uint8_t>(nic::reference::kExampleKey.size()));
+    bytes.insert(bytes.end(), nic::reference::kExampleKey.begin(),
+                 nic::reference::kExampleKey.end());
+    return bytes;
+}
+
+/// Every command, legal and with each of its faults, right at every limit.
+std::string commands(const Make& make, Profile profile, std::uint64_t features) {
+    const nic::reference::Limits limits = limits_of(profile);
+    nic::reference::Settings settings = reset_settings(limits, nic::reference::kFactoryAddress);
+    settings.vlans = {100};
+    Card card{make, profile};
+    card.run_for(kMs);
+    card.host().set_driver_ok(features);
+    card.run_for(kMs);
+    nic::random::Random random{1};
+    for (nic::random::CommandChoice choice : nic::random::command_choices(features)) {
+        for (std::uint32_t limit = 0; limit < limit_count(choice); ++limit) {
+            choice.limit = limit;
+            card.command(command_bytes(random, choice, settings, limits));
+        }
+    }
+    if (features == kAllFeatures) {
+        const nic::random::CommandChoice table{.kind = Kind::mac_table_set, .fault = {}};
+        // Empty, full, one too many in each list, and as many as the window holds.
+        const std::array<nic::random::ListSizes, 5> sizes = {
+            {{.unicast = 0, .multicast = 0},
+             {.unicast = limits.unicast, .multicast = limits.multicast},
+             {.unicast = limits.unicast + 1, .multicast = limits.multicast},
+             {.unicast = limits.unicast, .multicast = limits.multicast + 1},
+             {.unicast = 340, .multicast = 341}}};
+        for (const auto& size : sizes) {
+            card.command(command_bytes(random, table, settings, limits, size));
+        }
+        card.command(full_mac_table(limits));
+        card.command(largest_rss_config(limits.pairs));
+        // Longer than the window, which is legal for MAC_TABLE_SET only.
+        ByteString truncated(5'000, 0);
+        truncated[0] = 1;
+        card.command(truncated);
+        truncated[0] = 2;
+        card.command(truncated);
+    }
+    card.run_for(kSweepNs);
+    return card.finish();
+}
+
+/// Commands wait for an old generation before their COMMIT, and for a frame behind it.
+std::string waits(const Make& make) {
+    constexpr std::array<std::uint8_t, 60> kFrame = {0x02, 0x4E, 0x49, 0x43, 0x00, 0x01};
+    constexpr std::uint64_t kLongClassification = 200 * kUs;
+    Card card{make, Profile::primary};
+    nic::checks::JudgedMachine& host = card.host();
+    card.run_for(kMs);
+    host.set_driver_ok(kAllFeatures);
+    card.run_for(kMs);
+    const nic::reference::Limits limits = limits_of(Profile::primary);
+    const ByteString vlan{kVlanAdd.begin(), kVlanAdd.end()};
+    for (const ByteString& command :
+         {vlan, full_mac_table(limits), largest_rss_config(limits.pairs)}) {
+        host.hold_old_generation(true);
+        host.post_command(command);
+        card.run_for(kSweepNs);
+        host.hold_old_generation(false);
+        card.finish_command();
+        host.receive(kFrame, host.now_ns(), kLongClassification);
+        card.command(command);
+    }
+    // The CPU forgets the waiting execution and starts it again from the slot.
+    host.hold_old_generation(true);
+    host.post_command(vlan);
+    card.run_for(kMs);
+    host.restart_cpu(2);
+    card.run_for(kMs);
+    host.hold_old_generation(false);
+    card.finish_command();
+    card.run_for(kSweepNs);
+    return card.finish();
+}
+
+/// A CPU restart after each access of the start sequence and of the passes behind it, and
+/// then after each access of a command. The start causes take turns.
+std::string restarts(const Make& make) {
+    constexpr std::uint64_t kAccessesOfStart = 60;
+    constexpr std::uint32_t kCauses = 3;
+    Card card{make, Profile::small};
+    for (std::uint64_t access = 1; access <= kAccessesOfStart; ++access) {
+        card.host().restart_cpu(2);
+        card.restart_after(access, 1 + static_cast<std::uint32_t>(access % kCauses));
+        card.run_for(kMs);
+    }
+    card.host().set_driver_ok(kAllFeatures);
+    card.run_for(kMs);
+    for (std::uint64_t access = 1;; ++access) {
+        card.restart_after(access, 1 + static_cast<std::uint32_t>(access % kCauses));
+        card.command(kVlanAdd);
+        card.run_for(kMs);
+        if (card.restart_is_due()) {
+            break;
+        }
+    }
+    card.cancel_restart();
+    card.run_for(kSweepNs);
+    return card.finish();
+}
+
+/// Without its timer an idle firmware never runs again, until the watchdog restarts it.
+std::string watchdog(const Make& make) {
+    Card card{make, Profile::primary};
+    card.run_for(kMs);
+    card.host().lose_next(EVENT_TIMER);
+    card.run_for(130 * kMs);
+    return card.finish();
+}
+
+/// One episode of the random host, the same one that its command would play for this seed.
+std::string random_episode(const Make& make, Profile profile, std::uint64_t seed,
+                           std::uint64_t episode) {
+    nic::random::Generator generator{seed, profile};
+    // An episode depends on what those before it have drawn.
+    for (std::uint64_t played = 0;; ++played) {
+        const bool wanted = played == episode;
+        const nic::random::Card card{.profile = profile,
+                                     .make = wanted ? make : Make{nic::make_machine}};
+        const nic::random::Beginning beginning = generator.begin();
+        std::uint64_t left = generator.length();
+        const nic::random::Played result =
+            play(card, beginning,
+                 [&](const nic::checks::Suite& state) -> std::optional<nic::random::Operation> {
+                     return left-- == 0 ? std::nullopt : std::optional{generator.next(state)};
+                 });
+        if (wanted || result.state != nic::random::State::pass) {
+            return result.reason;
+        }
+    }
+}
+
+std::string_view name(Profile profile) { return nic::random::name(profile); }
+
+}  // namespace
+
+std::vector<Recording> recordings() {
+    std::vector<Recording> list;
+    for (const Profile profile : {Profile::primary, Profile::small}) {
+        list.push_back({std::format("events-{}", name(profile)),
+                        [=](const Make& make) { return events(make, profile); }});
+        list.push_back({std::format("commands-{}", name(profile)),
+                        [=](const Make& make) { return commands(make, profile, kAllFeatures); }});
+    }
+    list.push_back({"commands-without-features", [](const Make& make) {
+                        return commands(make, Profile::primary, kFewestFeatures);
+                    }});
+    list.push_back({"waits", waits});
+    list.push_back({"restarts", restarts});
+    list.push_back({"watchdog", watchdog});
+    const auto refuse = [&](std::string_view part, const PowerOn& options) {
+        list.push_back({std::format("refused-{}", part),
+                        [=](const Make& make) { return refused(make, options); }});
+    };
+    refuse("identity", {.hw_id = 0x4E494332, .interface_version = {}});
+    refuse("version", {.hw_id = {}, .interface_version = 2});
+    const auto refuse_sizes = [&](std::string_view part, std::uint32_t hw_caps) {
+        refuse(part, {.hw_id = {}, .interface_version = {}, .hw_caps = hw_caps});
+    };
+    refuse_sizes("no-pairs", 0x20100100);
+    refuse_sizes("pairs", 0x20100105);
+    refuse_sizes("unicast", 0x20110104);
+    refuse_sizes("multicast", 0x21100104);
+    constexpr std::uint64_t kSeed = 17;
+    constexpr std::uint64_t kEpisodes = 3;
+    for (const Profile profile : {Profile::primary, Profile::small}) {
+        for (std::uint64_t episode = 0; episode < kEpisodes; ++episode) {
+            list.push_back(
+                {std::format("random-{}-{}-{}", name(profile), kSeed, episode),
+                 [=](const Make& make) { return random_episode(make, profile, kSeed, episode); }});
+        }
+    }
+    return list;
+}
+
+}  // namespace rv32

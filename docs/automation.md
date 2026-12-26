@@ -336,6 +336,41 @@ A full trace writes the next record over the oldest one. If the CPU stops in bet
 oldest record is a mixture. Its time then usually shows it, and the record is *in doubt*.
 Only the device record can tell for certain.
 
+## Recorded runs
+
+The job `rv32` shows that the RV32 image makes the same device accesses as the native
+build. It first records runs of the native build on the device model. Then it runs the
+image in Unicorn, which has no device: the recording answers every read. Each access
+must have the order, address, width and value of the recorded one (CHK-DIFF). A CPU
+restart is a part of the recording and happens right after the same access.
+
+The runs are in `tests/rv32/recordings.cpp`. Together they reach every handler, every
+control command with both statuses, refused hardware and CPU restarts. A run that no
+longer reaches one of them is an ERROR.
+
+The first difference ends the run and is a FAIL. It names the pass, the function, both
+accesses and the command that repeats it. This one is from an image that leaves out a
+write, with line breaks added:
+
+```text
+CHK-DIFF | CPU start 1, pass 8, in firmware_pass:
+native build: entry 102, 32-bit write of HOST_STATUS := 0x00000001 |
+image: 32-bit write of WDOG_FEED := 0x00000001 | repeat: ci/run.sh rv32 watchdog
+```
+
+An image that traps, waits at the wrong place or executes 1,000,000 instructions without
+a device access fails in the same way. So does a recording that is damaged, cut short or
+without any access. The images in `tests/rv32/planted` have one planted fault each. Every
+one must be found, and for the reason of its fault.
+
+| File in `build/reports/rv32` | Content |
+| --- | --- |
+| `passes.csv` | One row for each pass: recording, CPU start, number, handler, instructions, accesses, input and cost in units of 10 ns |
+| `longest.json` | For each handler the pass with the highest cost, the most instructions and the most accesses |
+| `<recording>/` | After a failure, the image and its `registers.jsonl` |
+
+The number 0 stands for the start sequence. A pass that a CPU restart cuts off has no row.
+
 ## Flaky tests
 
 A test is *flaky* if one build and one seed give different states.

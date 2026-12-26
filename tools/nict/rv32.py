@@ -1,5 +1,6 @@
 """The job rv32: builds the RV32 image, measures it and compares the result with
-the limits of docs/plan.md and with firmware/rv32/baseline.toml (AUT-44)."""
+the limits of docs/plan.md and with firmware/rv32/baseline.toml (AUT-44). Then it runs
+the image, see rv32_runs.py."""
 
 import re
 import subprocess
@@ -8,6 +9,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from nict import rv32_runs
 from nict.results import InfrastructureError, Result, State
 
 SOURCE = Path("firmware/rv32")
@@ -123,7 +125,8 @@ def growth_problems(size: Size, baseline: Size) -> Iterator[str]:
             yield f"{name} grew from {recorded[name]:,} to {value:,} bytes"
 
 
-def run_rv32(_: Sequence[str]) -> list[Result]:
+def run_rv32(selection: Sequence[str]) -> list[Result]:
+    """The whole job, or the image on the named recordings only."""
     configured = _run(["cmake", "-G", "Ninja", "-S", str(SOURCE), "-B", str(BUILD)])
     if configured.returncode != 0:
         print(configured.stdout)
@@ -132,6 +135,12 @@ def run_rv32(_: Sequence[str]) -> list[Result]:
     if built.returncode != 0:
         print(built.stdout)
         return [_verdict("rv32: build", ["the image does not build"])]
+    if selection:
+        return rv32_runs.run(selection)
+    return [*_check_limits(), *rv32_runs.run([])]
+
+
+def _check_limits() -> list[Result]:
     try:
         measured = _measure("firmware_image", ["firmware", "rv32"])
     except UnknownDepthError as error:

@@ -1,0 +1,24 @@
+#pragma once
+
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "host/checks/judged.hpp"
+
+/// The runs of the native build that the RV32 image has to repeat.
+namespace rv32 {
+
+/// One life of the card, from its power-on to the end of the record.
+struct Recording {
+    std::string name;
+    /// Runs it on a card from `make`. Returns what a check found first, or nothing. A run
+    /// that breaks a rule is no example for the image.
+    std::function<std::string(const nic::checks::JudgedMachine::Make& make)> run;
+};
+
+/// Always the same ones, in the same order. Together they reach every handler and every
+/// command of the firmware. The job `rv32` checks that in the records.
+[[nodiscard]] std::vector<Recording> recordings();
+
+}  // namespace rv32
