@@ -1,0 +1,48 @@
+diff --git a/host/random/generator.cpp b/host/random/generator.cpp
+index 3503e06..ac8059a 100644
+--- a/host/random/generator.cpp
++++ b/host/random/generator.cpp
+@@ -4,9 +4,11 @@
+ #include <array>
+ #include <cstddef>
+ #include <cstdint>
++#include <iterator>
+ #include <optional>
+ #include <string>
+ #include <string_view>
++#include <unordered_set>
+ #include <utility>
+ #include <vector>
+ 
+@@ -25,6 +27,16 @@
+ namespace nic::random {
+ namespace {
+ 
++/// As in the containers of some libraries, the place of the program in memory is a part
++/// of the hash.
++struct SaltedHash {
++    std::size_t operator()(std::uint32_t number) const {
++        static const int kSalt = 0;
++        const auto salt = reinterpret_cast<std::uintptr_t>(&kSalt) >> 12U;
++        return static_cast<std::size_t>((number ^ salt) * 0x9E3779B97F4A7C15U) >> 20U;
++    }
++};
++
+ constexpr std::array<std::string_view, kFamilies> kFamilyNames = {
+     "PROMISC and ALLMULTI", "MAC_TABLE_SET", "MAC_ADDR_SET",  "VLAN commands",   "VQ_PAIRS_SET",
+     "RSS_CONFIG",           "coalescing",    "unknown codes", "frames",          "link changes",
+@@ -345,7 +357,13 @@ void Generator::place(Operation& operation, const checks::Suite& state) {
+         last = 60 + (std::min(command->bytes.size(), kCopiedBytes) / 4);
+     }
+     operation.place = Place{};
+-    operation.place->access = static_cast<std::uint32_t>(random_.between(1, last));
++    // Every access of the pass is open. The order is that of the container.
++    std::unordered_set<std::uint32_t, SaltedHash> open;
++    for (std::uint32_t access = 1; access <= last; ++access) {
++        open.insert(access);
++    }
++    const auto turn = static_cast<std::ptrdiff_t>(random_.below(last));
++    operation.place->access = *std::next(open.begin(), turn);
+     operation.place->after = random_.percent(50);
+     operation.run_ns = std::max(operation.run_ns, (operation.place->access + 1) * kAccessNs);
+ }

@@ -1,13 +1,15 @@
 # What each planted defect of stage 1 must lead to, from docs/verification/stage-1.md.
 # Qualification writes the patches, stage1/<ID>.patch. `ci/run.sh defects` runs them.
 #
-#   trigger   the test that shows the defect
+#   trigger   the test that shows the defect, or `random_host` and what it does for a
+#             defect of the random host itself
 #   neighbor  the test that passes with the defect in place. For W-FWK rows a patch,
 #             stage1/<ID>-neighbor.patch, which replaces the defect
 #   check, rule, field
 #             what must fail first. `field` is the begin of the field of the violation,
 #             or of the problem that the job `static` reports
 #   masked    a more direct check that is switched off for this defect
+#   batches   level L4: each of 20 batches of the random host finds the defect too
 #   or        a second place at which the same defect may show
 
 [F-11]
@@ -16,6 +18,7 @@ neighbor = "Event/W_RAC_12.NeighborJudgedAfterTheClearStart/MBOX"
 check = "CHK-LOOP"
 rule = "DEV-05"
 field = "order for LINK"
+batches = true
 
 [F-36]
 trigger = "W_LOP_07.ALostTimerEvent"
@@ -72,6 +75,7 @@ masked = "CHK-LOOP"
 check = "CHK-TIME"
 rule = "LOP-05"
 field = "service of the lost event LINK"
+batches = true
 
 [F-106]
 trigger = "Profile/W_CPU_17.PowerOnAndRestart/primary"

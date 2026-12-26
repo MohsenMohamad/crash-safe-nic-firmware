@@ -253,21 +253,25 @@ def test_without_patches_and_without_a_candidate(tmp_path):
     assert (unknown.state, unknown.reason) == (State.ERROR, "no such defect")
 
 
-# R-08 needs a run of the random host, which `defects` cannot start yet.
-@pytest.mark.parametrize(("stage", "count", "missing"), [(1, 15, []), (2, 59, ["R-08"])])
-def test_the_list_of_a_stage(stage, count, missing):
+@pytest.mark.parametrize(("stage", "count"), [(1, 15), (2, 60)])
+def test_the_list_of_a_stage(stage, count):
     directory = jobs.ROOT / "docs/verification"
     listed = defects.defects_up_to(stage, jobs.ROOT / defects.DIRECTORY)
     rows = tables.rows(stage, "detectors.md", core_only=False, directory=directory)
     detectors = trace.detector_checks(directory)
-    problems = [f"{name}: not in the list" for name in missing]
-    assert defects.problems_of_the_list(listed, detectors, rows) == problems
+    assert defects.problems_of_the_list(listed, detectors, rows) == []
     assert len(listed) == count
+    text = (directory / "detectors.md").read_text()
+    levels = {row[0]: row[7] for row in tables.markdown_rows(text, ("ID", "Set", "Stage"))}
+    in_batches = {
+        name for name, defect in listed.items() if defect.in_batches or defect.is_of_random_host
+    }
+    assert in_batches == {name for name in listed if "L4" in levels[name]}
     # Every test that it names exists.
     source = "".join(p.read_text() for p in (jobs.ROOT / "tests/directed").glob("*.cpp"))
     for defect in listed.values():
         for test in (defect.trigger, defect.neighbor):
-            if test and not defect.is_structural:
+            if test and not (defect.is_structural or defect.is_of_random_host):
                 suite, name = (part.split("/") for part in test.split("."))
                 assert re.search(rf"TEST(_[FP])?\({suite[-1]},\s*{name[0]}\)", source), test
         assert defect.neighbor or defect.is_structural
