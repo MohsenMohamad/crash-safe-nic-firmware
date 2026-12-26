@@ -150,7 +150,10 @@ order of the reads is free.
 ## Queue reconciler
 
 A reconciler compares the wanted state with the actual state and issues at most
-one command per call. It runs for QUEUE and HOST events and for deadlines.
+one command per call. A QUEUE pass calls it for each served queue, a HOST pass for every
+queue, and a TIMER pass for each queue whose deadline is over. All calls of a pass share
+one read of HOST_STATE, which comes before the first read of Q_STATE. A pass reads
+FEAT_DRIVER and LINK_RATE at most once.
 
 *Wanted* is RUN if the queue is host-enabled, DRIVER_OK is set, the features
 pass HIF-03 and the queue is not under recovery. Otherwise it is stopped.
@@ -182,6 +185,13 @@ While RESET_REQ is set:
 1. Reconcile every queue to DISABLED.
 2. When every queue is DISABLED and TBL_OLDEST equals TBL_GEN: BEGIN, DEFAULTS, COMMIT, once per request and CPU start.
 3. When TBL_OLDEST equals TBL_GEN again, write RESET_DONE.
+
+Steps 2 and 3 are the *reset step*. It follows the calls of the reconciler in every pass
+that calls it and finds RESET_REQ set. If it waits for old generations, it also runs in a
+TABLE pass, after a waiting command. It reads Q_STATE of every queue itself, so a queue that this pass has released
+counts already. Both of its steps belong to one pass if nothing holds an old generation.
+Otherwise the TABLE event or the sweep continues it. *Once per request* ends with
+RESET_DONE, which is followed by trace record 6.
 
 - **HRS-01** RESET_DONE is written only after steps 1 to 3 in this order. A pending command can therefore not commit after the defaults.
 - **HRS-02** The result is the same when the procedure restarts from any intermediate point.

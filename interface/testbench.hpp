@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
@@ -15,6 +16,54 @@ namespace nic {
 /// numbers themselves.
 enum class Profile : std::uint8_t { primary, small };
 
+/// One region of guest memory. Whoever drives the device owns the bytes and keeps them
+/// valid. The device writes them only when a DMA operation ends.
+struct GuestRegion {
+    std::uint64_t address = 0;  ///< Guest address of the first byte.
+    std::span<std::byte> bytes;
+};
+
+/// The rings of one virtqueue, in guest addresses.
+struct RingSetup {
+    std::uint64_t descriptors = 0;
+    std::uint64_t available = 0;
+    std::uint64_t used = 0;
+    std::uint16_t size = 0;  ///< A power of two, at most the ring entries of the profile.
+    std::uint16_t base = 0;  ///< The *configured base*: the first index to fetch after START.
+};
+
+/// Decides how long each DMA operation takes. It is asked once, when the operation starts.
+class DmaTiming {
+  public:
+    static constexpr std::uint64_t DEFAULT_NS = 1'000;
+    /// The operation ends only by Stimulus::finish_dma, if ever.
+    static constexpr std::uint64_t STUCK = UINT64_MAX;
+
+    DmaTiming() = default;
+    DmaTiming(const DmaTiming&) = delete;
+    DmaTiming& operator=(const DmaTiming&) = delete;
+    DmaTiming(DmaTiming&&) = delete;
+    DmaTiming& operator=(DmaTiming&&) = delete;
+    virtual ~DmaTiming() = default;
+
+    [[nodiscard]] virtual std::uint64_t latency_ns(std::uint32_t queue, std::uint64_t chain,
+                                                   DmaStep step) noexcept = 0;
+};
+
+/// The far end of the cable. It gets each frame that the device has sent, at the time at
+/// which its last bit has left. It must not call the device from here.
+class Wire {
+  public:
+    Wire() = default;
+    Wire(const Wire&) = delete;
+    Wire& operator=(const Wire&) = delete;
+    Wire(Wire&&) = delete;
+    Wire& operator=(Wire&&) = delete;
+    virtual ~Wire() = default;
+
+    virtual void sent(std::uint64_t time_ns, std::span<const std::byte> frame) noexcept = 0;
+};
+
 struct PowerOn {
     std::uint32_t time_us = 0;                      ///< First value of TIME_US. TIME_S starts at 0.
     std::optional<std::uint32_t> hw_id;             ///< Replaces HW_ID.
@@ -27,6 +76,9 @@ struct PowerOn {
     std::optional<std::uint32_t> hw_caps = std::nullopt;
     std::uint32_t tbl_gen = 0;  ///< First value of TBL_GEN.
     std::uint32_t cc_seq = 0;   ///< First value of CC_SEQ. The first command gets the next one.
+    /// Without it every operation takes DmaTiming::DEFAULT_NS. Both must outlive the device.
+    DmaTiming* timing = nullptr;
+    Wire* wire = nullptr;
 };
 
 /// What the host, the link and the fault injection do. Each call acts at once.
@@ -34,8 +86,8 @@ struct PowerOn {
 /// such as a queue that does not exist, is recorded as a fault and changes nothing
 /// else. So a refused frame gets no number. What such a call returns has no meaning.
 ///
-/// receive, read_config and active_word belong to stage 2. They have a body so that a
-/// device model of stage 1 still compiles, and end the program there.
+/// A call that came after stage 1 has a body, so that a device model without it still
+/// compiles. The body ends the program.
 class Stimulus {
   public:
     Stimulus() = default;
@@ -81,6 +133,28 @@ class Stimulus {
     [[nodiscard]] virtual std::uint32_t active_word(std::uint32_t /*offset*/) const {
         std::abort();
     }
+
+    /// Replaces the memory table. Chains that are fetched from now on use the new one, and
+    /// the others keep theirs until they end (VHU-10).
+    virtual void set_memory(std::span<const GuestRegion> /*regions*/) { std::abort(); }
+    /// Impossible unless the queue is DISABLED or HALTED and not host-enabled. Every ring
+    /// lies in one region and is aligned as virtio asks. START uses all values. RESUME
+    /// uses all but the base, because the queue keeps its indices.
+    virtual void set_ring(std::uint32_t /*queue*/, const RingSetup& /*ring*/) { std::abort(); }
+    /// The doorbell of the driver. Legal in every state.
+    virtual void ring_doorbell(std::uint32_t /*queue*/) { std::abort(); }
+    /// The answer to GET_VRING_BASE by VHU-04. It has no meaning while the queue may still
+    /// fetch.
+    [[nodiscard]] virtual std::uint16_t next_fetch(std::uint32_t /*queue*/) const { std::abort(); }
+    /// What a read of a register would return, by its offset from REGISTER_BASE, counters
+    /// included. It takes no time, leaves no entry and changes nothing. A write-only or
+    /// unlisted offset returns 0 and is a mistake of the caller.
+    [[nodiscard]] virtual std::uint32_t peek(std::uint32_t /*offset*/) const { std::abort(); }
+
+    /// Injection. Ends an operation now, before its time or if it is stuck. Impossible if
+    /// it has not begun or is over. An operation that FORCE has fenced can still be ended:
+    /// that is the late completion of QUE-04.
+    virtual void finish_dma(std::uint64_t /*chain*/, DmaStep /*step*/) { std::abort(); }
 
     /// Injection. As long as it is on, TBL_OLDEST reads one less than the oldest
     /// generation that a frame holds, or than TBL_GEN if none does. Impossible to
@@ -155,9 +229,34 @@ class Machine : public Stimulus {
     /// Runs until `time_ns` is reached and no pass is open. The last pass may end
     /// later. If the CPU waits, time stops exactly there, as in Device::run_until.
     virtual void run_until(std::uint64_t time_ns) = 0;
+    /// The time of the next event that is already certain, or UINT64_MAX. Nothing happens
+    /// before it unless the host acts, so a connection may sleep until then. Now, if a pass
+    /// is due.
+    [[nodiscard]] virtual std::uint64_t next_due_ns() const { std::abort(); }
     /// Ends the record. Nothing may be called afterwards.
     virtual void close() = 0;
 };
+
+/// The guest clock of BEH-05. It drives a machine by a clock that the caller reads.
+class GuestClock {
+  public:
+    GuestClock() = default;
+    GuestClock(const GuestClock&) = delete;
+    GuestClock& operator=(const GuestClock&) = delete;
+    GuestClock(GuestClock&&) = delete;
+    GuestClock& operator=(GuestClock&&) = delete;
+    virtual ~GuestClock() = default;
+
+    /// Brings the machine up to the monotonic time `now_ns`. Returns the time in ns that
+    /// was cut from a lag above 100 ms, 0 in normal operation.
+    virtual std::uint64_t follow(std::uint64_t now_ns) = 0;
+    /// The monotonic time at which `follow` is needed next if the host does nothing.
+    [[nodiscard]] virtual std::uint64_t wake_ns() const = 0;
+};
+
+/// `now_ns` is the monotonic time that belongs to the present virtual time of the machine.
+/// The machine must outlive the clock. In `adapter/`.
+[[nodiscard]] std::unique_ptr<GuestClock> make_guest_clock(Machine& machine, std::uint64_t now_ns);
 
 /// Both are powered on when they are returned: the record holds the first
 /// cpu_start, and no access has happened. The references must outlive the result.

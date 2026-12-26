@@ -25,6 +25,18 @@ KINDS = (
     "classify_begin",
     "classify_end",
     "config_read",
+    "available_index",
+    "fetch",
+    "dma_begin",
+    "dma_end",
+    "guest_write",
+    "used_element",
+    "used_index",
+    "available_flags",
+    "notify",
+    "config_notify",
+    "frame_sent",
+    "frame_end",
 )
 # What happens all the time and is shown on demand only.
 ROUTINE = frozenset(

@@ -279,6 +279,55 @@ the assumption of the reference CPU later.
 Linux comes this early because it is the only partner that does not share our reading
 of the specification.
 
+### Parts of stage 3
+
+The stage is built in three parts, so that the first working queue meets Linux before
+anything is built on top of it. Each part has its own frozen expectations. In each, the
+device model is merged before the firmware.
+
+| Part | Steps | Name |
+| ---: | --- | --- |
+| 1 | 3a, 3b | First queue |
+| 2 | 3c, 3d | Life of a queue |
+| 3 | 3e, 3f, 3g | Coalescing, exploration, tools |
+
+The target property `NIC_PART` of `firmware`, `model`, `machine` and `adapter` is the last
+part that the target contains completely. Missing means 0. With part 3 each of them gets
+`NIC_STAGE` 3, and `NIC_PART` goes away.
+
+### What exists in stage 3
+
+| | Part 1 | Part 2 | Part 3 | Later |
+| --- | --- | --- | --- | --- |
+| Rings of the device | All of RNG-01 to RNG-16. Steps 1 to 8 of a [chain](spec/device-interface.md#chains-and-dma), all queues | | Coalescing | |
+| Queue commands | START | STOP, ABORT, RESUME, RELEASE, FORCE | | |
+| Queue states | DISABLED, RUN, ERROR | The other three | | |
+| Notifications | For every returned chain, whatever the coalescing settings say | | COA-01 to COA-05 | |
+| Registers | RESET_DONE, all queue registers, counters | | | 4: EVT_HEAD, event ring. 6: MB_DONE, mailbox |
+| Module `queue` | DISABLED to RUN, with the rates of QRC-04. No other command | The whole [table](spec/firmware.md#queue-reconciler), deadlines, recovery | | 4: reports. 6: rates of the allocator |
+| Module `dev` | Feature check of HIF-03, reset step | | | 4: FEATURES event |
+| Module `settings` | DEFAULTS | | | |
+| Trace records | 3 and 6 | | | 6: 7, 8, 10. 4: 9 |
+| Connection to Linux | VHU-01 to 07, 09 and 10. One connection for the life of the process | Driver reload | | 5: VHU-08, VHU-11, pause and resume, link changes |
+| Guest test | Boot, 100 pings, new MAC address | Reload | Runs with a packet capture | 5 |
+
+**Reset in part 1.** A guest that starts sets the base of its control queue to 0, and VHU-05
+turns this into a device reset although every queue is DISABLED. So the reset step exists
+from the first part on. Resetting a queue that runs comes in part 2.
+
+**Rate.** Until the allocator exists in stage 6, the minimum in QRC-04 is f = floor(C /
+1,024): 9,765 kbit/s in the primary and 976 in the small profile. A TX queue sends about
+800 frames of 1,518 bytes per second with it. This is enough for every guest test of this
+stage.
+
+**Connection.** `adapter/nic_device <socket> <record>` replaces the fixed-answer device in
+the guest tests. It writes the same kinds of lines to its record and answers ARP and ping
+as 10.0.0.2 at the far end of the wire. After the connection has closed in part 1, it
+records this and does nothing more until SIGTERM. `fixed_device` stays for the self-tests
+of the test package.
+
+**Slot.** `post_command` stays, as an injection for a control queue that is not in RUN.
+
 **Second reading.** Before the expected results of the race table are frozen, a
 separate role that has not seen them works out the same cases from the virtio standard
 and the register description. The two versions are compared. Each difference is settled

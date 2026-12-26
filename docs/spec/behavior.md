@@ -92,14 +92,15 @@ The frame check sequence is outside this contract.
 
 ## Time and order
 
-- **BEH-01** Events with the same virtual timestamp are applied in this order: host writes, DMA completions and ends of classification, timer expiry, watchdog expiry, firmware pass, packet arrival.
+- **BEH-01** Events with the same virtual timestamp are applied in this order: host writes, completions, timer expiry, watchdog expiry, firmware pass, packet arrival. *Completions* are ends of DMA operations, ends of classification and frames that have left the wire. *Timers* are the one of the firmware, those of the coalescing, and the limiter.
 - **BEH-02** Under the test clock, a given build, profile and replay file produce the same register trace on every run.
-- **BEH-05** Under the guest clock, virtual time follows the monotonic clock of the machine that runs the device model. It advances in steps of at most 1 ms and never goes back. After each step the due events are applied in the order of BEH-01, and the firmware runs until no event is pending, at most 32 passes that run a handler. A lag above 100 ms is cut to 100 ms, and the cut time is recorded.
+- **BEH-05** Under the guest clock, virtual time follows the monotonic clock of the machine that runs the device model. It advances in steps of at most 1 ms and never goes back. Within a step, events and firmware passes happen at their own virtual times and in the order of BEH-01, as under the test clock. A lag above 100 ms is cut to 100 ms, and the cut time is recorded.
 
 The guest clock is used only when a real guest is connected. All other tests use
 the test clock. If firmware accesses bring virtual time ahead of the monotonic
-clock, it waits for that clock. The small steps let the firmware feed its
-watchdog after the process was delayed. The 32 passes are the bound of LOP-02.
+clock, it waits for that clock. Host writes are applied between two steps, so none waits
+longer than one step, even after the process was delayed. Of a lag the cut leaves 100 ms.
+In this time the sweeps run and the firmware feeds its watchdog.
 
 Each firmware device access takes 100 ns of virtual time. It takes effect at its
 start. Computation and a CPU restart take none, so both builds see the same time.
@@ -116,7 +117,8 @@ events that fall due by themselves. A packet that arrives at the time of an acce
 therefore comes after that access, and packets of one time arrive in the order in
 which they were sent. An event that another one makes due at the same time comes
 next if its place in the order has passed. So a classification that takes no time
-ends before the next packet arrives. A CPU restart may be injected at any device access, and in
+ends before the next packet arrives. The wire chooses its next frame, and a queue looks
+for its next chain, when all completions of the same time are applied. A CPU restart may be injected at any device access, and in
 the RV32 build also between any two instructions. The test chooses its start cause. The default is 2.
 
 Every deadline in this specification assumes that no CPU restart happens inside
@@ -166,7 +168,8 @@ At every quiescent point:
 | `DISCARD` | Delivery cancelled by ABORT or FORCE |
 
 - **BEH-03** Each received frame increments exactly one of delivered or one drop counter.
-- **BEH-04** A TX frame outside 14–1,518 bytes counts as TX_LENGTH, otherwise with the link down as TX_LINK. The link state counts when the frame is ready for the wire. In both cases the chain is returned normally.
+- **BEH-06** A frame or chain is counted at one moment. RX received rises at the start of classification, and a drop without a chain counts at its end. TX fetched rises at the fetch. Every other counter and Q_BYTES rise when the chain ends.
+- **BEH-04** A TX frame outside 14–1,518 bytes counts as TX_LENGTH, otherwise with the link down as TX_LINK. The link state counts when the frame is [ready](device-interface.md#limiter-and-wire) for the wire. In both cases the chain is returned normally.
 
 ## Outside this contract
 
