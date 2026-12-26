@@ -252,8 +252,8 @@ u8 queue, u16 argument. A header word holds the count of records written.
 | Code | Record | Code | Record |
 | ---: | --- | ---: | --- |
 | 1 | Start: cause | 6 | Reset done |
-| 2 | FATAL, HOST or LINK event served: event | 7 | Record commit: generation |
-| 3 | Queue command: command | 8 | Rate differs by at least 1/8 from the last recorded one: rate in Mbit/s |
+| 2 | FATAL, HOST or LINK event served: event | 7 | Record commit: low 16 bits of the generation |
+| 3 | Queue command: command | 8 | [Rate changed](#rate-record): rate in Mbit/s |
 | 4 | Control command: class·256 + command | 9 | Fault: event type |
 | 5 | Command completed: status | 10 | Mailbox request except LOG_READ: opcode·256 + status |
 
@@ -262,10 +262,32 @@ queue, and record 9 if the fault has one. Otherwise the byte is `0xFF`. An
 argument that the table does not give is 0. Record 2 is written at every service
 of these events. A record is complete before the count includes it.
 
+A full trace writes a new record over the oldest one. If the CPU stops in between, the
+oldest place holds a mixture of both, and the other 255 records are whole. The next
+start writes its record 1 to the same place, because the count did not include the
+unfinished one. So the firmware never hands out a mixture. Only an image of the
+retained RAM from the moment of the stop can show one, and a reader treats the oldest
+record of such an image as in doubt.
+
 A START command on queue 1 at 25,000 µs gives `a8 61 00 00 03 01 01 00`.
 
 The panic record holds the magic `0x50414E43`, cause (1 failed check, 2 CPU
 exception), program counter (0 in the native build), TIME_US, event being served
 and trace count, one word each.
 
-- **TRC-01** Trace and panic records are readable after a CPU restart.
+- **TRC-01** Trace and panic records are readable after a CPU restart. Of a full trace these are at least the newest 255.
+
+### Rate record
+
+Record 8 follows a write of Q_RATE if the new rate is not the last recorded one of this
+queue, and 8 times their difference is at least the last recorded one. Both are in
+kbit/s, without rounding and without a 32-bit wrap. After a CPU start the last recorded
+rate is 0. The argument is floor(rate / 1,000), or 65,535 if that is less.
+
+| Last recorded | New rate | Record |
+| ---: | ---: | --- |
+| 0 | 9,765 | Yes, argument 9 |
+| 9,765 | 10,985 | No: 8 × 1,220 = 9,760 |
+| 9,765 | 10,986 | Yes, argument 10: 8 × 1,221 = 9,768 |
+| 9,765 | 976 | Yes, argument 0 |
+| 9,765 | 100,000,000 | Yes, argument 65,535 |
