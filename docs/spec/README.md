@@ -26,6 +26,7 @@ The other files are reference. Witnesses and detectors are lookup tables.
 | [Detectors](../verification/detectors.md), [rule map](../verification/trace.csv) | Planted defects and false-alarm controls. Witnesses, checks and defects of each rule |
 | [Automation](../automation.md), [toolchain](../toolchain.md) | Test package, CI, results, triage, runner. Tools, versions, language subsets |
 | [Standards](../standards.md), [decisions](../decisions.md) | Quality rules for every change. Reasons for design choices |
+| [Bugs](../bugs/README.md) | Real mistakes so far, how they were found and what catches them now |
 | [Implementation plan](../plan.md) | Stages and gates |
 
 Rules with an ID, tables, numbered steps and state tables are normative. An ID
