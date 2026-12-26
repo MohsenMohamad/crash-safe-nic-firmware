@@ -4,7 +4,7 @@
 
 enum : uint32_t {
     ALL_EVENTS = (1U << EVENT_COUNT) - 1U,
-    ROTATING_PERIOD = 16, /* LOP-02 */
+    ROTATING_PERIOD = 4, /* LOP-02 */
 };
 
 /* The count wraps at 2^32, which is a multiple of the period. */

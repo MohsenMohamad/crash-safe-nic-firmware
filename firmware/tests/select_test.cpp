@@ -16,7 +16,7 @@ constexpr std::uint32_t all_events = 0xFF;
 TEST(Select, ServesTheHighestPriorityOutsideARotatingPass) {
     for (std::uint32_t pending = 1; pending <= all_events; pending++) {
         const auto lowest_bit = static_cast<std::uint32_t>(__builtin_ctz(pending));
-        for (const std::uint32_t run : {1U, 15U, 17U, 31U, 0xFFFFFFFFU}) {
+        for (const std::uint32_t run : {1U, 2U, 3U, 5U, 0xFFFFFFFFU}) {
             EXPECT_EQ(pending_select(pending, run, EVENT_TIMER), lowest_bit) << pending;
         }
     }
@@ -29,7 +29,7 @@ TEST(Select, ServesTheNextEventInCyclicOrderOnARotatingPass) {
             while ((pending >> (expected % 8) & 1U) == 0) {
                 expected++;
             }
-            for (const std::uint32_t run : {16U, 32U, 0xFFFFFFF0U, 0U}) {
+            for (const std::uint32_t run : {4U, 8U, 0xFFFFFFFCU, 0U}) {
                 EXPECT_EQ(pending_select(pending, run, rotated), expected % 8)
                     << pending << " after " << rotated;
             }
@@ -52,7 +52,6 @@ class Rotation : public testing::Test {
   public:
     Rotation() {
         EXPECT_TRUE(device.start());
-        EXPECT_EQ(device.settle(), 8);
         device.after_access([this](const Access& access) {
             if (access.kind == 'W' && access.address == address_of(REG_EV_PENDING)) {
                 served.push_back(static_cast<std::uint32_t>(__builtin_ctz(access.value)));
@@ -60,13 +59,20 @@ class Rotation : public testing::Test {
         });
     }
 
+    // Runs 1 to 8 serve what is pending after a start. Run 8 rotates and serves LINK.
+    void settle() {
+        EXPECT_EQ(device.settle(), 8);
+        EXPECT_EQ(served.back(), EVENT_LINK);
+        served.clear();
+    }
+
     ScriptedDevice device;
     std::vector<std::uint32_t> served;
 };
 
 TEST_F(Rotation, BeginsWithFatal) {
-    // Run 16 is the first rotating pass. Later ones would serve HOST after FATAL.
-    for (int run = 9; run <= 16; run++) {
+    // Run 4 is the first rotating pass. Later ones would serve HOST after FATAL.
+    for (int run = 1; run <= 4; run++) {
         device.raise(EVENT_FATAL);
         device.raise(EVENT_HOST);
         EXPECT_EQ(device.pass(), true);
@@ -75,24 +81,27 @@ TEST_F(Rotation, BeginsWithFatal) {
 }
 
 TEST_F(Rotation, GoesOnBehindTheLastRotatingPass) {
-    // Runs 9 to 48. MBOX and LINK stay pending, so runs 16, 32 and 48 rotate.
-    for (int run = 9; run <= 48; run++) {
+    settle();
+    // MBOX and LINK stay pending. Runs 12, 16 and 20 rotate.
+    for (int run = 9; run <= 20; run++) {
         device.raise(EVENT_MBOX);
         device.raise(EVENT_LINK);
         EXPECT_EQ(device.pass(), true);
     }
-    for (int run = 9; run <= 48; run++) {
-        const std::uint32_t expected = run == 32 ? EVENT_LINK : EVENT_MBOX;
+    for (int run = 9; run <= 20; run++) {
+        const std::uint32_t expected = run == 16 ? EVENT_LINK : EVENT_MBOX;
         EXPECT_EQ(served.at(static_cast<std::size_t>(run) - 9), expected) << "run " << run;
     }
 }
 
 TEST_F(Rotation, DoesNotCountIdlePasses) {
-    for (int pass = 0; pass < 100; pass++) {
+    settle();
+    // Not a multiple of 4, which would leave the rotation where it is.
+    for (int pass = 0; pass < 101; pass++) {
         EXPECT_EQ(device.pass(), false);
     }
-    // Run 16 serves MBOX whatever is counted. Run 32 is the first that differs.
-    for (int run = 9; run <= 32; run++) {
+    // Run 12 serves MBOX whatever is counted. Run 16 is the first that differs.
+    for (int run = 9; run <= 16; run++) {
         device.raise(EVENT_MBOX);
         device.raise(EVENT_LINK);
         EXPECT_EQ(device.pass(), true);
@@ -101,24 +110,25 @@ TEST_F(Rotation, DoesNotCountIdlePasses) {
 }
 
 TEST_F(Rotation, CountsFromZeroAfterEveryCpuStart) {
+    settle();
     for (int run = 0; run < 5; run++) {
         device.raise(EVENT_MBOX);
         EXPECT_EQ(device.pass(), true);
     }
     ASSERT_TRUE(device.start());
-    EXPECT_EQ(device.settle(), 8);
-    served.clear();
-    for (int run = 9; run <= 32; run++) {
+    settle();
+    for (int run = 9; run <= 16; run++) {
         device.raise(EVENT_MBOX);
         device.raise(EVENT_LINK);
         EXPECT_EQ(device.pass(), true);
     }
-    EXPECT_EQ(served.at(16 - 9), EVENT_MBOX);
-    EXPECT_EQ(served.at(32 - 9), EVENT_LINK);
+    EXPECT_EQ(served.at(12 - 9), EVENT_MBOX);
+    EXPECT_EQ(served.at(16 - 9), EVENT_LINK);
 }
 
-// LOP-02: at most 8 * 16 passes. Every bit is set again right after its clear.
-TEST_F(Rotation, ServesEveryEventWithin128PassesUnderFullLoad) {
+// LOP-02: at most 8 * 4 passes. Every bit is set again right after its clear.
+TEST_F(Rotation, ServesEveryEventWithin32PassesUnderFullLoad) {
+    settle();
     for (std::uint32_t event = 0; event < EVENT_COUNT; event++) {
         device.raise(event);
     }
@@ -147,7 +157,7 @@ TEST_F(Rotation, ServesEveryEventWithin128PassesUnderFullLoad) {
         }
         ASSERT_EQ(device.pass(), true);
     }
-    EXPECT_LE(longest, 128);
+    EXPECT_LE(longest, 32);
 }
 
 }  // namespace

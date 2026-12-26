@@ -57,12 +57,15 @@ TEST(Memory, CopiesAndMovesLikeTheLibrary) {
 }
 
 TEST(Memory, SetsTheLowByteOfTheValue) {
-    for (std::size_t size = 0; size <= block_size; size++) {
-        Block block = numbered();
-        Block expected = numbered();
-        EXPECT_EQ(rv32_memset(block.data(), 0x1A5, size), block.data());
-        std::memset(expected.data(), 0xA5, size);
-        ASSERT_EQ(block, expected) << size << " bytes";
+    for (std::size_t to = 0; to <= block_size; to++) {
+        for (std::size_t size = 0; size + to <= block_size; size++) {
+            // Aligned, so that `to` covers every position within a word.
+            alignas(std::uint32_t) Block block = numbered();
+            Block expected = numbered();
+            EXPECT_EQ(rv32_memset(at(block, to), 0x1A5, size), at(block, to));
+            std::memset(at(expected, to), 0xA5, size);
+            ASSERT_EQ(block, expected) << size << " bytes at " << to;
+        }
     }
 }
 

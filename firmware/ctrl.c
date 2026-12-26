@@ -247,9 +247,12 @@ static void copy_command(struct ctrl_execution* execution, uint32_t to, uint32_t
                          uint32_t end) {
     for (uint32_t offset = 0; (from + offset) < end; offset += WORD_SIZE) {
         const uint32_t word = hal_read_command(from + offset);
-        for (uint32_t byte = 0; byte < WORD_SIZE; byte++) {
-            execution->command[to + offset + byte] = (uint8_t)(word >> (8U * byte));
-        }
+        /* Without a loop, because the longest commands need this time (LOP-04). */
+        uint8_t* const bytes = &execution->command[to + offset];
+        bytes[0] = (uint8_t)word;
+        bytes[1] = (uint8_t)(word >> 8U);
+        bytes[2] = (uint8_t)(word >> 16U);
+        bytes[3] = (uint8_t)(word >> 24U);
     }
 }
 
