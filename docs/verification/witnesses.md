@@ -44,7 +44,7 @@ model that swaps the order is therefore visible.
 | W-RNG-01 | C | 3 | RNG-01, RNG-10 | TX, next_fetch 65,535. Host writes `avail_idx` = 255, so pending = 256 | 256 chains fetched and returned. No error | `avail_idx` = 256: pending 257. ERROR, cause 1, nothing fetched |
 | W-RNG-02 | E | 3 | RNG-01, RNG-10 | TX and control, next_fetch 0. `avail_idx` = 257 (S: ring 8, `avail_idx` = 9) | ERROR, cause 1. Used index unchanged | 256 (S: 8) is served completely |
 | W-RNG-03 | C | 3 | RNG-01, RNG-02 | Used index 65,535, one chain completes | Element in slot 255, then index 0 | Used index 65,534: slot 254, then 65,535 |
-| W-RNG-04 | E | 3 | RNG-02 | DMA of the element takes 200, of the index 1 | The index write starts only after the element is visible | Two queues: writes of different queues may interleave |
+| W-RNG-04 | E | 3 | RNG-02 | DMA of the element takes 200, of the index 1 | The index becomes visible no earlier than the element, both at 200 | Two queues: writes of different queues may interleave |
 | W-RNG-05 | E | 3 | RNG-03, COA-01 | Coalescing 0, 0. Host sets `avail.flags` = 1 `[index visible → flags read]` | No notification. `used.flags` stays 0 | Flags set after the read: one notification |
 | W-RNG-06 | C | 3 | RNG-04, RNG-05 | RX frame of 64 bytes into a buffer filled with `0xFF` | Used length 76. Header is ten bytes `00`, then `01 00`. Bytes 76 to 1,529 stay `0xFF` | Same chain split 1 + 11 + 5 + 1,513: same bytes and length |
 | W-RNG-07 | C | 3 | RNG-04 | Frame 64, writable 75 | BUFFER_SIZE +1, used length 0, chain returned | Writable 76: delivered, length 76 |
@@ -65,7 +65,7 @@ model that swaps the order is therefore visible.
 | W-RNG-22 | C | 3 | RNG-06 | 1,000 random operations, then read `used.flags` of all rings after each device write | 0 each time | None: the value has no legal alternative |
 | W-RNG-23 | E | 3 | DEV-07 | 9 TX chains with latency 200 at a rate that allows all (L2, S) | 8 in flight (S: 2), the next only after a used index. 256 posted RX chains and no frame: Q_INFLIGHT 0, Q_AGE_US 0, no queue command in 1 s | Two control commands posted: one in flight |
 | W-RNG-24 | E | 3 | DEV-08 | START with Q_RATE 9,765 and burst 3,036, three frames of 1,518 (L2) | Two leave at once. The third leaves 1,243.6 later, Q_THROTTLED reads 1 meanwhile, also directly after a clear | Two frames: the flag stays 0 |
-| W-RNG-25 | C | 3 | DEV-09 | All four Q_RATE = `C`, each queue holds 4 ready frames of 1,518 (L2) | 1.2144 per frame on the wire. Order of queues 1, 3, 5, 7, repeated | One queue ready: back to back |
+| W-RNG-25 | C | 3 | DEV-09 | All four Q_RATE = `C`, each queue holds 4 ready frames of 1,518 (L2) | 1.215 per frame on the wire, because a frame takes whole nanoseconds. Order of queues 1, 3, 5, 7, repeated | One queue ready: back to back |
 | W-RNG-26 | E | 3 | RNG-01, SYS-06 | START with configured base 65,530, used index in the ring 65,530, 8 chains | Fetch from slot 250. Used index ends at 2 | A used index of 500 in the ring: next element in slot 244, index 501 |
 | W-RNG-27 | E | 3 | RNG-13, RNG-12 | TX chain with a descriptor of address `0xFFFFFFFFFFFFFFFF` and length 0 between valid ones | Sent. The address is not checked, the descriptor counts for the chain limit | Same address with length 1: ERROR, cause 4 |
 | W-RNG-28 | C | 3 | RNG-10, DEV-07, BEH-03 | RX ring with pending 257 and no frame for 1 s. Then two frames select the queue | RUN for 1 s. First frame: RING_ERROR +1, ERROR with cause 1. Second frame: QUEUE +1 | Pending 256: both delivered |
@@ -74,6 +74,8 @@ model that swaps the order is therefore visible.
 | W-RNG-31 | E | 3 | DEV-08 | TX queue HALTED with an empty bucket and Q_THROTTLED 1, three frames of 1,518 waiting, rate 9,765. RESUME (L2) | Q_THROTTLED reads 0 until the third frame waits. Two frames leave at once | START after RELEASE: the same |
 | W-RNG-32 | E | 3 | BEH-04, DEV-08 | 1,518-byte frame waits at the limiter with the link up. The link goes down before the frame is released | Tokens used, TX_LINK +1, chain returned. The state at the wire decides | Link down while waiting and up before the release: sent +1 |
 | W-RNG-33 | C | 3 | DEV-07, VHU-04 | TX, three frames of 100 bytes. DMA of the first takes 200, of the others 1. STOP after the third fetch | Used ring lists heads 1, 2, 3 in this order. The wire sends 1, 2, 3. HALTED after the first finishes. Next index = base + 3 | All latencies 1: same order, earlier |
+| W-RNG-34 | C | 3 | DEV-10, DEV-12, RNG-02 | Two RX frames of 64 bytes, classification ends at 0. The element of the first takes 200, every other operation 1 (L2) | Both used indices become visible at 201, 1 before 2. No byte of the used ring changes before. Q_INFLIGHT 2, then 0 | Every operation 1: both at 2 |
+| W-RNG-35 | E | 3 | DEV-11, RNG-11 | 8 TX chains in flight, chain 9 has head 256, doorbell | RUN until the first chain ends. Then ERROR with cause 2, and used index +8 | 7 in flight: ERROR at the doorbell |
 
 ## Control commands
 
@@ -161,9 +163,9 @@ Bytes after `class cmd` are little-endian. `len` includes these two bytes.
 | ID | Set | Stage | Rules | Stimulus | Expected | Neighbor |
 | --- | --- | --- | --- | --- | --- | --- |
 | W-QUE-01 | E | 3 | QRC-04, QRC-01, QUE-03 | Virtqueue 1 DISABLED, `avail_idx` already 3, no doorbell. Old Q_BURST 1,250,000. Host enables it | Q_RATE = 9,765 (S: 976) and Q_BURST = 3,036, then START. All 3 chains are fetched | `avail_idx` = 0: START, no fetch |
-| W-QUE-02 | C | 3 | QRC-01, QRC-03, SYS-05 | STOP with one chain in flight. t0 = first read of STOPPING. Released at 19,899. Unit test of the comparison with elapsed 19,999, 20,000 and 20,001 (L1) | HALTED at 19,899. Used index +1. No ABORT. Unit: no, ABORT, ABORT | Released at 20,000: HALTED with or without ABORT. The chain is returned or counted as discarded, never both |
-| W-QUE-03 | E | 3 | QRC-01, SYS-06 | Same, released at 20,101 | ABORT between 19,900 and 20,100. Used index unchanged, one discard counted | W-QUE-02 |
-| W-QUE-04 | E | 3 | QRC-01, QUE-04 | ABORTING first read at t1. Released at t1 + 19,899 | HALTED without FORCE | Released at t1 + 20,101: FORCE. The late completion changes no byte and no counter |
+| W-QUE-02 | C | 3 | QRC-01, QRC-03, SYS-05 | STOP with one chain in flight, of which only the write of the used index is not over. t0 = first read of STOPPING. Released at 19,899. Unit test of the comparison with elapsed 19,999, 20,000 and 20,001 (L1) | HALTED at 19,899. Used index +1. No ABORT. Unit: no, ABORT, ABORT | Released at 20,000: HALTED with or without ABORT. The chain is returned or counted as discarded, never both |
+| W-QUE-03 | E | 3 | QRC-01, SYS-06 | Same operation, released at 20,101 | ABORT between 19,900 and 20,100. Used index unchanged, one discard counted | W-QUE-02 |
+| W-QUE-04 | E | 3 | QRC-01, QUE-04 | Same operation. ABORTING first read at t1. Released at t1 + 19,899 | HALTED without FORCE | Released at t1 + 20,101: FORCE. The late completion changes no byte and no counter |
 | W-QUE-05 | C | 3 | QRC-03, QRC-01 | Stuck chain, host disables the queue at t0 | STOP, ABORT not before 20 ms, FORCE not before 40 ms, HALTED before 60 ms | DMA latency 200: HALTED without ABORT |
 | W-QUE-06 | C | 3 | QRC-01, QUE-03 | Host enables again during STOPPING, adds chain k + 1 and rings | No command until HALTED, then RESUME. Chain k + 1 is served | No re-enable: stays HALTED |
 | W-QUE-07 | C | 3 | QRC-01, QRC-03 | Same with a stuck chain | ABORT after 20 ms although RUN is wanted, FORCE, RESUME | W-QUE-06 |
@@ -180,6 +182,8 @@ Bytes after `class cmd` are little-endian. `len` includes these two bytes.
 | W-QUE-14 | E | 3 | SYS-06, QRC-01 | Q_RATE 0, TX chain waiting. STOP | Q_INFLIGHT 0, Q_AGE_US 0, Q_THROTTLED reads 1 after a clear. HALTED at once. Next index still names this chain | Rate 9,765: the 1,518-byte frame leaves |
 | W-QUE-15 | E | 4 | HIF-03, HLT-03 | Three runs, each without one of VERSION_1, CTRL_VQ and MQ. DRIVER_OK raised by the in-process host | No START. One FEATURES event with the low feature word. No restart | All features: 9 START commands |
 | W-QUE-16 | E | 3 | QUE-01, DEV-04 | Host-enable 1 → 0 → 1 `[clear of the pending bit → read]` | Pending bit set again. No command | One change only: STOP |
+| W-QUE-21 | C | 3 | QRC-06, QRC-05 | rx0 sticks. The host wants RUN | The pass with FORCE reads Q_STATE again and writes RESUME | Host-enable 0: FORCE is the only command of the pass |
+| W-QUE-22 | E | 3 | QRC-05, CCX-05 | A sweep reads Q_AGE_US 20,001 of virtqueue 1 | STOP in the pass of this sweep | 20,000: no command |
 
 ## Races
 
@@ -189,7 +193,7 @@ access earlier and one access later.
 | ID | Set | Stage | Rules | Interleaving | Expected | Neighbor |
 | --- | --- | --- | --- | --- | --- | --- |
 | W-RAC-01 | C | 3 | RST-01, SYS-05, HRS-01 | R1. 2 RX, 2 TX and 1 control chain in flight, latency 200. RESET_REQ at t0 | ABORT on every queue in RUN. Buffers may still be written. No used element, no notification. A frame that arrives after t0 counts as QUEUE. RELEASE on all 9, then RESET_DONE | No chain in flight: same commands |
-| W-RAC-02 | C | 3 | RST-05, QRC-01, QUE-04 | R2. One stuck TX chain, RESET_REQ at t0 | ABORT, FORCE not before 20 ms, RELEASE, RESET_DONE before 40 ms | Released 19.8 ms after ABORTING is seen: no FORCE |
+| W-RAC-02 | C | 3 | RST-05, QRC-01, QUE-04 | R2. One stuck TX chain, RESET_REQ at t0 | ABORT, FORCE not before 20 ms, RELEASE in the pass of FORCE, RESET_DONE before 40 ms | Released 19.8 ms after ABORTING is seen: no FORCE |
 | W-RAC-03 | C | 3 | QUE-03, QRC-01 | R3. `[STOP → HALTED]` host adds 2 chains and rings twice | Doorbells read no memory. After enable and RESUME both chains are served without a new doorbell | Chains added after RESUME |
 | W-RAC-04 | C | 3 | QUE-04, SYS-05, RST-01 | R4. Stuck TX and RX chains, reset, FORCE, RELEASE, RESET_DONE, START with the same buffers holding a new pattern. Old DMA completes 5 after START | New pattern, used index, Q_INFLIGHT and counters are unaffected | Old DMA completes 5 before FORCE: discarded, FORCE not issued |
 | W-RAC-05 | C | 3 | COA-05, COA-02 | R5. Setting (4, 100). Chain 1 used at t0, chain 2 in flight until 150. STOP at 90. Timer due at 100 in STOPPING | Nothing at 100. One notification at 150, with HALTED, that covers both chains | RESET_REQ at 95: ABORT, no notification |
@@ -205,6 +209,10 @@ access earlier and one access later.
 | W-RAC-15 | C | 5 | VHU-04, QUE-02, SYS-05 | GET_VRING_BASE `[read of Q_HOST → START]` | Reply with the configured base. START refused. No memory access | GET_VRING_BASE after START: reply after HALTED |
 | W-RAC-16 | C | 3 | COA-05, SYS-06 | TX (8, 1,000,000). 3 chains used and unreported, the fourth sticks. Recovery: STOP, ABORT, FORCE | One notification at HALTED for the 3 chains, then RESUME | The same with RESET_REQ: none |
 | W-RAC-17 | C | 4 | CCX-03, RST-03, TBL-03 | A frame holds g. VLAN_ADD 5 commits g + 1. CPU restart. The new run waits in step 4. RESET_REQ, ABORT, DEFAULTS, RESET_DONE, then one more TABLE event | No BEGIN for the command. TBL_GEN = g + 2, from DEFAULTS. VLAN filter empty, ERR_STICKY 0. The same after DRIVER_OK with another command in the slot | No reset: the command commits g + 2 and VLAN 5 is set |
+| W-RAC-18 | C | 3 | QRC-01 | R14. Virtqueue 0 is STOPPING with a chain that ends at 5,000. The host enables it again 1 before the end, then 1 after it | RESUME once in both orders, no ABORT | No enable: HALTED |
+| W-RAC-19 | C | 3 | BEH-03, QUE-06, DEV-07 | R15, DMA latency 200. The classification ends 0.1 before and 0.1 after the access of STOP. The same with ABORT and with RESET_REQ | Before: a chain is fetched, and the frame counts as delivered, as DISCARD, and as DISCARD again, because ABORT follows. After: QUEUE, and no chain is fetched | The queue stays in RUN: delivered twice |
+| W-RAC-20 | C | 3 | QUE-03 | R16. Doorbell 0.1 before and 0.1 after the access of START, the same with RESUME | The chain is fetched exactly once | No doorbell at all: fetched once |
+| W-RAC-21 | E | 3 | QUE-07, QUE-09, RST-04 | R6. ABORT of the control queue while the write of the status byte is in flight, in a reset and in a recovery | The byte becomes visible, the used index does not move. Recovery: the same chain is fetched again and completes once. Reset: never | ABORT after the used index: the chain is returned |
 
 ## Coalescing
 
@@ -234,11 +242,12 @@ visible.
 | W-RST-03 | E | 3 | QUE-05 | RESET_DONE with one queue HALTED. Then without RESET_REQ (L2) | Refused, ERR_STICKY bit 2, RESET_REQ kept | All DISABLED: accepted |
 | W-RST-04 | C | 3 | RST-02, QUE-06 | Host rings all queues after RESET_DONE and before DRIVER_OK, with chains waiting. A used chain was waiting for a notification | No ring read, no notification | After DRIVER_OK: chains served |
 | W-RST-05 | C | 4 | HRS-02, SYS-02 | Restart after each access of W-RAC-02 and W-RST-01 | Same final state. One accepted RESET_DONE. DEFAULTS once per request and CPU start | No restart: DEFAULTS once |
-| W-RST-06 | C | 3 | RST-05 | All 9 queues have a stuck chain | FORCE on 9 queues. RESET_DONE before 40 ms | One stuck: same bound |
+| W-RST-06 | C | 3 | RST-05 | All 9 queues have a stuck chain | FORCE on 9 queues, each with its RELEASE in the same pass. RESET_DONE before 40 ms | One stuck: same bound |
 | W-RST-07 | E | 3 | HIF-04, RST-02, LNK-01 | Link goes down between RESET_DONE and DRIVER_OK | `status` = 0. No notification, also not after DRIVER_OK | Link down in normal operation: status first, then one notification |
 | W-RST-08 | E | 3 | RST-03, CTL-14 | MAC_ADDR_SET A, driver reload. The new driver reads `mac` before the reset and sends no MAC_ADDR_SET | Reads A. After RESET_DONE frames to A are delivered to pair 0 | After power loss: `02 4e 49 43 00 01` |
 | W-RST-09 | E | 3 | RST-04, CTL-04 | RESET_REQ `[COMMIT → CC_DONE]` in the same handler, before the control queue is aborted | CC_DONE is accepted and the status is written. After RESET_DONE no status byte is written until DRIVER_OK. Settings are the reset values. With MAC_ADDR_SET the address is the new one | ABORT before COMMIT: discarded, no status, old address |
 | W-RST-10 | E | 6 | RST-03 | Policy X, then a host reset | QOS_GET returns policy X. The next allocation uses it | Reset with the default policy |
+| W-RST-11 | C | 3 | RST-05, HRS-01 | All 9 queues have a stuck chain. Every event is raised again after each clear. A frame starts its classification of 200 just before the COMMIT of the defaults | RESET_DONE after the frame has ended, and before 40 ms | W-RST-06 |
 
 ## Vhost adapter
 
@@ -262,6 +271,9 @@ Run by an in-process front end that sends the messages of QEMU 10.2, and in L8.
 | W-VHU-14 | C | 3 | VHU-07 | One RX and one TX chain with `avail.flags` 0. The observer records each call of the three order functions together with the ring accesses | Acquire read of the available index before the first ring entry. Element, release write of the used index, full barrier, read of `avail.flags`, in this order. No other function accesses an index or a flag | `avail.flags` = 1: same order, no notification |
 | W-VHU-15 | C | 3 | BEH-05 | Guest clock with a scripted monotonic clock, all queues in RUN. The clock jumps by 1 s between two polls | TIME_US rises by 100 ms in steps of at most 1 ms. Sweeps run, no CPU restart. 900 ms are recorded as cut | Jump of 50 ms: rises by 50 ms, nothing cut |
 | W-VHU-16 | C | 5 | VHU-08, RST-05, SYS-05 | The connection closes with 2 RX and 2 TX chains in flight, one of them stuck, and a control command in the slot. A new front end connects at once | RESET_REQ, then RESET_DONE before 40 ms. Guest memory is unmapped only after it. The new connection is served afterwards and finds the reset values and the old MAC address. BOOT_COUNT unchanged | Close before any queue was enabled: no reset, next connection served at once |
+| W-VHU-17 | C | 3 | VHU-09 | A queue that is host-enabled gets a new call descriptor. The test is the front-end at the socket of `nic_device` | The new descriptor is signalled once, the old one is not | Queue not host-enabled: no signal |
+| W-VHU-18 | C | 3 | VHU-10 | A chain is in flight. `set_memory` maps the same guest addresses to other bytes. Then a second chain (L2) | The first chain changes the old bytes only, the second the new ones only | No chain in flight |
+| W-VHU-19 | C | 5 | VHU-11, HIF-04 | Every queue is stopped by a pause. The link goes down, then the pause ends | No message during the pause. One notification after the first enable | Link down while one queue is enabled: at once |
 
 ## Linux guest (L8)
 
@@ -303,6 +315,7 @@ the pair count does not change.
 | W-CPU-18 | C | 7 | RET-02, SYS-02, FWK-01 | RV32: restart after every instruction of VLAN_ADD and of one record commit (R) | Previous or new record loadable. Command completes once with equal settings. State structure equal to a cold start before the first pass | Native restart after the same device access |
 | W-CPU-19 | C | 1 | DEV-03, DEV-06 | CPU restart 100 ns before the sweep timer is due, and one with TIMER pending | TIMER_ON is 0 and TIMER not pending after the restart. The first sweep comes 10 ms after the new start time | Restart 5 ms before the timer is due |
 | W-CPU-20 | E | 2 | STA-01 | HW_CAPS with `P` 0, `P` 5, 17 unicast entries and 33 multicast entries, one at a time. The same with 128 added to one size | FW_STATE 2, then only WDOG_FEED writes | `P` 4 with 16 and 32 entries, and with 15 and 31: FW_STATE 1 |
+| W-CPU-21 | C | 3 | LNK-01, SYS-02, DEV-06 | The link goes down between the CPU restart and the first LINK pass, once with its own LINK event lost | HOST_STATUS 0 after the first LINK pass | Link unchanged: HOST_STATUS stays 1 |
 
 ## Retained record
 
@@ -391,6 +404,7 @@ L1 for the calculation and L3 for the register sequence. `C` = 10,000,000 and
 | W-LOP-16 | E | 1 | TRC-01, DEV-05 | One HOST, one LINK, one TIMER and one TABLE event | Trace records 2 with 1 and 7 only. Each has the TIME_US of its pass | No event: no record |
 | W-LOP-17 | C | 1 | LOP-05, DEV-04 | Each input of the sweep changes alone, and its hardware bit is dropped, one per run: LINK_RATE, RESET_REQ, Q_HOST of queues 1 to 7. Then levels that go back: link up, queue 0 disabled, old generation released | The event is served within 15 ms of the loss, and its handler reads the new value | Bit not dropped: served in the next pass |
 | W-LOP-18 | C | 1 | LOP-05, DEV-01 | The sweep timer fires inside a TIMER pass with nothing due, `[TIME_US read → clear]` | The pass arms the timer again. The sweep comes with the next pass, and the later ones 10 ms apart | A TIMER pass 5 ms before the sweep is due |
+| W-LOP-19 | C | 3 | LOP-05, DEV-04 | Each pair of events other than TIMER is lost at the same moment | Both are served within 15 ms | One lost: W-LOP-14 |
 | W-LOP-03 | C | 1 | LOP-02, LOP-06 | QUEUE pending in every pass and MBOX raised again after each service | Sweep runs, watchdog fed, no restart for 1 s | Idle: same |
 | W-LOP-04 | C | 2 | LOP-03, LOP-04 | Hardware frozen during a pass: no DMA, no time event. Cases W-CTL-05, W-CTL-07, W-CTL-14 | The pass ends. No register is read in a loop. ≤ 256 accesses | Empty pass |
 | W-LOP-05 | C | 2 | LOP-04, STA-02 | W-LOP-04, every control command and the start sequence in RV32 with its normal options and an instruction counter (R). W-LOP-15 from stage 6 on | Cost of each pass at most 100 µs, of the start sequence at most 10 ms | Idle pass |
