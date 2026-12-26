@@ -129,69 +129,6 @@ a port that another test can use, and its result does not depend on the wall clo
 Directories expire after 14 days, because the free plan has [500 MB of artifact
 storage](https://docs.github.com/en/actions/reference/limits).
 
-## Trace timeline
-
-`nict trace` prints the [256 records](spec/firmware.md#trace-and-panic-record) that the
-firmware keeps. A replay of the random host saves the two files that it needs:
-
-```sh
-build/gcc/host/random/random_host run --profile small --seeds 2 --steps 3 --record
-build/gcc/host/random/random_host replay build/random-host/small-2/record.jsonl --save build/run
-PYTHONPATH=tools python3 -m nict trace build/run/firmware.bin
-```
-
-```text
-build/run/firmware.bin: 6 records written, 6 kept
-build/run/registers.jsonl: 237 entries
-
-    seconds  record  firmware trace                                          device record
-   0.000000                                                                  CPU starts: cause = power-on (0)
-   0.000000       0  CPU start: cause = power-on (0)
-   0.000001                                                                  FEAT_DRIVER_LOW becomes 0x470020
-   0.000001                                                                  FEAT_DRIVER_HIGH becomes 0x10200001
-   0.000001                                                                  HOST_STATE becomes 2
-   0.000001                                                                  event HOST is set
-   0.000001                                                                  frame 0 arrives, settings generation = 0
-   0.000001       1  event served: event = FATAL (0)
-   0.000002       2  event served: event = HOST (1)
-   0.000003                                                                  frame 0 is dropped: MODE
-   0.000007       3  event served: event = LINK (7)
-   0.000021                                                                  CC_SEQ becomes 1
-   0.000021                                                                  CC_STATE becomes 0x40001
-   0.000021                                                                  event CTRL is set
-   0.000021       4  control command: class = 4, command = 0 (VQ_PAIRS_SET)
-   0.000021       5  command completed: status = OK (0)
-   0.000023                                                                  event CTRL is set
-   0.010000                                                                  TIMER_ON becomes 0
-   0.010000                                                                  event TIMER is set
-   0.020000                                                                  TIMER_ON becomes 0
-   0.020000                                                                  event TIMER is set
-```
-
-The input is always the whole retained RAM. A `registers.jsonl` in the same directory
-joins the timeline, without the accesses, the passes and the reads of the configuration
-space. `--all` shows these too.
-
-- The time is TIME_US in seconds. It wraps after 4,294.967295 s, and a line says so.
-- A trace record has the time at which its pass began, not the time of the action.
-- At the same microsecond the device comes first, then the firmware, each in its own order. A change therefore stands above the record of the pass that serves it.
-
-| Exit code | Meaning |
-| ---: | --- |
-| 0 | Every record is good |
-| 1 | Something is damaged. Each problem is listed with its place, and the good records are still shown |
-| 2 | The file cannot be read |
-
-A damaged record is shown as its eight bytes, without an interpretation. This covers an
-unknown code and an argument or queue that the specification does not allow. An image of
-the wrong size, a wrong magic and a device record that was cut off are damage too. With a
-device record, each trace record must also be the one that the device saw, with the time
-of its pass.
-
-A full trace writes the next record over the oldest one. If the CPU stops in between, the
-oldest record is a mixture. Its time then usually shows it, and the record is *in doubt*.
-Only the device record can tell for certain.
-
 ## CI tiers
 
 | Tier | Trigger | Jobs | Budget |
@@ -311,6 +248,69 @@ current one.
 
 - **AUT-66** A new signature in T2 starts shrinking and bisection once, with a limit of 30 minutes. This applies to failures with a replay file only.
 - **AUT-65** Bisection stops if an end commit is not reproducible.
+
+## Trace timeline
+
+`nict trace` prints the [256 records](spec/firmware.md#trace-and-panic-record) that the
+firmware keeps. A replay of the random host saves the two files that it needs:
+
+```sh
+build/gcc/host/random/random_host run --profile small --seeds 2 --steps 3 --record
+build/gcc/host/random/random_host replay build/random-host/small-2/record.jsonl --save build/run
+PYTHONPATH=tools python3 -m nict trace build/run/firmware.bin
+```
+
+```text
+build/run/firmware.bin: 6 records written, 6 kept
+build/run/registers.jsonl: 237 entries
+
+    seconds  record  firmware trace                                          device record
+   0.000000                                                                  CPU starts: cause = power-on (0)
+   0.000000       0  CPU start: cause = power-on (0)
+   0.000001                                                                  FEAT_DRIVER_LOW becomes 0x470020
+   0.000001                                                                  FEAT_DRIVER_HIGH becomes 0x10200001
+   0.000001                                                                  HOST_STATE becomes 2
+   0.000001                                                                  event HOST is set
+   0.000001                                                                  frame 0 arrives, settings generation = 0
+   0.000001       1  event served: event = FATAL (0)
+   0.000002       2  event served: event = HOST (1)
+   0.000003                                                                  frame 0 is dropped: MODE
+   0.000007       3  event served: event = LINK (7)
+   0.000021                                                                  CC_SEQ becomes 1
+   0.000021                                                                  CC_STATE becomes 0x40001
+   0.000021                                                                  event CTRL is set
+   0.000021       4  control command: class = 4, command = 0 (VQ_PAIRS_SET)
+   0.000021       5  command completed: status = OK (0)
+   0.000023                                                                  event CTRL is set
+   0.010000                                                                  TIMER_ON becomes 0
+   0.010000                                                                  event TIMER is set
+   0.020000                                                                  TIMER_ON becomes 0
+   0.020000                                                                  event TIMER is set
+```
+
+The input is always the whole retained RAM. A `registers.jsonl` in the same directory
+joins the timeline, without the accesses, the passes and the reads of the configuration
+space. `--all` shows these too.
+
+- The time is TIME_US in seconds. It wraps after 4,294.967295 s, and a line says so.
+- A trace record has the time at which its pass began, not the time of the action.
+- At the same microsecond the device comes first, then the firmware, each in its own order. A change therefore stands above the record of the pass that serves it.
+
+| Exit code | Meaning |
+| ---: | --- |
+| 0 | Every record is good |
+| 1 | Something is damaged. Each problem is listed with its place, and the good records are still shown |
+| 2 | The file cannot be read |
+
+A damaged record is shown as its eight bytes, without an interpretation. This covers an
+unknown code and an argument or queue that the specification does not allow. An image of
+the wrong size, a wrong magic and a device record that was cut off are damage too. With a
+device record, each trace record must also be the one that the device saw, with the time
+of its pass.
+
+A full trace writes the next record over the oldest one. If the CPU stops in between, the
+oldest record is a mixture. Its time then usually shows it, and the record is *in doubt*.
+Only the device record can tell for certain.
 
 ## Flaky tests
 
