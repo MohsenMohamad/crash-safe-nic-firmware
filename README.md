@@ -1,96 +1,100 @@
-# crash-safe-nic-firmware
+# Crash-safe NIC firmware
 
-**Pull the plug on the network card's brain, in the middle of live traffic. The packets should keep flowing, and nothing it confirmed may be lost.**
+A network card has a small processor of its own, and that processor runs firmware.
+When the firmware crashes, the way out is often to reset the whole card. Traffic
+stops, and everything the card was told has to be set up again.
 
-This project builds control firmware in C for a network card whose processor can
-restart at *any* moment. The card is a C++ model, and an unmodified Linux guest
-is meant to use it as its real network card. Python tests, random testing and CI
-do their best to break it.
+This project is firmware that is meant to do better. It should be able to crash at any
+moment, start again and carry on, while the card keeps moving packets. Whatever it has
+confirmed to the operating system must still be true afterwards.
 
-> **Status: stages 0 to 2 are done.**
-> An unmodified Linux guest binds its stock driver to a device process with fixed
-> answers and pings it. The firmware runs on the card model. It serves all eight kinds
-> of event in a fair order, and it carries out all ten commands that change filters,
-> VLANs, queue pairs, receive scaling and coalescing. Each one takes effect at a single
-> point. The tests write these commands directly, because the card has no queues yet.
-> `ci/run.sh stage 0`, `stage 1` and `stage 2` repeat the proofs.
-> The next step is [stage 3](docs/plan.md#stage-3-queues), the queues.
+The firmware is written in C. The card is a simulation in C++, so a test can crash the
+firmware at one exact point and look at what is left. The computer that uses the card
+will be an ordinary Linux system with the driver it already has.
 
 ```mermaid
 flowchart LR
-    G["Linux guest<br/>stock virtio_net driver"] <-->|vhost-user| M["Network card model<br/>C++23: queues, DMA, filters, limiters"]
-    M <-->|registers and events| F["Control firmware<br/>C23, no heap"]
-    F <-->|two checked copies| R[("Retained RAM")]
-    C["Management client<br/>Python"] <-->|mailbox| M
-    X(["Restart at any device access"]) -.-> F
+    L["Linux<br/>with its own driver"] <-. "not connected yet" .-> C["Simulated network card<br/>C++"]
+    C <-- "registers and events" --> F["Firmware<br/>C"]
 ```
 
-## The one rule
+**This is work in progress.** Linux and the firmware each run, but not together yet, and
+surviving a crash under traffic is designed but not proven.
 
-Every operation reads durable state, makes **one atomic commit**, and only then
-acknowledges.
+## How it survives a crash
 
-| The CPU restarts | What happens |
-| --- | --- |
-| Before the commit | Nothing changed. The request is still there and runs again |
-| Between commit and acknowledgement | The request runs again and gives the same result |
-| After the acknowledgement | The result is already safe |
+The card moves the packets by itself. The firmware only makes the decisions, such as
+which addresses to accept. So the traffic does not have to stop when the firmware does.
 
-Meanwhile the card keeps moving packets at its last settings.
+The harder part is a crash in the middle of a change. Say Linux asks the card to accept
+one more VLAN. The firmware prepares the new settings in a spare copy, switches the card
+over to that copy with a single write, and only then answers "done". The request stays
+in the card until that answer.
 
-## What the firmware controls
+- After a crash before the switch, nothing has changed yet.
+- After a crash between the switch and the answer, the new settings are already in use.
 
-- **Settings:** MAC, VLAN and multicast filters, receive scaling (RSS), interrupt coalescing
-- **Queues:** start, stop, abort, and recovery from a DMA transfer that never finishes
-- **Bandwidth:** guaranteed minimum, maximum and weight for each transmit queue
-- **Resets and health:** host resets, watchdog, lost events, repeated crashes
+In both cases the request is still there. The restarted firmware does it again and ends up
+with the same settings. The [specification](docs/spec/behavior.md) has the exact rules.
 
-## How it will be broken
+## What works today
 
-| Method | Goal |
-| --- | --- |
-| Restart sweep | Restart the CPU after every single device access and compare the result |
-| Exhaustive exploration | Try every event order in a reduced small configuration |
-| Random host | Up to 30% illegal requests, damaged rings, counter wraparound, stuck DMA |
-| Bounded proofs | CBMC on the parsers and the record commit |
-| Planted bugs | 219 deliberate defects, each tied to the check that must catch it |
-| Real Linux | Ping, reload, pause and reconfigure while the firmware restarts |
+- The firmware runs on the simulated card and carries out all ten settings commands. They
+  cover MAC addresses, VLANs, the number of queues, how packets are spread over them, and
+  how often the card interrupts. For now the commands come from tests.
+- An unmodified Ubuntu kernel uses the simulated device with its normal driver, and its
+  pings are answered. Behind that device is a small stand-in with fixed answers, not the
+  firmware.
+- The firmware compiles for a 32-bit RISC-V processor, but that version has not been run.
 
-The plan has 161 rules and 315 exact test scenarios, and every rule is
-[traced](docs/verification/trace.csv) to the scenarios that show it.
+Packet queues are the next big part. With them, Linux talks to the real firmware for the
+first time. Then comes the test the project is named after: crash the firmware at every
+single access to the card, and compare the result with a run that never crashed. The
+[plan](docs/plan.md) has all the steps.
 
-## Early evidence
+## Try it
 
-Before this repository existed, a throwaway test bench tried out the design. Its
-code is not used here, and it was run on a slightly earlier version of the
-specification. It shows that the idea can work. It says nothing about firmware
-in this repository.
+You need Git and Docker on an x86-64 Linux machine. The first run builds a container with
+all the tools, which takes a few minutes and about 3 GB of disk space.
 
-| Throwaway experiment | Result |
-| --- | --- |
-| 618,000 random steps with frequent CPU restarts | No failure |
-| Restart at each of 19,022 device accesses | No difference in the result |
-| Real Linux guest, 1,500 pings during almost 300 restarts, small prototype only | None lost |
-| Directed scenarios, 32 on the large and 29 on the small configuration | 2 failed on each: the trial firmware did not follow one late bandwidth rule |
+```sh
+git clone https://github.com/MohsenMohamad/crash-safe-nic-firmware
+cd crash-safe-nic-firmware
 
-## Find your way
+# Boot Linux in a virtual machine and let it ping the stand-in device
+ci/run.sh guest-smoke
 
-| Read | To learn |
-| --- | --- |
-| [Specification](docs/spec/README.md) | What is built. Start with [behavior](docs/spec/behavior.md) |
-| [Implementation plan](docs/plan.md) | Stages, gates and stopping points |
-| [Verification plan](docs/verification/plan.md) | How correctness is shown, and what is not claimed |
-| [Automation](docs/automation.md), [toolchain](docs/toolchain.md) | CI, results, tools and versions |
-| [Standards](docs/standards.md), [decisions](docs/decisions.md) | Quality rules, and why things are as they are |
-| [Contributing](CONTRIBUTING.md) | How a change gets in |
+# Send the firmware long random runs of good and broken commands
+ci/run.sh random change
+```
 
-## Roadmap
+After that, each of them takes about a minute. The last line is the result, for example
+`guest-smoke: 10 PASS in 33 s, exit 0`.
 
-- [x] Specification, implementation plan and verification plan
-- [x] Stage 0: container, CI, Linux guest talks to a fixed-answer device
-- [x] Stage 1: firmware loop with fair event service, on the card model
-- [x] Stage 2: all settings commands, each applied at a single point
-- [ ] Stages 3 and 4: queues, restart. **First complete milestone**
-- [ ] Stages 5 and 6: full Linux guest suite, management, bandwidth control. **All core features**
-- [ ] Stages 7 and 8: 32-bit RISC-V build, full campaign. **Core project complete**
-- [ ] Extension: crash-safe firmware update
+## How it is tested
+
+The expected results are written from the specification before the firmware code, and the
+firmware is written without looking at the tests. That way a mistake in the code is not
+simply copied into its test.
+
+Random runs mix good commands, broken commands and packets, and a second, independent
+implementation of the rules checks every answer. A failing run is saved and cut down to
+the few steps that still cause the failure. The code that validates commands is also
+checked with [CBMC](https://www.cprover.org/cbmc/), which covers every input up to a fixed
+size instead of a sample.
+
+To find out whether the tests are any good, bugs are planted on purpose. There are about
+60 so far, and each has to be caught by the test that was meant to find it.
+
+## Where to look
+
+- [`firmware/`](firmware): start with the main loop in [`core.c`](firmware/core.c).
+  [`ctrl.c`](firmware/ctrl.c) carries out the settings commands.
+- [`model/`](model): the simulated card.
+- [`host/`](host) and [`tests/`](tests): the random runs, the independent rules and all
+  other tests.
+- [`docs/`](docs): the [specification](docs/spec/README.md), the
+  [test plan](docs/verification/plan.md) and the reasons behind the
+  [design decisions](docs/decisions.md).
+
+To change something, read [CONTRIBUTING](CONTRIBUTING.md) first.
