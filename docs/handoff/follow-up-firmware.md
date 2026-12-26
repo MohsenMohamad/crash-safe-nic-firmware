@@ -1,8 +1,9 @@
 # Follow-up of stage 2: firmware within its computing time
 
 Bring the merged firmware within the new limits of the loop. Read the [common
-rules](README.md) first. You have the rights of *Firmware* in its table. Start when
-the first pull request of the checks of step 2f is on `main`.
+rules](README.md) first. You have the rights of *Firmware* in its table. That
+excludes the bug files in `docs/bugs/`, which name tests and checks. Start when the
+first pull request of the checks of step 2f is on `main`.
 
 ## Scope
 
