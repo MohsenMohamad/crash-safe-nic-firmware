@@ -18,6 +18,7 @@ results.
 | `tests/unit`, `tests/reference`, `tests/checks`, `tests/directed` | GoogleTest: single functions of `adapter/`, tests of `host/reference`, self-tests of `host/checks`, witnesses of every level |
 | `tests/rehearsal` | A small card with its firmware, written from the specification by verification. It tests the witnesses and the checks before the real parts exist, and closes no row |
 | `firmware/tests`, `model/tests` | Tests of the authors. They close no row |
+| `tests/rv32` | The runs that the job `rv32` records and repeats, and firmware images with a planted fault |
 | `tests/cbmc` | Bounded checks |
 | `tests/guest`, `tests/selftest`, `tests/capability` | pytest: Linux guest, the test package itself, the installed tools |
 | `tools/nict` | Python test package |

@@ -1,4 +1,4 @@
-"""CAP-10 to CAP-12, and CAP-21."""
+"""CAP-10 to CAP-12, CAP-21 and CAP-24."""
 
 import re
 
@@ -6,11 +6,15 @@ import pytest
 from unicorn import (
     UC_ARCH_RISCV,
     UC_ERR_WRITE_UNMAPPED,
+    UC_HOOK_BLOCK,
+    UC_HOOK_CODE,
     UC_MODE_RISCV32,
     Uc,
     UcError,
 )
 from unicorn.riscv_const import UC_RISCV_REG_A0, UC_RISCV_REG_A1, UC_RISCV_REG_PC
+
+from nict.rv32_image import instructions_in
 
 CODE = 0x80000000
 DEVICE = 0x40000000
@@ -124,3 +128,22 @@ def test_cap_21_unicorn_ends_a_run_at_wfi(assemble):
     machine = machine_with(busy)
     machine.emu_start(CODE, CODE + len(busy))
     assert machine.reg_read(UC_RISCV_REG_A1) == 2
+
+
+def test_cap_24_unicorn_blocks_give_the_number_of_instructions(assemble):
+    """The runner counts whole blocks, because a call for each instruction is slow. A block
+    ends with a jump. It goes on behind `wfi`, although the run ends there."""
+    code = assemble("li a1, 3\n1: addi a1, a1, -1\nmul a2, a1, a1\nbnez a1, 1b\nwfi\nnop\nj .\n")
+    blocks: list[tuple[int, int]] = []
+    steps: list[int] = []
+    machine = machine_with(code)
+    machine.hook_add(UC_HOOK_BLOCK, lambda _m, address, size, _d: blocks.append((address, size)))
+    machine.hook_add(UC_HOOK_CODE, lambda _m, address, _size, _d: steps.append(address))
+    machine.emu_start(CODE, 0)
+    counted = [instructions_in(bytes(machine.mem_read(*block))) for block in blocks]
+    # li with the first round, two more rounds, wfi.
+    assert counted == [4, 3, 3, 1]
+    assert len(steps) == sum(counted)
+    address, size = blocks[-1]
+    assert machine.mem_read(address, 4) == assemble("wfi\n")
+    assert size > 4

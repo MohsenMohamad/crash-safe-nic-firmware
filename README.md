@@ -45,7 +45,8 @@ with the same settings. The [specification](docs/spec/behavior.md) has the exact
 - An unmodified Ubuntu kernel uses the simulated device with its normal driver, and its
   pings are answered. Behind that device is a small stand-in with fixed answers, not the
   firmware.
-- The firmware compiles for a 32-bit RISC-V processor, but that version has not been run.
+- The firmware also compiles for a 32-bit RISC-V processor. That version runs in an
+  emulator, where it must talk to the card exactly as the normal one does.
 
 Packet queues are the next big part. With them, Linux talks to the real firmware for the
 first time. Then comes the test the project is named after: crash the firmware at every

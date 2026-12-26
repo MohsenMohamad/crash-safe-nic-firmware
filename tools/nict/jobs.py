@@ -239,7 +239,16 @@ JOBS = {
     ),
     "rv32": Job(
         run=rv32.run_rv32,
-        tools=("cmake", "ninja", "riscv64-unknown-elf-gcc", "riscv64-unknown-elf-readelf"),
+        tools=(
+            "cmake",
+            "ninja",
+            "gcc-15",
+            "g++-15",
+            "riscv64-unknown-elf-gcc",
+            "riscv64-unknown-elf-nm",
+            "riscv64-unknown-elf-objcopy",
+            "riscv64-unknown-elf-readelf",
+        ),
     ),
     # Not jobs of CI: `gcc`, `clang` and `sanitize` run the rows of closed stages.
     "directed": Job(

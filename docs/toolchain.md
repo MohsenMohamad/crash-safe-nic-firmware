@@ -32,7 +32,7 @@ project.
 | ccache | 4.12.3 | Objects of files that did not change | Distribution default. It hashes the source, the headers and the command |
 | ctcache | c56963d2ae8f | Results of clang-tidy for files that did not change | The version is the start of its SHA-256. Release 1.2.0 cannot hash comments in macros, so a later commit is installed by hash |
 | cppcheck | 2.19.0 | Static analysis of C | Independent of both compilers |
-| Unicorn | 2.1.4 | Executes the RV32 firmware | A library, so the model controls every device access |
+| Unicorn | 2.1.4 | Executes the RV32 firmware | A library, so a [recording](automation.md#recorded-runs) or the model answers every device access, and a run stops exactly at the first wrong one |
 | QEMU | 10.2.1 | Runs the Linux guest | Its generic vhost-user device has a `vq_size` setting. The Linux driver needs it |
 | Guest kernel | 6.8.0-163 from Ubuntu 24.04 | Stock `virtio_net` driver | The host interface rules marked L were observed on Linux 6.8 |
 | Python | 3.14.4 | Test package | Distribution default |
@@ -118,6 +118,7 @@ fails.
 | CAP-19 | gh-actions-lock | The lockfile of this repository | An action version that is not in the lockfile |
 | CAP-20 | `-fcallgraph-info=su` | Calls and frame sizes of a chain of three functions, equal to `-fstack-usage` | A call through a pointer has no known target |
 | CAP-21 | Unicorn | `wfi` ends a run, and the next run continues behind it | The same code without `wfi` runs to its end |
+| CAP-24 | Unicorn | The instructions of all blocks are the executed ones, counted one by one | A block that goes on behind `wfi`, where the run ends |
 | CAP-16 | SQLite | Valid row stored in a STRICT table | Text in an integer column refused |
 
 Known limits, which these tests check again:
@@ -131,6 +132,7 @@ Known limits, which these tests check again:
 | ctcache | By default it does not notice a removed `NOLINT`. It never notices another clang-tidy | `tools/nict/tidy.py` turns on both settings for comments and `ci/run.sh` keeps one cache for each image |
 | Unicorn | Accepts misaligned RAM access. Has no interrupt model | `-mstrict-align`. No claim about interrupts |
 | Unicorn | `wfi` ends a run with the program counter behind it | The runner takes this as the wait of the loop and continues there |
+| Unicorn | A call into Python for each instruction is slow | The runner counts whole blocks, up to a `wfi`. CAP-24 compares both |
 | Unicorn | Stale code is executed only within one run. Every new run translates again | CAP-12 rewrites the code during a run |
 | pytest | Version 9 ignores `--strict-markers` in `addopts` and only warns | `strict_markers = true` in `pyproject.toml` |
 
