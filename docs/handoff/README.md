@@ -1,22 +1,22 @@
 # Handoffs
 
-One file for each role of a stage. The stage in work is 2. The files of stage 1 stay
-as the record of what each role was told. The [verification
+One file for each role of a stage. The stage in work is 3. The files of earlier stages
+stay as the record of what each role was told. The [verification
 plan](../verification/plan.md#independence) says why the roles are separate.
 Everyone may read `docs/spec`, `docs/plan.md`, `docs/standards.md`,
 `docs/decisions.md`, `docs/toolchain.md`, `docs/automation.md` and `interface/`.
 
-| Path | [Verification](stage-2-verification.md) | [Random host](stage-2-random-host.md) | [Firmware](stage-2-firmware.md) | [Device model](stage-2-model.md) | [Qualification](stage-2-qualification.md) |
+| Path | [Verification](stage-3-verification.md) | [Random host](stage-3-random-host.md) | [Firmware](stage-3-firmware.md) | [Device model and adapter](stage-3-model.md) | [Qualification](stage-3-qualification.md) |
 | --- | --- | --- | --- | --- | --- |
 | `docs/verification/plan.md`, `witnesses.md` | Read | Read | **No** | **No** | Read |
 | The rest of `docs/verification/` | Read | **No** | **No** | **No** | Read |
 | `docs/bugs/` | Read | **No** | **No** | **No** | Read |
 | `host/reference`, `host/checks` | Write | Read | **No** | **No** | Read |
-| `host/random` | **No** | Write | **No** | **No** | Read |
+| `host/random`, `host/explore` | **No** | Write | **No** | **No** | Read |
 | `tests/` | Write | **No** | **No** | **No** | Read |
 | `tools/nict/structure.py` | Write | **No** | **No** | **No** | Read |
 | `firmware/` | **No** | **No** | Write | **No** | Read |
-| `model/` | **No** | **No** | **No** | Write | Read |
+| `model/`, `adapter/` | **No** | **No** | **No** | Write | Read |
 | Handoffs of other roles | Read | **No** | **No** | **No** | Read |
 
 The bug files name tests, checks and planted defects, so they follow the row of
@@ -26,15 +26,26 @@ The bug files name tests, checks and planted defects, so they follow the row of
 file. The tree is public, so this is a rule of conduct and not a lock. A role that
 has opened a forbidden file says so in its report.
 
-Stage 2 runs in this order. A step starts when the one before it is on `main`.
+The [second reading](stage-3-second-reading.md) is a role of its own. It reads its handoff
+and the virtio standard, and nothing else here. Nobody else reads its answers before the
+contract role has compared them.
 
-1. Verification.
-2. Device model, firmware and random host, each in its own session at the same time. The device model is merged before the firmware.
-3. Qualification.
+Stage 3 runs in this order. A step starts when the one before it is on `main`. Steps with the
+same number run at the same time.
 
-The [follow-up of stage 2](../plan.md#computing-time) has two more, for the computing
-time: [checks](follow-up-checks.md), with the rights of Verification, and
-[firmware](follow-up-firmware.md), with those of Firmware. The plan gives their order.
+| Step | Part | Who |
+| ---: | --- | --- |
+| 1 | | The [follow-up of stage 2](../plan.md#computing-time) ends: [checks](follow-up-checks.md) and [firmware](follow-up-firmware.md) |
+| 2 | 1 | Verification |
+| 2 | 2 | Second reading |
+| 3 | 1 | Device model with adapter, firmware. The device model is merged first |
+| 4 | 1 | Qualification: Linux joins |
+| 5 | 2 | Verification, contract role: comparison with the second reading, then the freeze |
+| 6 | 2 | Device model, firmware, random host. The device model is merged first |
+| 7 | 2 | Qualification: the driver reload joins |
+| 8 | 3 | Verification |
+| 9 | 3 | Device model, firmware, random host with the explorer. The device model is merged first |
+| 10 | 3 | Qualification of the whole stage |
 
 ## For every role
 

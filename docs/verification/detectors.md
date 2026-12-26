@@ -25,6 +25,21 @@ table](../spec/device-interface.md#races).
 9. The defect list and the intended checks are frozen before the first campaign.
 10. *Masked* means that a more direct check is switched off for this run only, so that the named check has to decide.
 
+## Rows that the mutation run replaces
+
+From stage 3 on, the [mutation run](../handoff/stage-3-qualification.md#mutation-run) stands
+for the extended rows below. Their change is one operator, one constant, one condition, one
+statement left out or two exchanged. They get no patch, and rules 2 to 8 do not apply.
+Instead the run must contain the change, and the check in the column *Detector* must find it.
+
+| Stage | Replaced |
+| ---: | --- |
+| 3 | F-14, F-15, F-18, F-88, M-01, M-02, M-04, M-13, M-19 to M-26, M-29, M-30, M-37 to M-39, M-42, M-46, M-47, M-55, M-58, M-59, M-61, M-63 |
+
+Every core row stays planted by hand, and so do F-58, F-64, F-74, F-107, M-17, M-45, M-48,
+M-60, M-62 and M-65. They change a structure, a moment or an order between two parties, as
+real mistakes in races and restarts do. The contract of a later stage adds its line here.
+
 ## Firmware defects
 
 *Wrong alarm* names a check that could fire first or instead. It must not
