@@ -175,7 +175,7 @@ with the rate at its beginning.
 | 0 | DISABLED | No | No |
 | 1 | RUN | Yes | Yes |
 | 2 | STOPPING | No | Yes. Finishes everything that was fetched |
-| 3 | ABORTING | No | Yes, but no used entry |
+| 3 | ABORTING | No | Yes, but no used element and no used index becomes visible |
 | 4 | HALTED | No | No |
 | 5 | ERROR | No | Yes. Finishes everything that was fetched |
 
@@ -185,13 +185,13 @@ with the rate at its beginning.
 | 2 STOP | RUN, ERROR | STOPPING |
 | 3 ABORT | RUN, STOPPING, ERROR | ABORTING |
 | 4 RESUME | HALTED, host-enabled, DRIVER_OK | RUN. Indices kept. Q_ERR = 0 |
-| 5 RELEASE | HALTED | DISABLED. Indices cleared |
+| 5 RELEASE | HALTED | DISABLED. The device forgets its indices and Q_BYTES stays. The configured base is a value of the host and stays |
 | 6 FORCE | ABORTING | HALTED. Remaining chains are discarded and their DMA is fenced |
 
 | Automatic transition | Effect |
 | --- | --- |
 | RUN, bad ring content | ERROR with Q_ERR |
-| STOPPING or ABORTING, Q_INFLIGHT = 0 | Waiting notification handled by [COA-05](host-interface.md#notification-coalescing), then HALTED |
+| STOPPING or ABORTING, Q_INFLIGHT = 0 | Waiting notification handled by [COA-05](host-interface.md#notification-coalescing), then HALTED. If nothing is in flight at the command itself, this happens at the same moment |
 
 - **QUE-01** Every state change and host-enable change sets the queue's pending bit.
 - **QUE-02** An illegal command changes nothing and sets ERR_STICKY bit 0.
@@ -201,6 +201,16 @@ with the rate at its beginning.
 - **QUE-06** While RESET_REQ is set no queue fetches, whatever its state.
 - **QUE-07** ABORT or FORCE of the control queue empties the command slot and sets the next fetch back to the discarded chain, so RESUME fetches it again. Discarded RX and TX chains are not fetched again.
 - **QUE-08** Discarding a chain cancels its packet and releases the settings generation that the packet held.
+- **QUE-09** ABORT discards at once every chain without an unfinished DMA operation whose frame is not on the wire. The other chains are discarded one by one, each when its last operation has ended or its frame has left.
+
+In ABORTING an operation that ends has its effect, except **element** and **index**. So
+the bytes of a frame or a status byte can still reach guest memory. A command whose read
+ends then does not fill the slot. An operation **data** that ends starts nothing new. If
+the element of a chain is visible already but its index is not, the chain counts as
+discarded.
+
+A frame that has begun to leave always leaves completely. If its chain is discarded, it
+counts as TX_DISCARD and not as sent. FORCE does not wait for it.
 
 QUE-07 keeps the guest alive: Linux waits for a control command without a time
 limit. Running the command twice is safe by CTL-04. A discarded RX or TX chain
@@ -302,26 +312,33 @@ are seeded random data.
 
 ## Races
 
-The interface permits these overlaps. Each has one required outcome.
+The interface permits these overlaps. Each order of the two events has one required
+outcome. Events at the same time come in the order of
+[BEH-01](behavior.md#time-and-order).
 
-| # | Overlap | Outcome |
-| --- | --- | --- |
-| R1 | Host reset while DMA is in flight | ABORT, then RELEASE of every queue, then RESET_DONE |
-| R2 | DMA never finishes | FORCE after the deadline in [firmware](firmware.md#queue-reconciler) |
-| R3 | New work while STOPPING | Served after RESUME, by QUE-03 |
-| R4 | DMA completes after FORCE and a new START | QUE-04. The new use of the ring is unaffected |
-| R5 | Coalescing timer expires during STOPPING or ABORTING | One notification in total. None if a device reset is requested |
-| R6 | Host reset while a control command is pending | The abort of the control queue empties the slot. The firmware drops the command by CCX-03 |
-| R7 | CPU restart before CC_DONE | The slot stays full and the command runs again |
-| R8 | CPU restart inside a transaction | DEV-03 discards it |
-| R9 | CPU restart after COMMIT and before CC_DONE | The command runs again and commits equal settings |
-| R10 | Host reset while queues are STOPPING or HALTED | ABORT from STOPPING. RELEASE from HALTED |
-| R11 | Host reset between a firmware read and its START | START is illegal, because DRIVER_OK is clear |
-| R12 | Level changes between clear and read | The bit is set again. One extra pass finds nothing to do |
-| R13 | The queue changes state, or the host disables it, between a firmware read and its command | The command is illegal and has no effect. The next pass reads the new state |
+| # | Overlap | If this comes first | If the other comes first |
+| --- | --- | --- | --- |
+| R1 | Host reset while DMA is in flight | The operation ends before ABORT: the queue goes on as in RUN, but fetches nothing. The chain is returned and may be notified | ABORT before the end: the bytes of the operation may still reach guest memory, the chain is discarded. Either way RELEASE of every queue follows, then the defaults, then RESET_DONE |
+| R2 | FORCE at the [deadline](firmware.md#queue-reconciler) and the end of a slow DMA operation | The operation ends: the queue is HALTED without FORCE. If the end falls between the read of Q_STATE and FORCE, it is R13 | FORCE: HALTED at once. The late end changes nothing |
+| R3 | A new chain with its doorbell, and STOP | The chain is fetched before STOP: it is finished and returned. If no place or no tokens were left for it, it counts as not fetched | STOP: the chain is served after RESUME, by QUE-03 and without a new doorbell |
+| R4 | The end of a fenced operation and a new START of the same ring | The end: it changes nothing | START: the late end still changes no byte, no index, no counter, no age and no state of the new use |
+| R5 | Coalescing timer, and STOP or ABORT | The timer: one notification then. HALTED sends another one only if a chain was used in between | STOP or ABORT: nothing when the timer is due. One notification with HALTED for all chains that wait. None if a device reset is requested |
+| R6 | Host reset while a control command is pending | CC_DONE before the ABORT of the control queue: the write is accepted. The status byte may become visible, a used entry only before ABORT | ABORT: it empties the slot. The firmware drops the command by CCX-03, without COMMIT and without CC_DONE. Either way the settings are the reset values at RESET_DONE |
+| R7 | CPU restart and CC_DONE | CC_DONE: the slot is empty and nothing runs again | The restart: the slot stays full and the command runs again |
+| R8 | CPU restart and COMMIT | COMMIT: R9 | The restart: DEV-03 discards the transaction, and the active settings are unchanged |
+| R9 | CPU restart between COMMIT and CC_DONE | The command runs again and commits equal settings. One status byte | |
+| R10 | Host reset while a queue is STOPPING | The queue becomes HALTED before ABORT: RELEASE. If this falls between read and command, it is R13 | ABORT: ABORTING, whose deadline starts when the firmware first reads it. A queue that is ABORTING already gets no second ABORT and keeps its deadline. HALTED gets RELEASE |
+| R11 | Host reset, and START or RESUME | The command: accepted. The queue fetches nothing by QUE-06 and gets ABORT | The reset: the command is illegal, because DRIVER_OK is clear |
+| R12 | A change of a level, and the clear of its bit with the read behind it | The change comes before the clear: one pass | Between clear and read: the pass acts on the new level, the bit is set again, and one extra pass finds nothing to do. After the read: the next pass acts on it |
+| R13 | A change of the queue state or its host-enable, and a command | The command: it applies to the state that was read | The change: a command that is illegal in the new state has no effect, and the next pass reads the new state. A command that is still legal, such as STOP after RUN has become ERROR, applies |
+| R14 | The host enables a queue again while it is STOPPING or ABORTING, and HALTED | The enable: no command until the queue is HALTED, then RESUME. The deadlines go on | HALTED: RESUME after the enable |
+| R15 | The end of the classification of a frame, and the queue leaving RUN or RESET_REQ | The end: the frame fetches its chain and has a delivery in flight | The change: QUEUE counts, and no chain is fetched |
+| R16 | A doorbell, and START or RESUME | The doorbell: it reads nothing, and the start finds the chain by QUE-03 | The start: the doorbell finds the chain. Either way it is fetched once |
 
 R11 and R13 make ERR_STICKY bit 0 possible in correct operation. The firmware
 clears it, writes a trace record and requests an [early
 sweep](firmware.md#sweep). The other bits mean a firmware defect and raise a
 MISUSE event. The device model records for each illegal command whether R11 or
-R13 explains it. An unexplained one fails the test.
+R13 explains it. An unexplained one fails the test. An explained command was legal by what
+the firmware read last in Q_STATE and Q_HOST of this queue and in HOST_STATE. It is R11 if
+RESET_REQ has been raised since that read of HOST_STATE, and otherwise R13.

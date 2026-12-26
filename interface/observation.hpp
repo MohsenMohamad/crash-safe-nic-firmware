@@ -45,6 +45,8 @@ enum class Observed : std::uint8_t {
     config_notify [[maybe_unused]],    //          -              -              -
     frame_sent [[maybe_unused]],       //          queue          frame bytes    chain
     frame_end [[maybe_unused]],        //          frame number   virtqueue, or DROP_BASE + k
+    discard [[maybe_unused]],          //          queue          -              chain
+    refused [[maybe_unused]],          //          Q_CMD address  11 for R11, 13 for R13, 0
 };
 
 /// The DMA operations of a chain, in the order of docs/spec/device-interface.md, *Chains
@@ -90,7 +92,8 @@ inline constexpr std::uint32_t DROP_BASE = 0x100;
 /// observer may read them. `used_element` and `used_index` follow their `guest_write`.
 /// `available_index`, `used_index` and `available_flags` stand for the call of the order
 /// function of VHU-07. A `classify_end` that names a queue pair is followed by one
-/// `frame_end` for the same frame, at once or when its chain ends.
+/// `frame_end` for the same frame, at once or when its chain ends. `refused` follows the
+/// `write` of an illegal queue command and names the race that explains it, 0 for none.
 ///
 /// `fault` is an illegal use of the device or of this interface, and fails the test.
 /// An illegal access is recorded like any other, a read with value 0, and the `fault`

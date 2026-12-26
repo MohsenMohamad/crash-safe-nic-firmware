@@ -86,6 +86,7 @@ possible. It is unusable with the Linux driver, which needs larger rings.
 | Frame length on the wire | 14–1,518 bytes | same | Linux 6.8 posts 1,530-byte buffers, 12 of them header |
 | Control command window | 4,096 bytes | same | Largest command without overflow is 309 bytes. 4,096 bytes hold up to 681 MAC addresses |
 | DMA latency | 1–200 µs, seeded | 1–4 µs | Test stimulus, not a hardware claim |
+| Classification of a frame | 0–200 µs, seeded | 0–4 µs | The same |
 
 Frame length counts bytes from the destination MAC to the end of the payload.
 The frame check sequence is outside this contract.
