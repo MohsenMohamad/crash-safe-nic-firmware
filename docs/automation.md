@@ -137,9 +137,7 @@ storage](https://docs.github.com/en/actions/reference/limits).
 limits](spec/firmware.md#computing-time). The job `rv32` measures the image on
 recorded runs, writes the page to `build/reports/rv32/timing.md` and compares it with
 the committed one. A difference fails, and so does a cost over a limit. Nobody edits
-the page by hand: a change copies the new one. The limit of a pass fails the job as soon as
-the firmware [has the property `NIC_ROTATION`](plan.md#computing-time). Until then a pass
-over it is only shown.
+the page by hand: a change copies the new one.
 
 Each failure names the rule, the handler, what the pass handled, the limit and the cost. The
 device accesses of the longest such pass are in the `registers.jsonl` of its recording in

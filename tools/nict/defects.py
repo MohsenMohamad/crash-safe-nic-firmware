@@ -11,7 +11,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from nict import directed, structure
@@ -71,8 +71,6 @@ class Defect:
     places: tuple[tuple[str, str], ...]  # rule and field
     masked: str = ""
     in_batches: bool = False
-    # The place for a firmware in which every 4th run rotates, if it is another one.
-    every4: tuple[str, str] | None = None
 
     @property
     def is_structural(self) -> bool:
@@ -127,9 +125,6 @@ def read_defects(stage: int, directory: Path = DIRECTORY) -> dict[str, Defect]:
             masked=entry.get("masked", ""),
             in_batches=entry.get("batches", False),
             places=tuple((place["rule"], place["field"]) for place in places),
-            every4=(entry["every4"]["rule"], entry["every4"]["field"])
-            if "every4" in entry
-            else None,
         )
     return defects
 
@@ -336,11 +331,6 @@ class Workspace:
         # The path of Python is absolute, so the preset has no say in it.
         return self._run_program("gcc", [sys.executable, "-m", "nict.jobs", *trigger.split()])
 
-    def rotation(self, preset: str) -> int:
-        """The rule of LOP-02 that the firmware of a built preset follows."""
-        file = self.directory / "build" / preset / "firmware-rotation.txt"
-        return int(file.read_text(encoding="utf-8"))
-
     def replay(self, preset: str, file: Path) -> Run:
         return self._run_program(preset, [RANDOM_HOST, "replay", str(file)])
 
@@ -369,8 +359,6 @@ class Workspace:
 def run_witness_defect(defect: Defect, workspace: Workspace, patches: Path) -> str:
     workspace.apply(patches / f"{defect.name}.patch")
     workspace.build(defect.preset)
-    if defect.every4 and workspace.rotation(defect.preset) == 4:
-        defect = replace(defect, places=(defect.every4,))
     masked = [defect.masked] if defect.masked else []
     caught = judge_trigger(defect, workspace.run(defect.preset, defect.trigger, masked))
     judge_neighbor(defect, workspace.run(defect.preset, defect.neighbor, masked))

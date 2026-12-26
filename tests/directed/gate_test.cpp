@@ -24,16 +24,14 @@ TEST_F(GATE_01, LongestWaitUnderASaturatingLoad) {
     bench.on_after = nullptr;
     bench.drain();
 
-    // Eight events in turn. 33 passes of 25.6 us are 0.85 ms, and 129 are 3.3 ms.
-    const std::uint64_t every = nic::checks::spec::rotating_every();
-    const std::uint64_t limit_ns = every == 4 ? 850'000 : 3'300'000;
+    // Eight events in turn, and 33 passes of 25.6 us at most.
     bool saturated = true;
     for (std::uint32_t event = 0; event < EVENT_COUNT; ++event) {
         const auto& longest = bench.suite().waits().longest(event);
-        const std::uint64_t runs = event == EVENT_FATAL ? 2 : 8 * every;
+        const std::uint64_t runs = event == EVENT_FATAL ? 2 : 32;
         saturated = saturated && longest.runs >= runs;
         EXPECT_LE(longest.runs, runs) << nic::checks::spec::kEventNames.at(event);
-        EXPECT_LE(longest.ns, limit_ns) << nic::checks::spec::kEventNames.at(event);
+        EXPECT_LE(longest.ns, 850'000U) << nic::checks::spec::kEventNames.at(event);
         std::cout << std::format("WAIT {} {} runs {} ns\n",
                                  nic::checks::spec::kEventNames.at(event), longest.runs,
                                  longest.ns);

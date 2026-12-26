@@ -83,31 +83,25 @@ TEST(Literal, W_LOP_02_FromPowerOn) {
     Generator g;
     g.after_clear = [&g](std::uint32_t event) { raise(g, event); };
     g.start(0);
-    const std::uint64_t every = spec::rotating_every();
-    for (std::uint64_t i = 0; i < 8 * every; ++i) {
+    for (int i = 0; i < 32; ++i) {
         g.pass();
     }
     const auto passes = passes_of(g);
-    for (std::uint64_t number = 1; number <= 8 * every; ++number) {
-        EXPECT_EQ(run(passes, number).event, number % every == 0 ? (number / every) - 1 : 0)
-            << number;
+    for (std::uint32_t number = 1; number <= 32; ++number) {
+        EXPECT_EQ(run(passes, number).event, number % 4 == 0 ? (number / 4) - 1 : 0) << number;
     }
-    EXPECT_EQ(run(passes, 3 * every).queues, 0x1FFU);
+    EXPECT_EQ(run(passes, 12).queues, 0x1FFU);
 }
 
 TEST(Literal, W_LOP_02_Few) {
     struct Case {
         Events kept;
-        Events rotating;  ///< The first four rotating runs behind run 8.
+        Events rotating;  ///< Runs 12, 16, 20 and 24.
     };
     const std::vector<Case> cases = {{.kept = {2, 5, 6}, .rotating = {2, 5, 6, 2}},
                                      {.kept = {2, 7}, .rotating = {2, 7, 2, 7}},
                                      {.kept = {2}, .rotating = {2, 2, 2, 2}},
                                      {.kept = {7}, .rotating = {7, 7, 7, 7}}};
-    const std::uint64_t every = spec::rotating_every();
-    // The clear start has 8 runs, so it holds the first two of them if every 4th rotates.
-    const std::uint64_t before = 8 / every;
-    const std::uint64_t last = (before + 4) * every;
     for (const Case& row : cases) {
         Generator g;
         g.clear_start();
@@ -115,14 +109,13 @@ TEST(Literal, W_LOP_02_Few) {
             raise(g, event);
         }
         g.after_clear = [&g](std::uint32_t event) { raise(g, event); };
-        for (std::uint64_t i = 9; i <= last; ++i) {
+        for (int i = 9; i <= 24; ++i) {
             g.pass();
         }
         const auto passes = passes_of(g);
-        for (std::uint64_t number = 9; number <= last; ++number) {
+        for (std::uint32_t number = 9; number <= 24; ++number) {
             EXPECT_EQ(run(passes, number).event,
-                      number % every == 0 ? row.rotating.at((number / every) - before - 1)
-                                          : row.kept.front())
+                      number % 4 == 0 ? row.rotating.at((number / 4) - 3) : row.kept.front())
                 << number;
         }
     }

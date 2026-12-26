@@ -21,7 +21,6 @@ set(CMAKE_CXX_STANDARD 23)
 include_directories(${CMAKE_SOURCE_DIR})
 enable_testing()
 add_library(checks INTERFACE)
-add_library(firmware_rotation INTERFACE)
 """
 # Each part with its files. The machine calls the firmware and the firmware calls
 # the machine, from different objects, so the order of linking matters.

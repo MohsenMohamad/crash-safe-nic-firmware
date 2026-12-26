@@ -33,9 +33,8 @@ TEST(Seed17, HasTheSameRecordInEveryBuild) {
                  });
         return result;
     };
-    const bool fourth = checks::spec::rotating_every() == 4;
-    EXPECT_EQ(hash(Profile::primary), fourth ? 0xE4A1B37487512F48U : 0xA4E374412AABE00FU);
-    EXPECT_EQ(hash(Profile::small), fourth ? 0xA28D8572B009D03AU : 0xDC32F3335E7E4BD3U);
+    EXPECT_EQ(hash(Profile::primary), 0xE4A1B37487512F48U);
+    EXPECT_EQ(hash(Profile::small), 0xA28D8572B009D03AU);
 }
 
 TEST(SeedReport, ComesBackFromItsTextAndTheLastCompleteOneCounts) {

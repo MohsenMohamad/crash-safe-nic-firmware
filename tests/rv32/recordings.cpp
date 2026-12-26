@@ -75,9 +75,8 @@ class Card final : private nic::Scheduler {
     /// the last rotating run has served `event`, so `event` comes last in its search.
     void choose_last(std::uint32_t event) {
         const auto& cpu = machine_.suite().timeline().cpu;
-        const std::uint64_t every = spec::rotating_every();
         const auto until_rotating = [&] {
-            while ((cpu.runs() + 1) % every != 0) {
+            while ((cpu.runs() + 1) % spec::kRotatingEvery != 0) {
                 raise(EVENT_MBOX);
                 run_for(20 * kUs);
             }
