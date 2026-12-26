@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -25,6 +26,8 @@ struct Card {
     /// How long the card may take for one step. After that, SIGALRM ends the process.
     /// Without a limit, 0, nothing ends an endless loop.
     std::chrono::milliseconds step_limit{0};
+    /// Where each episode leaves its record, in the place of the one before.
+    std::optional<std::filesystem::path> save = std::nullopt;
 };
 
 /// Every check that judges a card of stage 2.
