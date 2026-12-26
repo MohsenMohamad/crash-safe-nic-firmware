@@ -25,6 +25,7 @@
 #include "host/checks/spec.hpp"
 #include "host/random/hash.hpp"
 #include "host/random/operation.hpp"
+#include "host/random/recording.hpp"
 #include "interface/observation.hpp"
 #include "interface/testbench.hpp"
 
@@ -40,8 +41,9 @@ constexpr std::uint64_t kSlotLimitNs = 100'000'000;
 /// One card with its schedule.
 class Table final : private Scheduler, private Observer {
   public:
-    Table(const Card& card, const Beginning& beginning)
+    Table(const Card& card, const Beginning& beginning, Observer* recording)
         : profile_{card.profile},
+          recording_{recording},
           card_{card.profile,
                 PowerOn{.time_us = beginning.time_us,
                         .hw_id = {},
@@ -81,8 +83,9 @@ class Table final : private Scheduler, private Observer {
     void release_generation();
 
     Profile profile_;
-    /// Before the card, whose first entry comes from its constructor.
+    // Before the card, whose first entry comes from its constructor.
     Hash hash_;
+    Observer* recording_;
     checks::JudgedMachine card_;
     /// The action whose place has not come yet.
     const Action* placed_ = nullptr;
@@ -187,6 +190,9 @@ void Table::observe(const Observation& entry) noexcept {
     hash_.add(entry.time_ns);
     hash_.add((std::uint64_t{entry.address} << 32U) | entry.value);
     hash_.add(std::to_underlying(entry.kind));
+    if (recording_ != nullptr) {
+        recording_->observe(entry);
+    }
 }
 
 void Table::shut_down() {
@@ -313,7 +319,12 @@ Failure signature(const Failure& failure) {
 
 Played play(const Card& card, const Beginning& beginning, const Source& source,
             const Listener& listener) {
-    Table table = on_card(card, [&] { return Table{card, beginning}; });
+    std::optional<Recording> recording;
+    if (card.save) {
+        recording.emplace(*card.save);
+    }
+    Table table =
+        on_card(card, [&] { return Table{card, beginning, recording ? &*recording : nullptr}; });
     std::uint64_t steps = 0;
     while (!table.stopped()) {
         const std::optional<Operation> operation = source(table.state());
@@ -327,7 +338,11 @@ Played play(const Card& card, const Beginning& beginning, const Source& source,
         on_card(card, [&] { table.run(*operation); });
         ++steps;
     }
-    return on_card(card, [&] { return table.finish(steps); });
+    Played played = on_card(card, [&] { return table.finish(steps); });
+    if (recording) {
+        recording->finish();
+    }
+    return played;
 }
 
 Played play(const Card& card, const Episode& episode) {

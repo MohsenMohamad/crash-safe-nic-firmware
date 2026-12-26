@@ -17,6 +17,7 @@
 
 #include "host/random/campaign.hpp"
 #include "host/random/identity.hpp"
+#include "host/random/recording.hpp"
 #include "host/random/replay.hpp"
 #include "host/random/tests/flaws.hpp"
 #include "host/random/tests/printing.hpp"
@@ -207,6 +208,35 @@ TEST_F(CommandLine, FailsAndShrinksAndReplays) {
         // Another flaw in the same episode does not count as the recorded one.
         EXPECT_FALSE(command(Flaw::shown_shadow, {"replay", path}).says("the recorded failure"));
     }
+}
+
+/// The first episode begins at another time than the last one.
+TEST_F(CommandLine, SavesTheLastEpisodeOfAReplay) {
+    (void)run(Flaw::none, {"--seeds", "17", "--steps", "1500", "--record"});
+    const std::filesystem::path path = file("small-17", kRecordFile);
+    const auto replay = parse_replay(read(path));
+    ASSERT_TRUE(replay) << replay.error();
+    ASSERT_GT(replay->episodes.size(), 1);
+    const Result result = command(Flaw::none, {"replay", path, "--save", file("saved", "")});
+    EXPECT_EQ(result.code, 0) << result.output;
+    const std::string registers = read(file("saved", kRegistersFile));
+    EXPECT_TRUE(registers.starts_with(R"({"number":0,"time_ns":0,"kind":"cpu_start",)"));
+    EXPECT_EQ(registers.rfind(R"("number":0,)"), 1) << "more than one episode";
+    EXPECT_TRUE(registers.ends_with(R"("kind":"closed","address":0,"value":0})"
+                                    "\n"));
+    EXPECT_EQ(std::filesystem::file_size(file("saved", kRetainedFile)), 8192);
+}
+
+/// The process ends in the middle of a pass. What happened before is there.
+TEST_F(CommandLine, SavesWhatACrashLeaves) {
+    (void)run(Flaw::crash, {"--seeds", "257"});
+    const std::filesystem::path path = file("small-257", kReplayFile);
+    const Result result = command(Flaw::crash, {"replay", path, "--save", file("saved", "")});
+    EXPECT_EQ(result.code, 1) << result.output;
+    const std::string registers = read(file("saved", kRegistersFile));
+    EXPECT_TRUE(registers.ends_with("}\n"));
+    EXPECT_FALSE(registers.contains("closed"));
+    EXPECT_EQ(std::filesystem::file_size(file("saved", kRetainedFile)), 8192);
 }
 
 TEST_F(CommandLine, ComparesNothingWithAnotherProgram) {

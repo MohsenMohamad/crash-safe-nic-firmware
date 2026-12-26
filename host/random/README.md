@@ -29,6 +29,7 @@ build/gcc/host/random/random_host replay build/random-host/small-31/shrunk.jsonl
 | --- | --- |
 | `--profile` | Refuse a file of another profile |
 | `--other-program` | Run a file of another source. Its record is not compared |
+| `--save` | Directory for the record of the last episode, see [Saved run](#saved-run) |
 | `--time-limit` | As above |
 
 The last line is the result, and the exit code says the same.
@@ -58,6 +59,7 @@ the card.
 | [commands.hpp](commands.hpp), [frames.hpp](frames.hpp) | Bytes for a command with one chosen fault, and for a frame with one aim |
 | [player.hpp](player.hpp) | Runs an episode on a judged card and applies the schedule |
 | [replay.hpp](replay.hpp), [shrink.hpp](shrink.hpp) | Replay files, and smaller episodes with the same failure |
+| [recording.hpp](recording.hpp) | The files of a saved run |
 | [campaign.hpp](campaign.hpp), [workers.hpp](workers.hpp) | A whole seed, and one process for each |
 | [fuzz.hpp](fuzz.hpp) | Command sequences for libFuzzer |
 
@@ -113,6 +115,15 @@ The same commit gives the same operations and hashes with every compiler. Only `
 differs. A file of another commit is refused, because its record cannot be promised.
 After a crash or an expired step, the file ends with the operation in which it happened,
 and with `crash`.
+
+## Saved run
+
+`replay --save` writes two files, also if the run fails or crashes.
+
+| File | Content |
+| --- | --- |
+| `registers.jsonl` | One line for each entry of [observation.hpp](../../interface/observation.hpp), with the fields `number`, `time_ns`, `kind`, `address` and `value`. The last line has the kind `closed`. Without it the file is not complete |
+| `firmware.bin` | The 8 KiB of [retained RAM](../../docs/spec/management.md#retained-ram-layout), as far as the accesses show it. A word that nobody has read or written since the power-on is 0 |
 
 ## Fuzzing
 

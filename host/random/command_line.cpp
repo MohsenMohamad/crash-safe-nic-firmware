@@ -46,6 +46,7 @@ constexpr std::string_view kUsage = R"(usage:
          [--steps N] [--jobs N] [--time-limit SECONDS] [--shrink-runs N] [--output DIRECTORY]
          [--record]
   replay FILE [--profile small|primary] [--other-program] [--time-limit SECONDS]
+         [--save DIRECTORY]
 )";
 
 /// The sets of docs/verification/plan.md. The qualification set begins with the change set.
@@ -98,6 +99,7 @@ struct Options {
     bool record = false;
     bool other_program = false;
     std::optional<std::filesystem::path> file;
+    std::optional<std::filesystem::path> save;
 };
 
 std::invalid_argument wrong(std::string_view option, std::string_view value) {
@@ -175,6 +177,8 @@ bool set_option(Options& options, std::string_view option, std::string_view valu
         options.shrink_runs = to_number(option, value);
     } else if (option == "--output") {
         options.output = value;
+    } else if (option == "--save") {
+        options.save = value;
     } else {
         return false;
     }
@@ -447,8 +451,10 @@ State run_file(const Options& options, const Program& program, std::ostream& out
     if (other && !options.other_program) {
         return error(out, *other + ". --other-program runs it without comparing the record");
     }
-    const Card card{
-        .profile = replay->profile, .make = program.make, .step_limit = scaled(kStepLimit)};
+    const Card card{.profile = replay->profile,
+                    .make = program.make,
+                    .step_limit = scaled(kStepLimit),
+                    .save = options.save};
     const std::array<Work, 1> work = {
         [&](const auto& send) { send(to_text(rerun(card, *replay, !other))); }};
     const std::vector<WorkResult> results = run_workers(work, 1, scaled(options.limit));
