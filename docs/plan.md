@@ -254,8 +254,8 @@ The target needs two changes:
 - LOP-04 limits the cost of a pass to 100 µs. The limit of 256 accesses stays. Work that does not fit is split over passes.
 
 The wait stays within 3.3 ms with computing time included, so no deadline changes and no
-promise to the host or the client gets weaker. The firmware is close already: of the 11,300 instructions of the longest
-pass, 3,400 clear a buffer byte by byte.
+promise to the host or the client gets weaker. The firmware is close already: of the
+11,300 instructions of the longest pass, 3,400 clear a buffer byte by byte.
 
 `docs/timing.md` shows for each handler the longest measured pass, the limit and the
 margin, with the input that caused it. The job `rv32` fails if a pass exceeds the limit
@@ -279,15 +279,15 @@ of the specification.
 
 **Second reading.** Before the expected results of the race table are frozen, a
 separate role that has not seen them works out the same cases from the virtio standard
-and the register description. The two versions are compared. Each difference is settled in the
-specification first.
+and the register description. The two versions are compared. Each difference is settled
+in the specification first.
 
 **Mutation script.** A script makes small changes to the firmware and the device model,
 one at a time, and reports which ones no test notices. It runs once at the end of each
-stage, outside pull requests, and each survivor gets a reason or a new test. From here on it
-replaces most defects planted by hand. Those for races and restarts stay, because a
-small mechanical change rarely looks like one. The contract of the stage marks the rows
-that it replaces.
+stage, outside pull requests, and each survivor gets a reason or a new test. From here
+on it replaces most defects planted by hand. Those for races and restarts stay, because
+a small mechanical change rarely looks like one. The contract of the stage marks the
+rows that it replaces.
 
 ### Tools for finding a fault
 
@@ -311,14 +311,43 @@ script has no survivor without a reason. The commands of `docs/debugging.md` run
 | 4a | Retained record |
 | 4b | Restart sweep over start, control commands, host reset and queue operations |
 | 4c | Health table, failed state, writer of the event ring |
+| 4d | Crash decoder. `nict crash` turns a panic record into function, file and line, and adds the last lines of the timeline |
 
 Gate: for each of these operations, a CPU restart at every device access gives
 the final state and acknowledgement of the uninterrupted run. Each health fault
-is reported within its bound.
+is reported within its bound. An illegal instruction and a failed check, planted at known
+lines of the RV32 image, are decoded to exactly these lines.
+
+For the decoder the panic record also needs the return address and a part of the build
+ID. The contract of this stage adds them. The decoder refuses an image that is not the
+one that crashed.
 
 *Stopping point A: a complete, smaller project.* Settings, queues, reset and
 restart work and are verified in process. Linux has run only the smoke test of
 step 3b, so support for an unmodified Linux guest is not claimed here.
+
+## Board: a real CPU
+
+Optional, after stopping point A. No other stage waits for it. Everything until here ran
+on a PC. Now the same firmware sources run on a microcontroller, while the network card
+stays the device model on the PC.
+
+The board is a Raspberry Pi Pico 2. Its [RP2350](https://www.raspberrypi.com/products/rp2350/)
+holds RISC-V and ARM Cortex-M33 cores, so one cheap board shows both. A debug
+probe gives GDB access over SWD.
+
+| Step | Content |
+| --- | --- |
+| Ba | Bring-up on the RISC-V core without a vendor library: start code, linker script, clock, serial port, first GDB session |
+| Bb | The card over a wire. Each device access goes over the serial port to the device model, which answers it. Virtual time counts accesses and not the line, so a slow line changes no result |
+| Bc | The ARM core. New start code, linker script and access functions. The firmware modules stay as they are |
+| Bd | Cycles of each handler on both cores, without the time on the line, next to the assumption of the [reference CPU](#computing-time) |
+| Be | Restart by the real reset line at random moments of a control command and of a record commit |
+
+Gate: the same replay files give the same register trace on both cores as in the native
+build. The cycle table is in `docs/timing.md`, and a handler above its limit is an open
+fault. After 1,000 resets nothing confirmed is lost. CI builds both images. The board
+itself runs by hand, and its report names board, commit and compiler.
 
 ## Stage 5: guest
 
@@ -326,18 +355,36 @@ step 3b, so support for an unmodified Linux guest is not claimed here.
 | --- | --- |
 | 5a | Vhost adapter with the pause, reload and close rules, completing the connection of step 3b |
 | 5b | Python test package with results and artifacts |
-| 5c | Guest suite |
+| 5c | Guest suite. When a test fails, the evidence includes a kernel function trace of `virtio_net` and the packet capture |
+| 5d | [Performance](#performance-with-linux) with Linux |
+| 5e | Two guests, each with its own card and firmware, joined by a wire. One sends the other a file over TCP while both firmwares restart |
+| 5f | `ci/run.sh demo`: one command boots the guest, restarts the firmware every second and shows ping, packets and the firmware timeline side by side |
 
 Gate: every feature has a guest test that starts with a normal Linux command and
 ends with an observation at the device. Pause, resume, reload, link change and
 CPU restart under traffic pass. A new guest works after QEMU
-was killed. A lost guest gives ERROR, not PASS.
+was killed. A lost guest gives ERROR, not PASS. The file of step 5e arrives with the same
+checksum.
+
+### Performance with Linux
+
+| Measured | Why |
+| --- | --- |
+| Longest gap in the traffic when the firmware restarts, next to the gap of a full device reset | This is what the design is for |
+| Round-trip time: median, 99th percentile and maximum, with and without restarts | An average hides a stall |
+| Packets per second for small and large frames | Shows where the adapter and the device model spend their time |
+
+A profile then names the largest cost, one change reduces it, and the report keeps the
+numbers and the profiles from before and after. The nightly job `performance` records the
+trend. A shared machine is too noisy for a limit, so only the results that must hold at
+any speed can fail it. The numbers describe this program on a named machine and say
+nothing about real network hardware.
 
 ## Stage 6: management and bandwidth
 
 | Step | Content |
 | --- | --- |
-| 6a | Mailbox and client. Restart sweep over policy changes |
+| 6a | Mailbox and client, with a live view of queues, rates, events and fault counters. Restart sweep over policy changes |
 | 6b | Allocator, with its properties on small values and random inputs |
 | 6c | Control loop. Restart sweep over rate updates |
 
@@ -348,12 +395,13 @@ The loop meets QOS-20 to QOS-22 on their workloads.
 
 ## Stage 7: RV32
 
-Runner on the CPU emulator, for the binary that stage 1 links.
+The [follow-up of stage 2](#stage-2-follow-up-time-and-tools) already runs the image. This
+stage completes the evidence for it.
 
 Gate: the same replay files give the same register trace in both builds. A CPU
 restart at every instruction of one retained commit and one control command
-passes. Size, stack depth, accesses and instructions per handler are reported
-and are within LOP-04.
+passes. Size, stack depth, accesses and computing time of every handler are within their
+limits. The deepest stack seen in a run is not above the computed depth.
 
 ## Stage 8: infrastructure and campaign
 
@@ -362,6 +410,7 @@ and are within LOP-04.
 | 8a | Results store, failure signatures, bisection, report |
 | 8b | Extended witnesses and the complete planted-defect campaign |
 | 8c | Own runner and weekly tier |
+| 8d | First release: image, parts list and build attestation, from two builds with identical files |
 
 Gate: every core and extended row passes, or has a written disposition. Two runs
 of one defect get one signature. Every rule in the trace table has an executed
@@ -378,10 +427,21 @@ Gate: power loss at every flash operation and a CPU restart at every device
 access of an update leave a bank that starts, with policy and host settings
 unchanged.
 
+**Signed images** are a second, optional step of this extension. The boot stage starts an
+image only if its signature is good and its version is not older than the last confirmed
+one. The code for the signature comes from a known library and is not written here. Its
+contract comes first: it chooses the method by code size and time in the boot ROM, names
+who is trusted with the key, and replaces the exclusion of image signing in the
+[specification](spec/behavior.md#outside-this-contract).
+
+Gate: an image with one changed bit, another key or an older version never starts, and
+the old bank still does.
+
 ## Cuts
 
 If the work must shrink, cut in this order and record the cut in the
-specification: own runner, performance report, failure signatures, RV32 beyond a
+specification: signed images, two guests, live view, the ARM core of the board, own
+runner, performance with Linux, performance report, failure signatures, RV32 beyond a
 smoke test, coalescing, control loop (keep the allocator).
 
 The settings bank, the queue reconciler, the retained record, the restart sweep
