@@ -102,21 +102,71 @@ ones are TX, and 2`P` is the control queue.
 | `+10` | Q_ERR | R | Cause code from the [ring table](host-interface.md#rings), 0 if none |
 | `+14` | Q_RATE | RW | TX limit in kbit/s. Power-on 0. 0 blocks every frame that needs tokens |
 | `+18` | Q_BURST | RW | TX bucket depth in bytes. Power-on 3,036 |
-| `+1C` | Q_BYTES | R | Frame bytes of returned chains, modulo 2^32 |
+| `+1C` | Q_BYTES | R | Bytes of the frames in returned chains, modulo 2^32. Chains with BUFFER_SIZE or TX_LENGTH and control chains add nothing |
 | `+20` | Q_THROTTLED | R/W1C | Bit 0: the limiter held a waiting frame since the last clear. Reads 1 as long as a frame is held |
 | `+24` | Q_AGE_US | R | Time since the oldest unfinished DMA operation of the queue started, 0 if none |
 
-A TX chain is validated and then waits for the rate limiter *before* it counts
-as fetched. Q_INFLIGHT rises when a chain is fetched, before its first data
-transfer. It falls after the used index is visible to the host, or when the
-chain is discarded.
-
 - **DEV-07** An RX queue fetches a chain only for a frame that selected it. A TX queue has at most 8 chains in flight (small profile 2), the control queue 1. A queue returns its chains in the order in which it fetched them, and frames of one TX queue leave in that order.
-- **DEV-08** A frame passes the limiter when the bucket holds at least its length. START and RESUME fill the bucket and clear Q_THROTTLED. A lower Q_BURST cuts the stored tokens at once. TX_LENGTH frames use no tokens, pass at any rate and are not counted in Q_BYTES. TX_LINK frames do both.
+- **DEV-08** A frame passes the [limiter](#limiter-and-wire) when the bucket holds at least its length. START and RESUME fill the bucket and clear Q_THROTTLED. A lower Q_BURST cuts the stored tokens at once. TX_LENGTH frames use no tokens, pass at any rate and are not counted in Q_BYTES. TX_LINK frames do both.
 - **DEV-09** The wire sends at LINK_RATE. If the limiters release more, ready frames leave in round-robin order over the queues.
 
-A control chain has no unfinished DMA while its command waits in the slot, so
-its age is 0 then.
+### Chains and DMA
+
+A chain goes through these steps. Only a *DMA operation* takes time to complete. The
+name of the operation is in bold.
+
+| # | Step | RX queue | TX queue | Control queue |
+| ---: | --- | --- | --- | --- |
+| 1 | Look at the ring | When a frame has selected the queue | When the queue enters RUN, at a doorbell, and when a chain ends | As TX |
+| 2 | Validate the next chain | [RNG-10 to RNG-16](host-interface.md#rings) | Same | Same |
+| 3 | Wait for tokens | | DEV-08 | |
+| 4 | Fetch: Q_INFLIGHT and the next index rise by 1 | | TX fetched rises by 1 | |
+| 5 | Move the bytes | **Data**: header and frame are written | **Data**: header and frame are read | **Data**: the command is read. It then fills the slot |
+| 6 | Work | | The frame waits for its turn and leaves on the wire | The command runs. CC_DONE starts **status**, the write of the status byte |
+| 7 | Return the chain | **Element** and **index** | Same | Same |
+| 8 | End: Q_INFLIGHT falls by 1 | The used index is visible | Same | Same |
+
+A chain with BUFFER_SIZE or TX_LENGTH has no operation **data** and skips step 6.
+
+- **DEV-10** The operations **element** and **index** of a chain start together, as soon as its steps 5 and 6 are over and the chain fetched before it has started its own. Each takes its own latency, but is not visible before every element and index that the queue started earlier. So an element is visible before its index, and an index covers one chain more than the one before.
+- **DEV-11** A TX or control queue that looks at its ring fetches as long as the ring has a chain, the limiter lets it pass and DEV-07 leaves a place. Without a free place it does not look. Whether a chain without a doorbell is seen earlier is open.
+- **DEV-12** An operation has its whole effect at the moment at which it ends, and none before.
+
+Reads of the available index, a ring entry, descriptors, `avail.flags`, and the used
+index at START take no time and are no operations. The device has one place for each
+unfinished chain and limits nothing else, so operations of any number of chains overlap.
+
+A chain is valid or not as it was when the device looked at it. While it waits for
+tokens the device keeps what it has read. When the queue leaves RUN this copy is
+dropped, and the chain is looked at again after the next RESUME.
+
+Q_AGE_US is floor(age / 1,000 ns) of the oldest unfinished operation. An operation that
+waits only for an earlier one by DEV-10 is unfinished. A control chain has no unfinished
+operation while its command waits in the slot, so its age is 0 then.
+
+With a latency of 1 to 4 µs, 8 chains keep a link of 10,000,000 kbit/s busy with frames
+of 1,518 bytes: a chain needs at most 4 + 1.215 + 4 = 9.215 µs besides the frames before
+it, and 8 frames last 9.72 µs. If the index had to wait for the element to finish, it
+would be 13.215 µs.
+
+### Limiter and wire
+
+The bucket is exact. It counts in millionths of a bit, so Q_RATE is what flows in per
+nanosecond, and a frame of `n` bytes needs 8,000,000 · `n`. The frame passes at the first
+whole nanosecond at which the bucket holds that much. A new Q_RATE applies from its write
+on. What flowed in before stays. A higher Q_BURST adds no tokens.
+
+A frame is *ready* when its data is read and every earlier frame of its queue has left the
+wire or was dropped. At this moment the link state decides about TX_LINK (BEH-04). A
+ready frame leaves even if the link goes down later. The wire takes the ready frame of
+the next queue after the one that it served last. After power-on the lowest queue is
+first. A frame occupies the wire for 8,000,000 · `n` / LINK_RATE nanoseconds, rounded up,
+with the rate at its beginning.
+
+| Example | Arithmetic |
+| --- | --- |
+| Tokens for 1,518 bytes at 9,765 kbit/s | 12,144,000,000 / 9,765 = 1,243,625.2: 1,243,626 ns |
+| The same frame on the wire, 10,000,000 and 1,000,000 kbit/s | 1,214.4: 1,215 ns. 12,144 ns |
 
 ### Queue states
 
@@ -145,7 +195,7 @@ its age is 0 then.
 
 - **QUE-01** Every state change and host-enable change sets the queue's pending bit.
 - **QUE-02** An illegal command changes nothing and sets ERR_STICKY bit 0.
-- **QUE-03** After entering RUN a queue reads the available index before its first fetch. A doorbell in any other state needs no memory.
+- **QUE-03** After entering RUN a queue reads the available index before its first fetch. A TX or control queue does so at once. A doorbell in any other state needs no memory, and an RX queue never needs one.
 - **QUE-04** After FORCE, a late DMA completion writes no guest memory and changes no counter.
 - **QUE-05** RESET_DONE is accepted only if RESET_REQ is set and every queue is DISABLED. It clears RESET_REQ.
 - **QUE-06** While RESET_REQ is set no queue fetches, whatever its state.
@@ -178,7 +228,7 @@ For wrap tests the device model can preset TIME_US, TBL_GEN, CC_SEQ, EVT_HEAD an
 the ring indices at power-on.
 
 A packet holds its generation from the start of classification until it is
-delivered or dropped. The window shows the shadow while a transaction is open
+dropped or its chain ends. The window shows the shadow while a transaction is open
 and the active bank otherwise. Offsets are relative to `0x40001000`.
 
 | Offset | Content |
