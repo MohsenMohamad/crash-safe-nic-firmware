@@ -144,7 +144,7 @@ and the longest *measured* pass is not a proven worst case. Then follows one tab
 
 | Work | Instructions | Accesses | Cost µs | Limit µs | Margin µs | Input |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| CTRL | 11,281 | 143 | 127.11 | 100.00 | −27.11 | RSS_CONFIG, 309 bytes, status 0 |
+| CTRL | 11,309 | 143 | 127.39 | 100.00 | −27.39 | RSS_CONFIG, 309 bytes, status 0 |
 
 This example is the longest CTRL pass at the end of stage 2.
 

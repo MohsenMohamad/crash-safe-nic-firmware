@@ -91,4 +91,4 @@ mention them. The history does not show them.
 | One test of the tools expected that no firmware exists yet, and failed as soon as it did | The first branch with firmware | [1a8208b](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/1a8208b) |
 | The tests could not be linked once all parts existed, because two libraries need each other | Trying it with stand-ins for the parts | [1a8208b](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/1a8208b) |
 | The cache for clang-tidy stored nothing on GitHub, because the user has no name in the container there | The first run on GitHub | [34a9f99](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/34a9f99) |
-| The clang-tidy jobs also check files of each other, 261 checks for 165 files | Looking for the reason of a slow job | **Open.** The fix is in pull request [71](https://github.com/MohsenMohamad/crash-safe-nic-firmware/pull/71) |
+| The clang-tidy jobs also check files of each other, 261 checks for 165 files | Looking for the reason of a slow job | [269197c](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/269197c) |

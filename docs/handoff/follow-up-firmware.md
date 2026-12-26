@@ -23,18 +23,20 @@ together.
 
 ## Where the time goes
 
-Measured with the pinned compiler. The first two rows are over the limit.
+Measured with the pinned compiler. All four rows are over the limit. The job `rv32` lists
+every kind of pass that is.
 
 | Pass | Instructions | Accesses | Cost µs |
 | --- | ---: | ---: | ---: |
-| RSS_CONFIG, 309 bytes | 11,281 | 143 | 127.11 |
-| MAC_TABLE_SET, 16 and 32 entries | 10,654 | 196 | 126.14 |
-| MAC_TABLE_SET, 18 and 32 entries | 9,475 | 167 | 111.45 |
-| RSS_CONFIG that waits in step 5, its CTRL pass | 9,491 | 139 | 108.81 |
+| RSS_CONFIG, 309 bytes | 11,309 | 143 | 127.39 |
+| MAC_TABLE_SET, 16 and 32 entries | 10,682 | 196 | 126.42 |
+| MAC_TABLE_SET, 18 and 32 entries | 9,503 | 167 | 111.73 |
+| RSS_CONFIG that waits in step 5, its CTRL pass | 9,519 | 139 | 109.09 |
 
-- In each command 3,406 instructions clear the execution byte by byte, in two calls. With a clear by words alone, RSS_CONFIG still costs 101.7 µs.
+- In each command 3,406 instructions clear the execution byte by byte, in two calls. With a clear by words alone, RSS_CONFIG still costs 101.7 µs in an ordinary pass.
 - 2,226 more copy the command window into the copy, byte by byte in a loop.
-- A trial that changed both reached 89.9 µs for RSS_CONFIG and 89.4 µs for MAC_TABLE_SET. How you get there is your choice.
+- The rows are rotating passes that have to search all eight events for theirs. An ordinary pass is 0.28 µs cheaper.
+- A trial that changed both reached 89.9 µs for RSS_CONFIG and 89.4 µs for MAC_TABLE_SET, both in an ordinary pass. How you get there is your choice.
 - Leave a margin of 5 µs or more. A compiler update moves these numbers.
 
 ## Points that follow from the rules
