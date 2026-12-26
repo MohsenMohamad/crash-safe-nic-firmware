@@ -239,6 +239,7 @@ frame, which has the same record up to there (BEH-02).
 | W-SET-26 | DRIVER_OK clear. Broadcast with tag `00 07` for 200 µs. 100 µs later the link goes down. Second case: DRIVER_OK with all features instead | Pair 0. Pair 0 | The change 100 ns before the frame: LINK, VLAN |
 | W-SET-27 | To D, bytes behind the address 0: lengths 0, 13, 14, 1,518, 1,519. Link down: 13 bytes, and 60 bytes to A. Link up: 64 bytes to A with tag `00 07` | `0x102`, `0x102`, 0, 0, `0x102`. `0x102`, `0x103`. `0x104` | One condition: 13 bytes, link down to D, 60 bytes to A, tag to D: `0x102`, `0x103`, `0x104`, `0x105` |
 | W-LOP-04 | MT(16, 32), MT(50, 32), R. No event during the pass | Each pass ends with at most 256 accesses. No register except TIME_US and the two pending registers is read more than four times | The pass that finds the slot empty |
+| W-LOP-05 | All recordings of the job `rv32`. Among them R, MT(16, 32) and MT(18, 32), each done in one pass, waiting in step 4 and in step 5, and served by a rotating run that searches all eight events | 10 · accesses + instructions ≤ 10,000 in each pass, ≤ 1,000,000 in the start sequence. The page `docs/timing.md` equals the measurement | An image with a pass of exactly 10,000 and one with a start sequence of exactly 1,000,000 |
 | W-CPU-20 | HW_CAPS `0x20100100`, `0x20100105`, `0x20110104`, `0x21100104`, and with the top bit of one size set `0x20100184`, `0x20900104`, `0xA0100104` | FW_STATE := 2, no other write before it. Then only WDOG_FEED | `0x20100104`, `0x1F0F0104`: FW_STATE := 1 |
 
 ### Classifier and registers alone, L2
@@ -328,6 +329,8 @@ then look like a run without a trigger.
 | F-118 | W-SET-23 | CHK-ACK, CCX-06: CC_DONE while TBL_OLDEST is `0xFFFFFFFF` | TBL_GEN 6 |
 | F-119 | W-CPU-20, `0x20110104` | CHK-RESTART, start step 1: the first write other than FW_STATE := 2 | `0x20100104` |
 | F-120 | W-CTL-35, `00 00 01` | CHK-BANK, CTL-01: RX_MODE `0x1` for `0xD` | W-CTL-10 |
+| F-121 | W-LOP-02 L3 | CHK-LOOP, LOP-02: the clear of run 8, FATAL for HOST | W-LOP-02, only QUEUE |
+| F-122 | W-LOP-05, recording `events-primary` with a request in the slot | CHK-COST, LOP-04: the MBOX pass that reads MB_STATE `0x00140001` | Recording `watchdog`, slot empty |
 | M-08 | W-SET-11, promiscuous | CHK-CLASS, RXC-01: `0x105` for 0 | D with tag 7 |
 | M-09 | W-SET-21 | CHK-CLASS, RXC-01: pair 0 for 3 | The same table again |
 | M-27 | W-CTL-19, F1 | CHK-CLASS, RXC-01: index 50, pair 2 for 0 | F3 |

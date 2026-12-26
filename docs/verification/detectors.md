@@ -68,7 +68,7 @@ decide.
 | F-34 | E | 6 | MBX-01 | Stored reply returned with the old `boot_id` | W-MBX-03 | CHK-MBX | L3 | Repeat without a restart | None |
 | F-35 | E | 4 | HLT-04 | Unused start times of 0 count as abnormal starts | W-HLT-04 | CHK-EVENT: FW_STATE 2 | L3 | First abnormal start at TIME_S 100 | CHK-TIME |
 | F-36 | E | 1 | LOP-06 | Watchdog fed without looking at the sweep age | W-LOP-07 | CHK-TIME | L3 | TIMER works | CHK-ALLOC, because periods stop |
-| F-37 | C | 1 | LOP-02 | Rotating pass serves the pending event with the lowest number, like every other pass | QUEUE, TIMER and MBOX pending all the time | CHK-LOOP: pass 32 | L1, L3 | Only QUEUE pending | CHK-TIME: watchdog |
+| F-37 | C | 1 | LOP-02 | Rotating pass serves the pending event with the lowest number, like every other pass | QUEUE, TIMER and MBOX pending all the time | CHK-LOOP: pass 16 | L1, L3 | Only QUEUE pending | CHK-TIME: watchdog |
 | F-38 | E | 4 | QRC-02 | ERROR is reported in every sweep | W-QUE-08 | CHK-EVENT | L3, L4 | Host stops the queue within one sweep | None |
 | F-39 | C | 4 | EVT-01 | EVT_HEAD raised before the entry is written, only for event type 4 | W-QUE-08 | CHK-EVENT: order | L3 | Event type 1 | CHK-RESTART |
 | F-40 | C | 4 | SYS-03, STA-01 | Start stops and starts every queue | W-CPU-03 | CHK-RESTART: Q_CMD write | L3, L4, L8 | Power-on start, where START is expected | CHK-CHAIN |
@@ -129,7 +129,7 @@ decide.
 | F-95 | E | 2 | CTL-13, HIF-02 | A MAC_TABLE_SET longer than the window returns OK without CTRL_RX | W-CTL-31 neighbor | CHK-ACK | L3, L6 | CTRL_RX negotiated | CHK-BANK |
 | F-96 | E | 2 | CTL-13 | The same command keeps the two lists | W-CTL-31 | CHK-BANK: counts 2 and 2 | L3 | Both lists empty | CHK-CLASS stays silent, because overflow accepts all |
 | F-97 | E | 4 | HLT-04 | A difference of exactly 10 counts as within the window | W-HLT-03 neighbor | CHK-EVENT: FW_STATE 2 | L3 | Difference 9 | None |
-| F-98 | E | 1 | LOP-02 | The first rotating pass begins with LINK | W-LOP-02 | CHK-LOOP: pass 16 | L1, L3 | Only LINK pending | None |
+| F-98 | E | 1 | LOP-02 | The first rotating pass begins with LINK | W-LOP-02 | CHK-LOOP: pass 4 | L1, L3 | W-RAC-12, MBOX, judged after the clear start | None |
 | F-99 | E | 6 | QOS-05 | Q_BURST is rounded up | W-QOS-16, rate 24,289 | CHK-ALLOC | L1, L4 | Rate 24,296 | None |
 | F-100 | C | 4 | CCX-03, RST-03, R6 | The slot is checked before CC_DONE but not before BEGIN | W-RAC-17 | CHK-BANK: VLAN 5 set after RESET_DONE | L3, L5 | Same row without a reset | CHK-ACK stays silent, because CC_DONE is not written |
 | F-101 | C | 6 | HLT-05 | RESTART clears flag and times but not the number | W-HLT-12: FW_STATE 2 at 5 s | CHK-EVENT | L3 | Same starts at 101, 102, 103, 105 s | CHK-REC |
@@ -152,6 +152,8 @@ decide.
 | F-118 | E | 2 | CCX-06, CTL-02 | A command waits only while TBL_OLDEST is numerically below TBL_GEN | W-SET-23 | CHK-ACK: TBL_OLDEST differs at CC_DONE | L3 | Preset 6 | None |
 | F-119 | E | 2 | STA-01 | The start sequence does not compare the sizes in HW_CAPS | W-CPU-20, 17 unicast entries | CHK-RESTART: a write before FW_STATE 2 | L3 | 16 entries | None |
 | F-120 | E | 2 | CTL-01, CTL-10 | PROMISC writes the whole word RX_MODE | W-CTL-35, PROMISC 1 with both overflow bits set | CHK-BANK | L3, L4, L6 | Only bit 0 set | CHK-CLASS |
+| F-121 | E | 2 | LOP-02 | Every 5th pass rotates | W-LOP-02 | CHK-LOOP: pass 8 | L1, L3 | Only QUEUE pending | None |
+| F-122 | C | 2 | LOP-04 | For a full slot the MBOX handler computes a CRC-32 over the size of the largest request, bit by bit | W-LOP-05, a request in the slot | CHK-COST: MBOX pass over 100 µs | L7 | Every MBOX pass with an empty slot | CHK-DIFF and CHK-LOOP stay silent, because no access changes |
 
 ## Device model defects
 

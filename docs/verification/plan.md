@@ -92,7 +92,7 @@ gates.
 
 | Set | Size | Needed for |
 | --- | --- | --- |
-| C core | 136 witnesses and 68 defects for the core project, and 9 and 3 for the image update. Every rule has a core witness. Every check, race and rule family has a core defect | The gate of its stage and of every later stage |
+| C core | 136 witnesses and 69 defects for the core project, and 9 and 3 for the image update. Every rule has a core witness. Every check, race and rule family has a core defect | The gate of its stage and of every later stage |
 | E extended | The rest | The campaign of stage 8. The [nightly and weekly jobs](../automation.md#ci-tiers) run and report it |
 
 ## Restart sweep
@@ -283,6 +283,7 @@ Unspecified behavior maps to safety checks only and is counted separately.
 | CHK-DIFF | Native and RV32 traces equal. Replay equal |
 | CHK-MEM | Address and undefined-behavior sanitizers, guard words |
 | CHK-BUILD | Symbols, call graph, module order, stack, access lint |
+| CHK-COST | [Cost](../spec/firmware.md#computing-time) of each pass and of the start sequence in the RV32 build. The page `docs/timing.md` |
 | CHK-REACH | INV-3, and the same as a time limit in L4 |
 | CHK-IMG | Flash writes, boot choice, session replies |
 | CHK-DRAIN | The shutdown conditions above |

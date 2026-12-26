@@ -15,7 +15,7 @@ neighbor that must pass with the same checks active. Checks and levels are in
 - *Unchanged* means that a full read of the active bank, the policy and all queue states equals the state before.
 - *Set* is C for core or E for extended, as defined in the [plan](plan.md#core-and-extended-sets).
 - *Stage* is the [stage](../plan.md) in which the row first runs. A core row stays part of every later gate.
-- (S) also runs in the small profile. (R) also runs in the RV32 build, from stage 7 on. (L1), (L2) name another level.
+- (S) also runs in the small profile. (R) also runs in the RV32 build, from stage 7 on. W-LOP-05 already runs in the follow-up of stage 2. (L1), (L2) name another level.
 - A deadline of 20 ms is checked with a tolerance of 100 µs on both sides, as the [reconciler](../spec/firmware.md#queue-reconciler) allows. "Not before 20 ms" therefore means not before 19.9 ms. Bounds such as "before 60 ms" have no tolerance.
 - Before stage 3 there are no rings. A command is written to the slot, its result is the CC_DONE value, and a frame is judged by the classifier result: drop reason or queue pair.
 - *After a clear start* means that the start sequence and its eight passes are over, nothing is pending and no sweep has run.
@@ -384,8 +384,8 @@ L1 for the calculation and L3 for the register sequence. `C` = 10,000,000 and
 | ID | Set | Stage | Rules | Stimulus | Expected | Neighbor |
 | --- | --- | --- | --- | --- | --- | --- |
 | W-LOP-01 | C | 1 | LOP-01 | Bits 0, 1, 2, 3, 4, 6, 7 set at once after a clear start | Served in the order 0, 1, 2, 3, 4, 6, 7, one per pass | HOST raised again after pass 2: served next |
-| W-LOP-02 | C | 1 | LOP-02 | All eight events stay pending for 128 passes after a start (L1, and L3 with a model that raises bits again) | FATAL is served 120 times by priority. Passes 16, 32, … 128 serve events 0, 1, 2, 3, 4, 5, 6, 7 | Seven events: each within 112 passes. Only QUEUE and LINK pending: pass 16 serves QUEUE, pass 32 LINK |
-| W-LOP-13 | E | X | LOP-02 | Nine events pending with FLASH (L1) | Each served within 144 passes | Eight events: 128 |
+| W-LOP-02 | C | 1 | LOP-02 | All eight events stay pending for 32 passes after a start (L1, and L3 with a model that raises bits again) | FATAL is served 24 times by priority. Passes 4, 8, … 32 serve events 0, 1, 2, 3, 4, 5, 6, 7 | Seven events: each within 28 passes. After a clear start only QUEUE and LINK pending: pass 12 serves QUEUE, pass 16 LINK |
+| W-LOP-13 | E | X | LOP-02 | Nine events pending with FLASH (L1) | Each served within 36 passes | Eight events: 32 |
 | W-LOP-14 | C | 1 | LOP-05, DEV-04 | Drop the hardware bit of FATAL, HOST, QUEUE, CTRL, TABLE, MBOX, LINK, one per run | The event is served within 15 ms of the loss, without its hardware bit. For LINK, HOST_STATUS follows | Bit not dropped: served in the next free pass |
 | W-LOP-15 | E | 6 | LOP-04, LOP-03 | Hardware frozen as in W-LOP-04: QOS_SET with its record commit, one allocation period, start of 9 queues | ≤ 256 accesses in each handler | One STATS_GET |
 | W-LOP-16 | E | 1 | TRC-01, DEV-05 | One HOST, one LINK, one TIMER and one TABLE event | Trace records 2 with 1 and 7 only. Each has the TIME_US of its pass | No event: no record |
@@ -393,7 +393,7 @@ L1 for the calculation and L3 for the register sequence. `C` = 10,000,000 and
 | W-LOP-18 | C | 1 | LOP-05, DEV-01 | The sweep timer fires inside a TIMER pass with nothing due, `[TIME_US read → clear]` | The pass arms the timer again. The sweep comes with the next pass, and the later ones 10 ms apart | A TIMER pass 5 ms before the sweep is due |
 | W-LOP-03 | C | 1 | LOP-02, LOP-06 | QUEUE pending in every pass and MBOX raised again after each service | Sweep runs, watchdog fed, no restart for 1 s | Idle: same |
 | W-LOP-04 | C | 2 | LOP-03, LOP-04 | Hardware frozen during a pass: no DMA, no time event. Cases W-CTL-05, W-CTL-07, W-CTL-14 | The pass ends. No register is read in a loop. ≤ 256 accesses | Empty pass |
-| W-LOP-05 | C | 7 | LOP-04 | W-LOP-04 and W-LOP-15 in RV32 with its normal options and an instruction counter (R) | ≤ 20,000 instructions per handler | Empty pass |
+| W-LOP-05 | C | 2 | LOP-04, STA-02 | W-LOP-04, every control command and the start sequence in RV32 with its normal options and an instruction counter (R). W-LOP-15 from stage 6 on | Cost of each pass at most 100 µs, of the start sequence at most 10 ms | Idle pass |
 | W-LOP-06 | C | 4 | LOP-05, HLT-01 | Drop the hardware bit of FATAL, HOST, QUEUE, CTRL, TABLE, MBOX, LINK, one per run | LOST_EVENT with this bit within 15 ms, then normal service | The level changes again before the sweep: served, no LOST_EVENT |
 | W-LOP-07 | C | 1 | LOP-06, HLT-01 | Lose one TIMER event at t0. The host toggles an enable in every pass while DRIVER_OK is clear, so no deadline arms the timer | No WDOG_FEED from 50 ms after the last sweep. CPU restart within 155 ms, START_CAUSE 1 | TIMER event not lost: sweeps continue, no restart |
 | W-LOP-08 | C | 1 | DEV-01 | TIME_US `0xFFFFFFF0`, TIMER_CMP `0x10`, arm (L2) | Fires once at TIME_US = `0x10`, then disarmed | TIMER_CMP = now − 1: fires on arming |

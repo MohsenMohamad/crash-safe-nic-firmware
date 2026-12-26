@@ -167,11 +167,11 @@ TEST_P(W_RAC_12, NeighborOneAccessLater) {
     bench.finish();
 }
 
-/// The same race, but nothing before the wait is judged.
+/// The same race, but nothing before the wait is judged, not even the order of its runs.
 TEST_P(W_RAC_12, NeighborJudgedAfterTheClearStart) {
     Bench bench;
     bench.suite().judge(false);
-    bench.clear_start();
+    bench.drain();
     bench.suite().judge(true);
     run_with_change(bench, When::after_the_clear);
     expect_runs(bench, 2);

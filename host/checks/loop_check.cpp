@@ -219,7 +219,7 @@ void LoopCheck::check_selection(const Observation& entry, const PassView& cpu,
         fail(entry, "loop", "EV_PENDING before the clear", "read", "not read");
         return;
     }
-    fail(entry, run % spec::kRotatingEvery == 0 ? "LOP-02" : "LOP-01",
+    fail(entry, run % spec::rotating_every() == 0 ? "LOP-02" : "LOP-01",
          std::format("event served in run {}", run), event_names(choice.events),
          event_names(spec::bit(event)));
 }
@@ -286,7 +286,7 @@ void LoopCheck::check_idle(const Observation& entry, const PassView& cpu) {
         return;
     }
     if (const Choice choice = cpu.choice(); !choice.idle) {
-        fail(entry, (cpu.runs() + 1) % spec::kRotatingEvery == 0 ? "LOP-02" : "LOP-01",
+        fail(entry, (cpu.runs() + 1) % spec::rotating_every() == 0 ? "LOP-02" : "LOP-01",
              std::format("event served in run {}", cpu.runs() + 1), event_names(choice.events),
              "none");
     }

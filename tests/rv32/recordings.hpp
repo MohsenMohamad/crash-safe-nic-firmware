@@ -13,7 +13,7 @@ namespace rv32 {
 struct Recording {
     std::string name;
     /// Runs it on a card from `make`. Returns what a check found first, or nothing. A run
-    /// that breaks a rule is no example for the image.
+    /// that breaks a rule is no example for the image, but its passes still have a cost.
     std::function<std::string(const nic::checks::JudgedMachine::Make& make)> run;
 };
 

@@ -1,0 +1,26 @@
+--- a/firmware/mgmt.c
++++ b/firmware/mgmt.c
+@@ -3,7 +3,22 @@
+ #include "firmware/hal.h"
+ #include "interface/registers.h"
+ 
+-void mgmt_serve_request(struct mgmt_state* mgmt) { mgmt->slot = hal_read(REG_MB_STATE); }
++/* A CRC-32 over 256 bytes, the size of the largest request. */
++static uint32_t check_value(uint32_t value) {
++    uint32_t sum = value;
++    for (uint32_t bit = 0; bit < (8U * 256U); bit++) {
++        const uint32_t polynomial = ((sum & 1U) != 0U) ? 0xEDB88320U : 0U;
++        sum = (sum >> 1U) ^ polynomial;
++    }
++    return sum;
++}
++
++void mgmt_serve_request(struct mgmt_state* mgmt) {
++    mgmt->slot = hal_read(REG_MB_STATE);
++    if ((mgmt->slot != 0U) && (check_value(mgmt->slot) == 0U)) {
++        mgmt->slot = 0U;
++    }
++}
+ 
+ uint32_t mgmt_changed_events(const struct mgmt_state* mgmt) {
+     const uint32_t slot = hal_read(REG_MB_STATE);

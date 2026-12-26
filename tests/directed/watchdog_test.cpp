@@ -6,6 +6,7 @@
 
 #include "bench.hpp"
 #include "host/checks/journal.hpp"
+#include "host/checks/spec.hpp"
 #include "interface/registers.h"
 
 // W-LOP-03, W-LOP-07 and W-LOP-18: sweeps and feeding under load, without the timer, and
@@ -35,7 +36,9 @@ TEST_F(W_LOP_03, QueueAndMboxAllTheTime) {
     run_one_second(bench);
     // No pass takes more than 25.6 us, so there are at least 39,062 in a second.
     trigger(bench.journal().passes() >= 39'062, "no wait in one second");
-    EXPECT_LE(bench.suite().waits().longest(EVENT_TIMER).runs, 48U);
+    // One of three events in turn: 12 runs, and 48 with a rotation every 16th.
+    EXPECT_LE(bench.suite().waits().longest(EVENT_TIMER).runs,
+              3 * nic::checks::spec::rotating_every());
     bench.finish();
 }
 

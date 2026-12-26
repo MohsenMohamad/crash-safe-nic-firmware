@@ -385,7 +385,7 @@ void Generator::pass_body() {
     if (!idle_) {
         ++run_;
         std::uint32_t event = 0;
-        if (run_ % 16 == 0) {
+        if (run_ % spec::rotating_every() == 0) {
             event = (rotated_ + 1) % 8;
             while ((pending & (1U << event)) == 0) {
                 event = (event + 1) % 8;

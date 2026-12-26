@@ -142,4 +142,5 @@ At a failure it prints a replay file for `random_host` and ends.
 
 `tests/` has a small card and firmware of its own, the stand-in, which can be given one of
 several flaws. It borrows classifier and commands from the reference model, so it says
-nothing about them. `random_rehearsal FLAW run ...` is the command above with that card.
+nothing about them. `random_rehearsal_16 FLAW run ...` is the command above with that card,
+and `random_rehearsal_4` is the same with the other rule of LOP-02.

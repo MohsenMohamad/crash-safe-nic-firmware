@@ -69,14 +69,17 @@ OK, and nothing holds an old generation unless the row says so.
 
 | Input | Instructions | Accesses | Cost µs |
 | --- | ---: | ---: | ---: |
-| RSS_CONFIG, `T` 128 | 11,281 | 143 | 127.11 |
-| MAC_TABLE_SET, nu 16, nm 32 | 10,654 | 196 | 126.14 |
-| MAC_TABLE_SET, nu 18, nm 32 | 9,475 | 167 | 111.45 |
-| RSS_CONFIG that waits in step 5: its CTRL pass | 9,491 | 139 | 108.81 |
-| MAC_TABLE_SET, nu 16, nm 32, waits in step 4: its TABLE pass | 6,066 | 116 | 72.26 |
+| RSS_CONFIG, `T` 128 | 11,309 | 143 | 127.39 |
+| MAC_TABLE_SET, nu 16, nm 32 | 10,682 | 196 | 126.42 |
+| MAC_TABLE_SET, nu 18, nm 32 | 9,503 | 167 | 111.73 |
+| RSS_CONFIG that waits in step 5: its CTRL pass | 9,519 | 139 | 109.09 |
+| MAC_TABLE_SET, nu 16, nm 32, waits in step 4: its TABLE pass | 6,087 | 116 | 72.47 |
 | Sweep that finds nothing | 618 | 35 | 9.68 |
-| QUEUE, all nine | 403 | 23 | 6.33 |
+| QUEUE, all nine | 438 | 23 | 6.68 |
 | Start sequence with an invalid trace header | 2,694 | 16 | 28.54 |
+
+A rotating run that has to search all eight events needs 28 instructions more than an
+ordinary one that serves CTRL, and 21 more than one that serves TABLE. The rows include it.
 
 FATAL, HOST, MBOX and LINK are below 4 µs, and an idle pass is 0.93 µs. The recordings
 also need a sweep that finds every event lost, and the pass after a failed hardware check.

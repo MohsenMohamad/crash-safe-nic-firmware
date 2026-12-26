@@ -221,6 +221,21 @@ rule = "CTL-01"
 field = "unicast overflow"
 batches = true
 
+[F-121]
+trigger = "W_LOP_02.AllEightFromPowerOn"
+neighbor = "W_LOP_02.NeighborOnlyQueue"
+check = "CHK-LOOP"
+rule = "LOP-01"
+field = "event served in run 10"
+every4 = { rule = "LOP-02", field = "event served in run 8" }
+
+[F-122]
+trigger = "rv32 events-primary"
+neighbor = "rv32 watchdog"
+check = "CHK-COST"
+rule = "LOP-04"
+field = "MBOX pass, MB_STATE 0x140001"
+
 [M-08]
 trigger = "W_SET_11.EmptyFilter"
 neighbor = "W_SET_14.NeighborAllFeatures"

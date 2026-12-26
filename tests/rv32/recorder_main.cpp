@@ -14,8 +14,8 @@
 #include "tests/rv32/recordings.hpp"
 
 /// Runs all recordings or the named ones on the native build, and saves each run in
-/// DIRECTORY/NAME (host/random/README.md, Saved run). Prints the names of those that are
-/// complete.
+/// DIRECTORY/NAME (host/random/README.md, Saved run). Prints the name of each, and behind a
+/// tab what a check found in it.
 ///
 ///   rv32_recorder DIRECTORY [NAME...]
 ///
@@ -66,14 +66,16 @@ int record_all(const std::filesystem::path& directory, const std::vector<std::st
             return !std::ranges::contains(names, recording.name);
         });
     }
+    int code = 0;
     for (const rv32::Recording& recording : chosen) {
+        std::cout << recording.name;
         if (const std::string violation = record(recording, directory); !violation.empty()) {
-            std::cerr << recording.name << ": " << violation << '\n';
-            return 1;
+            std::cout << '\t' << violation;
+            code = 1;
         }
-        std::cout << recording.name << '\n';
+        std::cout << '\n';
     }
-    return 0;
+    return code;
 }
 
 }  // namespace

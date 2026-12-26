@@ -21,6 +21,8 @@ BUILT_STAGE = Path("build") / PRESET / "directed-stage.txt"
 GATE_ROWS = {1: ("GATE-01",)}
 # Rows about the structure of the source. The job `static` runs them.
 STRUCTURE = "W-FWK-"
+# The row about the computing time. The job `rv32` runs it (tools/nict/timing.py).
+IMAGE = ("W-LOP-05",)
 # In the name of a parametrized test the row comes behind a slash. A dot in front of that
 # belongs to a rehearsal of tests/rehearsal, which is no run of the row.
 # CTest reads this, too, and knows no other kind of group.
@@ -33,7 +35,7 @@ RunTests = Callable[[str, Sequence[str], Path], list[Result]]
 def rows(stage: int, *, core_only: bool, directory: Path = Path("docs/verification")) -> list[str]:
     """The witnesses up to this stage that `directed` runs."""
     listed = tables.rows(stage, "witnesses.md", core_only=core_only, directory=directory)
-    selected = [row for row in listed if not row.startswith(STRUCTURE)]
+    selected = [row for row in listed if not row.startswith((STRUCTURE, *IMAGE))]
     return selected + [row for first, names in GATE_ROWS.items() if first <= stage for row in names]
 
 

@@ -242,11 +242,11 @@ included, no deadline changes, and no promise to the host or the client gets wea
 | --- | ---: | ---: | ---: |
 | Rules of stage 2, computing left out | 25.6 µs | 129 | 3.3 ms |
 | Rules of stage 2 with 20,000 instructions | 225.6 µs | 129 | 29.1 ms |
-| Measured after stage 2 | 127.1 µs | 129 | 16.4 ms |
+| Measured after stage 2 | 127.4 µs | 129 | 16.4 ms |
 | **Rules now** | **100 µs** | **33** | **3.3 ms** |
 
-Two commands are over the limit after stage 2: RSS_CONFIG with 127.1 µs and a full
-MAC_TABLE_SET with 126.1 µs. A trial with the pinned compiler brought both below
+Two commands are over the limit after stage 2: RSS_CONFIG with 127.4 µs and a full
+MAC_TABLE_SET with 126.4 µs. A trial with the pinned compiler brought both below
 90 µs without a split, so the limit can be met.
 
 The checks and the firmware cannot change in one pull request, because their
