@@ -99,7 +99,7 @@ belong to stages 3 and 5 and are not claimed here.
 | --- | --- |
 | 1a | Registers, virtual clock, start sequence, trace, and the LINK event end to end |
 | 1b | All events, timers, sweep, watchdog, injected CPU restart |
-| 1c | RV32 compile and link with start code and linker script. Size and stack limits. The binary runs from stage 7 on |
+| 1c | RV32 compile and link with start code and linker script. Size and stack limits. The binary runs from the [follow-up of stage 2](#stage-2-follow-up-time-and-tools) on |
 
 Gate: the longest wait of a pending event under a saturating load is within
 LOP-02. A lost event of every kind except TIMER is served again after the next
@@ -207,6 +207,60 @@ step 4 or 5. The injected old generation of stage 1 stays available.
 TBL_GEN. The firmware forgets a waiting execution and starts it again from the slot.
 This follows from the rules and exists from stage 2 on. The proof belongs to stage 4,
 with the restart sweep. Stage 2 claims nothing about it.
+
+## Stage 2 follow-up: time and tools
+
+Two tools and one correction, before the queues make everything larger. It starts
+after stage 2 has closed.
+
+| Step | Content |
+| --- | --- |
+| 2e | The job `rv32` also runs the image. It repeats recorded runs of the native build, compares every device access and counts the instructions of each pass |
+| 2f | [Computing time](#computing-time) gets a limit that fits the deadlines. Contract first, then checks, then firmware |
+| 2g | `nict trace` prints the 256 trace records as a readable timeline, next to the device's own record if there is one |
+| 2h | `docs/bugs/` with the first two or three files, and a list of every real mistake so far: what it was, in which part, and what found it |
+
+Gate: both builds make the same device accesses on the recorded runs. A pass over
+its time limit fails the job, shown by a sample that is too slow. The timeline gives
+the right text for the example record of the
+[specification](spec/firmware.md#trace-and-panic-record), for a trace that has wrapped
+and for one that a CPU restart cut off. A damaged trace is reported, never guessed at.
+
+A bug file says plainly where the mistake was. The first one is [decision
+33](decisions.md), a mistake in the specification and not in the firmware. Invented
+bugs are not allowed.
+
+### Computing time
+
+Virtual time counts device accesses only, and computing is free. The two builds need
+that to stay equal. But the 3.3 ms bound of LOP-02 then leaves out the time in which
+the CPU computes, and so do all deadlines built on it.
+
+The follow-up adds that time on paper and measures it. The *reference CPU* executes
+100 million instructions per second. This is an assumption about a small controller,
+and the [board](#board-a-real-cpu) tests it later. A pass costs 0.1 µs for each device
+access and 0.01 µs for each instruction.
+
+| | Longest pass | Passes until every event is served | Longest wait |
+| --- | ---: | ---: | ---: |
+| What the documents say | 25.6 µs, computing left out | 128 | 3.3 ms |
+| What LOP-04 allows | 225.6 µs | 128 | 28.9 ms |
+| Measured after stage 2 | 127 µs, RSS_CONFIG | 128 | 16.3 ms |
+| **Target** | **100 µs** | **32** | **3.2 ms** |
+
+The target needs two changes:
+
+- Every 4th pass rotates instead of every 16th. An urgent event still gets three of four passes.
+- LOP-04 limits the cost of a pass to 100 µs. The limit of 256 accesses stays. Work that does not fit is split over passes.
+
+The wait stays within 3.3 ms with computing time included, so no deadline changes and no
+promise to the host or the client gets weaker. The firmware is close already: of the 11,300 instructions of the longest
+pass, 3,400 clear a buffer byte by byte.
+
+`docs/timing.md` shows for each handler the longest measured pass, the limit and the
+margin, with the input that caused it. The job `rv32` fails if a pass exceeds the limit
+or if this table is out of date. The longest *measured* pass is not a proven worst
+case, and the page says so. The start sequence gets a row too, against STA-02.
 
 ## Stage 3: queues
 

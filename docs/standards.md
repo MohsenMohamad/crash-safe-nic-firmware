@@ -12,7 +12,7 @@ These rules apply to every change. The column *From* names the
 | Only `hal` touches device addresses, one access per statement | L0 lint | 1 |
 | A module calls only modules above it in the [module table](spec/firmware.md#structure) | L0 call graph | 1 |
 | A handler never waits, and stays within 256 device accesses | Observer in the device model | 1 |
-| A handler stays within 20,000 instructions | RV32 build | 7 |
+| A pass stays within its [computing time](plan.md#computing-time) | Job `rv32` | Follow-up of 2 |
 | Host data is copied once, then the copy is checked and used | Read counter of the command window | 2 |
 | Cognitive complexity of a function is at most 25 | clang-tidy | 1 |
 | A comment gives the reason or the rule ID, not a description of the code | Review | 1 |
