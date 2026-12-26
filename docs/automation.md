@@ -100,6 +100,9 @@ It passes if the intended check fails first and the neighbor passes. A patch tha
 missing, no longer applies or does not build is an ERROR. For a defect of CHK-MEM the
 sanitizers of the preset `sanitize` are the check, and the place of the first wrong
 access must be the intended one.
+For a defect with `batches` in the list, the random host must find it too, in each of 20
+batches. A batch is 8 seeds of 2,500 steps, because each seed leaves out some families.
+A defect of the random host itself names a run of it instead of tests.
 
 CTest and pytest exit 0 if every test was skipped. The job therefore counts the
 results in the XML reports.

@@ -32,6 +32,23 @@ VIOLATION = re.compile(
 )
 TRIGGER = re.compile(r"^TRIGGER (?!missing)", re.MULTILINE)
 IDLE = "nothing to judge for "
+# A defect of level L4 is found in every batch. A batch has 20,000 steps, shared among
+# several seeds, because each seed leaves out some kinds of operations.
+BATCHES = 20
+BATCH_SEEDS = 8
+BATCH_STEPS = 20_000 // BATCH_SEEDS
+RANDOM_HOST = "host/random/random_host"
+SEED = re.compile(
+    r"^(?:PASS|FAIL|ERROR) seed (?P<seed>\d+) primary: .*$"
+    r"(?:\n  (?:CHECK (?P<check>CHK-[A-Z]+) \||(?P<crash>crash: )))?",
+    re.MULTILINE,
+)
+# A defect of the random host itself has seeds as trigger and neighbor.
+RANDOM_TRIGGER = "random_host "
+REPEATED = re.compile(
+    r"^(?P<state>PASS|FAIL|ERROR) seed 17 primary(?P<again> again)?: .*$(?:\n  (?P<reason>.+)$)?",
+    re.MULTILINE,
+)
 # What a sanitizer reports before it ends the program.
 MEMORY_ERROR = re.compile(
     r"^SUMMARY: (?P<check>\w+Sanitizer): (?P<rule>[\w-]+) (?P<field>.+)$", re.MULTILINE
@@ -47,10 +64,15 @@ class Defect:
     check: str
     places: tuple[tuple[str, str], ...]  # rule and field
     masked: str = ""
+    in_batches: bool = False
 
     @property
     def is_structural(self) -> bool:
         return self.trigger.startswith(directed.STRUCTURE)
+
+    @property
+    def is_of_random_host(self) -> bool:
+        return self.trigger.startswith(RANDOM_TRIGGER)
 
     @property
     def preset(self) -> str:
@@ -86,6 +108,7 @@ def read_defects(stage: int, directory: Path = DIRECTORY) -> dict[str, Defect]:
             neighbor=entry.get("neighbor", ""),
             check=entry["check"],
             masked=entry.get("masked", ""),
+            in_batches=entry.get("batches", False),
             places=tuple((place["rule"], place["field"]) for place in places),
         )
     return defects
@@ -141,11 +164,15 @@ def _judge_memory(defect: Defect, run: Run) -> str:
     error = MEMORY_ERROR.search(run.output)
     if run.code == 0 or not error:
         raise MissedError(f"{defect.trigger} has no memory error, code {run.code}")
-    if not any(
-        error["rule"] == rule and error["field"].startswith(field) for rule, field in defect.places
-    ):
+    if not _is_intended_error(defect, error):
         raise MissedError(f"another memory error: {error[0]}")
     return error[0]
+
+
+def _is_intended_error(defect: Defect, error: re.Match[str]) -> bool:
+    return any(
+        error["rule"] == rule and error["field"].startswith(field) for rule, field in defect.places
+    )
 
 
 def _is_intended(defect: Defect, violation: re.Match[str]) -> bool:
@@ -153,6 +180,47 @@ def _is_intended(defect: Defect, violation: re.Match[str]) -> bool:
         violation["rule"] == rule and violation["field"].startswith(field)
         for rule, field in defect.places
     )
+
+
+def judge_batches(defect: Defect, run: Run) -> str:
+    """Rule 7. The random host cannot leave out a check, so a masked one, which is more
+    direct, counts too. A sanitizer ends the process of its seed."""
+    wanted = {defect.check, defect.masked} - {""}
+    seeds = {
+        int(match["seed"]): match["check"] in wanted
+        or (defect.check == MEMORY_CHECK and bool(match["crash"]))
+        for match in SEED.finditer(run.output)
+    }
+    if sorted(seeds) != list(range(1, BATCHES * BATCH_SEEDS + 1)):
+        raise InfrastructureError(f"the random host reports {len(seeds)} seeds")
+    for error in MEMORY_ERROR.finditer(run.output):
+        if not _is_intended_error(defect, error):
+            raise MissedError(f"another memory error: {error[0]}")
+    batches = [
+        [seeds[batch * BATCH_SEEDS + seed + 1] for seed in range(BATCH_SEEDS)]
+        for batch in range(BATCHES)
+    ]
+    if missed := [str(number) for number, found in enumerate(batches, 1) if not any(found)]:
+        raise MissedError(f"batches of the random host without a finding: {', '.join(missed)}")
+    weakest = min(sum(found) for found in batches)
+    return f"in {BATCHES} batches, {weakest} of {BATCH_SEEDS} seeds or more"
+
+
+def judge_repeat(defect: Defect, run: Run) -> str:
+    """Seed 17 twice in two processes: only the comparison of the records may fail."""
+    lines = list(REPEATED.finditer(run.output))
+    if [bool(line["again"]) for line in lines] != [False, True]:
+        raise InfrastructureError("the random host reports no repeat of seed 17")
+    first, again = lines
+    reasons = [first["reason"] or "", again["reason"] or ""]
+    if first["state"] != "PASS":
+        raise MissedError(f"another failure: {reasons[0]}")
+    if again["state"] == "PASS":
+        raise MissedError("both processes give the same record")
+    _, field = defect.places[0]
+    if not reasons[1].startswith(field):
+        raise MissedError(f"another failure: {reasons[1]}")
+    return reasons[1]
 
 
 def judge_neighbor(defect: Defect, run: Run) -> None:
@@ -203,10 +271,10 @@ class Workspace:
         if done.returncode != 0:
             raise InfrastructureError(f"{patch.name} does not apply: {done.stderr.strip()}")
 
-    def build(self, preset: str) -> None:
+    def build(self, preset: str, target: str = "directed_tests") -> None:
         if not (self.directory / "build" / preset / "CMakeCache.txt").exists():
             self._run_cmake("--preset", preset)
-        self._run_cmake("--build", "--preset", preset, "--target", "directed_tests")
+        self._run_cmake("--build", "--preset", preset, "--target", target)
 
     def _run_cmake(self, *arguments: str) -> None:
         done = subprocess.run(
@@ -217,13 +285,30 @@ class Workspace:
             raise InfrastructureError("the source with this patch does not build")
 
     def run(self, preset: str, test: str, checks_off: Sequence[str] = ()) -> Run:
-        program = self.directory / "build" / preset / "tests/directed/directed_tests"
+        program = ["tests/directed/directed_tests", f"--gtest_filter={test}"]
+        return self._run_program(preset, program, checks_off)
+
+    def run_batches(self, preset: str) -> Run:
+        seeds = ",".join(str(seed + 1) for seed in range(BATCHES * BATCH_SEEDS))
+        options = ["--profile", "primary", "--seeds", seeds, "--steps", str(BATCH_STEPS)]
+        return self._run_program(preset, [RANDOM_HOST, "run", *options, "--shrink-runs", "0"])
+
+    def run_repeat(self, preset: str, output: Path) -> Run:
+        options = ["--profile", "primary", "--seeds", "17", "--output", str(output), "--record"]
+        return self._run_program(preset, [RANDOM_HOST, "run", *options])
+
+    def replay(self, preset: str, file: Path) -> Run:
+        return self._run_program(preset, [RANDOM_HOST, "replay", str(file)])
+
+    def _run_program(
+        self, preset: str, command: Sequence[str], checks_off: Sequence[str] = ()
+    ) -> Run:
         env = {key: value for key, value in os.environ.items() if key != "NICT_CHECK_OFF"}
         if checks_off:
             env["NICT_CHECK_OFF"] = ",".join(checks_off)
         try:
             done = subprocess.run(
-                [program, f"--gtest_filter={test}"],
+                [self.directory / "build" / preset / command[0], *command[1:]],
                 cwd=self.directory,
                 env=env,
                 capture_output=True,
@@ -242,7 +327,29 @@ def run_witness_defect(defect: Defect, workspace: Workspace, patches: Path) -> s
     masked = [defect.masked] if defect.masked else []
     caught = judge_trigger(defect, workspace.run(defect.preset, defect.trigger, masked))
     judge_neighbor(defect, workspace.run(defect.preset, defect.neighbor, masked))
-    return f"{caught} (without {defect.check}: {find_others(defect, workspace)})"
+    report = f"{caught} (without {defect.check}: {find_others(defect, workspace)})"
+    if defect.in_batches:
+        workspace.build(defect.preset, "random_host")
+        report += f", {judge_batches(defect, workspace.run_batches(defect.preset))}"
+    return report
+
+
+def run_random_defect(defect: Defect, workspace: Workspace, patches: Path) -> str:
+    """The trigger lets the generator decide twice. The neighbor repeats a record, where
+    nothing is left to decide."""
+    preset = defect.preset
+    output = workspace.directory / "build/random"
+    workspace.build(preset, "random_host")
+    clean = REPEATED.findall(workspace.run_repeat(preset, output).output)
+    if [line[0] for line in clean] != ["PASS", "PASS"]:
+        raise InfrastructureError("seed 17 and its repeat do not pass on the clean source")
+    workspace.apply(patches / f"{defect.name}.patch")
+    workspace.build(preset, "random_host")
+    caught = judge_repeat(defect, workspace.run_repeat(preset, output))
+    neighbor = workspace.replay(preset, output / "primary-17/record.jsonl")
+    if neighbor.code != 0 or "result: PASS" not in neighbor.output:
+        raise MissedError(f"the neighbor {defect.neighbor} fails: code {neighbor.code}")
+    return f"{caught} (without {defect.check}: no other check)"
 
 
 def find_others(defect: Defect, workspace: Workspace) -> str:
@@ -282,7 +389,7 @@ def check_clean_source(defects: Sequence[Defect], workspace: Workspace) -> None:
     """Rule 1: without a defect the witness and its neighbor pass."""
     if missing := directed.missing_parts(workspace.directory):
         raise InfrastructureError(f"NOT_RUN: there is no CMake library {', '.join(missing)}")
-    witnessed = [defect for defect in defects if not defect.is_structural]
+    witnessed = [d for d in defects if not (d.is_structural or d.is_of_random_host)]
     for preset in sorted({defect.preset for defect in witnessed}):
         workspace.build(preset)
     tests = {(d.preset, test) for d in witnessed for test in (d.trigger, d.neighbor)}
@@ -329,9 +436,11 @@ def _patches(defect: Defect, root: Path) -> Path:
 
 
 def _run_one(defect: Defect, workspace: Workspace, patches: Path) -> Result:
-    run: Callable[[Defect, Workspace, Path], str] = (
-        run_structure_defect if defect.is_structural else run_witness_defect
-    )
+    run: Callable[[Defect, Workspace, Path], str] = run_witness_defect
+    if defect.is_structural:
+        run = run_structure_defect
+    elif defect.is_of_random_host:
+        run = run_random_defect
     try:
         caught = run(defect, workspace, patches)
     except MissedError as problem:
@@ -353,7 +462,7 @@ def _all_files(root: Path) -> list[str]:
 def problems_of_the_list(
     defects: Mapping[str, Defect], detectors: Mapping[str, str], rows: Sequence[str]
 ) -> list[str]:
-    """The list names every defect of the stage, with the check of its row."""
+    """The list names every defect of the stage, with the check and the level of its row."""
     problems = [f"{name}: not in the list" for name in rows if name not in defects]
     for name, defect in defects.items():
         if name not in rows:

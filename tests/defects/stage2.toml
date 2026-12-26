@@ -8,6 +8,7 @@ neighbor = "W_CTL_01.WorkedExampleTwice"
 check = "CHK-ACK"
 rule = "CTL-18"
 field = "CC_DONE for MAC_TABLE_SET"
+batches = true
 
 [F-02]
 trigger = "W_CTL_05.NeighborOneTooMany"
@@ -15,6 +16,7 @@ neighbor = "W_CTL_05.BothListsFull"
 check = "CHK-BANK"
 rule = "CTL-11"
 field = "unicast count"
+batches = true
 
 [F-03]
 trigger = "W_CTL_17.WrongKeyLength"
@@ -22,6 +24,7 @@ neighbor = "W_CTL_14.WholeCommand"
 check = "CHK-BANK"
 rule = "CTL-01"
 field = "RSS"
+batches = true
 
 [F-04]
 trigger = "W_CTL_16.TransmitQueuesBelowTheEntries"
@@ -29,6 +32,7 @@ neighbor = "W_CTL_14.WholeCommand"
 check = "CHK-ACK"
 rule = "CTL-20"
 field = "CC_DONE for RSS_CONFIG"
+batches = true
 
 [F-05]
 trigger = "W_CTL_15.NeighborLargestMask"
@@ -43,6 +47,7 @@ neighbor = "W_CTL_13.Limits"
 check = "CHK-BANK"
 rule = "CTL-16"
 field = "RSS"
+batches = true
 
 [F-07]
 trigger = "W_SET_21.FrameHoldsTheOldBank"
@@ -50,6 +55,7 @@ neighbor = "W_CTL_14.WholeCommand"
 check = "CHK-ACK"
 rule = "CCX-06"
 field = "TBL_OLDEST at CC_DONE with OK"
+batches = true
 
 [F-08]
 trigger = "W_CTL_08.NeighborTruncated"
@@ -71,6 +77,7 @@ neighbor = "W_CTL_25.EveryQueueOfTheDirection"
 check = "CHK-ACK"
 rule = "HIF-02"
 field = "CC_DONE for COAL_TX_SET"
+batches = true
 
 [F-50]
 trigger = "W_CTL_06.MulticastOverflow"
@@ -78,6 +85,7 @@ neighbor = "W_CTL_06.NeighborFull"
 check = "CHK-BANK"
 rule = "CTL-12"
 field = "unicast overflow"
+batches = true
 
 [F-51]
 trigger = "W_CTL_11.FirstAndLastIdentifier"
@@ -85,6 +93,7 @@ neighbor = "W_CTL_39.DeletesOneOfThree"
 check = "CHK-ACK"
 rule = "CTL-15"
 field = "CC_DONE for VLAN_DEL"
+batches = true
 
 [F-52]
 trigger = "W_CTL_12.HostReadsOneAddressOrTheOther"
@@ -99,6 +108,7 @@ neighbor = "W_CTL_25.NeighborAllPairs"
 check = "CHK-BANK"
 rule = "COA-04"
 field = "coalescing of virtqueue 3"
+batches = true
 
 [F-59]
 trigger = "W_CTL_08.WholeWindow"
@@ -113,6 +123,7 @@ neighbor = "W_CTL_06.NeighborFull"
 check = "CHK-REG"
 rule = "address map"
 field = "write to the settings window"
+batches = true
 
 [F-81]
 trigger = "W_SET_22.WaitsForTheOldGeneration"
@@ -120,6 +131,7 @@ neighbor = "W_SET_22.NeighborNothingHeld"
 check = "CHK-REG"
 rule = "TBL-03"
 field = "BEGIN"
+batches = true
 
 [F-82]
 trigger = "W_SET_18.LargestEditInOnePass"
@@ -148,6 +160,7 @@ neighbor = "W_CTL_05.BothListsFull"
 check = "CHK-MEM"
 rule = "global-buffer-overflow"
 field = "firmware/ctrl.c"
+batches = true
 
 [F-113]
 trigger = "W_SET_21.LostEventsBetweenTwoSweeps"
@@ -184,6 +197,7 @@ neighbor = "W_SET_21.FrameHoldsTheOldBank"
 check = "CHK-WINDOW"
 rule = "CCX-01"
 field = "reads of 0x40010000"
+batches = true
 
 [F-118]
 trigger = "W_SET_23.GenerationWraps"
@@ -205,6 +219,7 @@ neighbor = "W_CTL_10.NeighborZeroAndOne"
 check = "CHK-BANK"
 rule = "CTL-01"
 field = "unicast overflow"
+batches = true
 
 [M-08]
 trigger = "W_SET_11.EmptyFilter"
@@ -212,6 +227,7 @@ neighbor = "W_SET_14.NeighborAllFeatures"
 check = "CHK-CLASS"
 rule = "RXC-01"
 field = "outcome of frame 2"
+batches = true
 
 [M-09]
 trigger = "W_SET_21.FrameHoldsTheOldBank"
@@ -219,6 +235,7 @@ neighbor = "W_SET_21.NeighborFrameAfterCommit"
 check = "CHK-CLASS"
 rule = "RXC-01"
 field = "outcome of frame 0"
+batches = true
 
 [M-27]
 trigger = "W_CTL_19.PublishedFlows"
@@ -226,6 +243,7 @@ neighbor = "W_CTL_15.EveryPowerOfTwo"
 check = "CHK-CLASS"
 rule = "RXC-01"
 field = "outcome of frame 0"
+batches = true
 
 [M-28]
 trigger = "W_CTL_20.NeighborAllTypes"
@@ -233,6 +251,7 @@ neighbor = "W_CTL_21.NeighborWithoutUdp"
 check = "CHK-CLASS"
 rule = "RXC-01"
 field = "outcome of frame 0"
+batches = true
 
 [M-40]
 trigger = "W_SET_02.SameTime"
@@ -240,6 +259,7 @@ neighbor = "W_SET_02.NeighborBetweenTwoAccesses"
 check = "CHK-REG"
 rule = "BEH-01"
 field = "firmware access and arrival of a frame at one time"
+batches = true
 
 [M-43]
 trigger = "W_CTL_28.Tagged"
@@ -247,6 +267,7 @@ neighbor = "W_CTL_28.NeighborComplete"
 check = "CHK-CLASS"
 rule = "RXC-01"
 field = "outcome of frame 0"
+batches = true
 
 [M-44]
 trigger = "W_CTL_28.FirstFragment"
@@ -254,6 +275,7 @@ neighbor = "W_CTL_28.NeighborComplete"
 check = "CHK-CLASS"
 rule = "RXC-01"
 field = "outcome of frame 0"
+batches = true
 
 [M-52]
 trigger = "W_CTL_27.FixedKeyForEveryNumberOfPairs"
@@ -261,6 +283,7 @@ neighbor = "W_SET_11.NeighborWithoutTag"
 check = "CHK-CLASS"
 rule = "RXC-01"
 field = "outcome of frame 1"
+batches = true
 
 [M-56]
 trigger = "W_SET_19.TooShortForATag"
@@ -268,6 +291,7 @@ neighbor = "W_SET_19.NeighborEighteenBytes"
 check = "CHK-CLASS"
 rule = "RXC-01"
 field = "outcome of frame 0"
+batches = true
 
 [M-70]
 trigger = "W_CTL_41.Byte4"
@@ -282,6 +306,7 @@ neighbor = "W_CTL_21.PortsOfUdp"
 check = "CHK-CLASS"
 rule = "RXC-01"
 field = "outcome of frame 4"
+batches = true
 
 [M-72]
 trigger = "W_SET_26.LinkGoesDown"
@@ -289,6 +314,7 @@ neighbor = "W_SET_26.NeighborLinkDownBefore"
 check = "CHK-CLASS"
 rule = "RXC-01"
 field = "outcome of frame 0"
+batches = true
 
 [M-73]
 trigger = "W_SET_28.SecondBitOfErrSticky"
@@ -303,6 +329,7 @@ neighbor = "Header/W_CTL_37_Legal.NeighborPorts/F3_as_it_is"
 check = "CHK-CLASS"
 rule = "RXC-01"
 field = "outcome of frame 0"
+batches = true
 
 [R-01]
 trigger = "W_CTL_16.NeighborEntryTooLarge"
@@ -310,3 +337,11 @@ neighbor = "W_CTL_14.WholeCommand"
 check = "CHK-ACK"
 rule = "CTL-20"
 field = "CC_DONE for RSS_CONFIG"
+batches = true
+
+[R-08]
+trigger = "random_host run, seed 17 twice"
+neighbor = "random_host replay of its record"
+check = "CHK-DIFF"
+rule = "BEH-02"
+field = "the same seed gave another record"
