@@ -28,6 +28,10 @@ Stage 2 runs in this order. A step starts when the one before it is on `main`.
 2. Device model, firmware and random host, each in its own session at the same time. The device model is merged before the firmware.
 3. Qualification.
 
+The [follow-up of stage 2](../plan.md#computing-time) has two more, for the computing
+time: [checks](follow-up-checks.md), with the rights of Verification, and
+[firmware](follow-up-firmware.md), with those of Firmware. The plan gives their order.
+
 ## For every role
 
 - Record the base commit, and check that `gate` is green on it.

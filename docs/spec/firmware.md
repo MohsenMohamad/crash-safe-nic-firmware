@@ -53,20 +53,22 @@ is not a pass. Its first TIME_US read is the *start time*.
 Priority: FATAL, HOST, QUEUE, CTRL, TABLE, TIMER, MBOX, LINK.
 
 - **LOP-01** Except on a rotating pass, the highest-priority pending event is served.
-- **LOP-02** Every 16th pass that runs a handler is a *rotating pass*. It serves the first pending event after the one that the previous rotating pass served, in cyclic priority order. The first one after a start begins with FATAL. The count starts at 0 with each CPU start and leaves out idle passes.
+- **LOP-02** Every 4th pass that runs a handler is a *rotating pass*. It serves the first pending event after the one that the previous rotating pass served, in cyclic priority order. The first one after a start begins with FATAL. The count starts at 0 with each CPU start and leaves out idle passes.
 - **LOP-03** A handler never waits for hardware. It issues a command, sets a deadline and returns.
-- **LOP-04** A handler makes at most 256 device accesses, counted over its whole pass, and executes at most 20,000 RV32 instructions, in the RV32 build with its normal options.
+- **LOP-04** A pass makes at most 256 device accesses, and its [cost](#computing-time) is at most 100 µs. This holds for every pass, idle passes included.
 - **LOP-05** A sweep runs every 10 ms. It compares each level with what the firmware expects, reads the level before the pending bit, and sets the software-pending bit where they differ. The [table](#sweep) gives the details.
 - **LOP-06** The watchdog is fed at the end of a pass, only if the last sweep is less than 50 ms old. The CPU start counts as a sweep. The age is the difference of the two pass times.
 
-LOP-02 guarantees that each pending event is served within 8 × 16 = 128 passes
-that run a handler, counted after the pass in which it became pending.
-A work item that does not fit LOP-04 is split over passes. One pass at the limit
-takes 25.6 µs of virtual time, so the LOP-02 bound is 3.3 ms.
+LOP-02 guarantees that each pending event is served within 8 × 4 = 32 passes
+that run a handler, counted after the pass in which it became pending. With the
+rest of that pass, a wait lasts less than 33 passes. At 100 µs each, the *LOP-02
+bound* is 3.3 ms, computing time included. In virtual time alone a pass takes at
+most 25.6 µs, and the wait stays below 0.85 ms.
 
 | Constant | Value | Reason |
 | --- | ---: | --- |
-| Accesses per handler | 256 | Largest settings commit plus margin |
+| Accesses per pass | 256 | Largest settings commit plus margin |
+| Cost of a pass | 100 µs | 33 passes give the LOP-02 bound |
 | Sweep period | 10 ms | Three times the LOP-02 bound |
 | Watchdog | 100 ms | Ten sweeps |
 | DMA deadline | 20 ms | 100 times the largest normal DMA latency |
@@ -74,6 +76,32 @@ takes 25.6 µs of virtual time, so the LOP-02 bound is 3.3 ms.
 
 Two DMA deadlines and up to five waits of 3.3 ms give the 60 ms bound of QRC-03.
 One deadline and the same waits give the 40 ms bound of RST-05.
+
+### Computing time
+
+Virtual time counts device accesses only, so that both builds see the same time. A
+real CPU also needs time to compute. The *reference CPU* executes 100 million
+instructions per second. This is an assumption about a small controller.
+
+The *cost* of a pass is its time on the reference CPU: 0.1 µs for each device
+access and 0.01 µs for each instruction. In units of 10 ns the limit of LOP-04 is
+10 × accesses + instructions ≤ 10,000. A pass with 256 accesses has 7,440
+instructions left.
+
+| Term | What counts |
+| --- | --- |
+| Instruction | Each one that the RV32 build executes, built with its normal options. A compressed one counts as one. The load or store of a device access counts as an instruction and as an access |
+| Pass | From the first instruction of `firmware_pass` to the last one before `firmware_pass` begins again. The loop around it and the wait instruction belong to the pass before them. Waiting costs nothing |
+| Start sequence | From the first instruction of the image to the last one before the first pass |
+
+No instruction is left out, so the costs add up to the whole time of the CPU. A
+pass that a CPU restart cuts off is no complete pass, and LOP-04 does not judge it.
+Bounds hold in virtual time, and also on the reference CPU with this time added.
+
+A sweep is never split over passes, and an execution of a control command ends its
+pass early only in step 4 or 5. One more wait of 3.3 ms would break the 15 ms for a
+lost event, CCX-04 and CCX-05. Other work that does not fit LOP-04 is split, and
+each further pass adds one LOP-02 bound to its deadline.
 
 ### Sweep
 
@@ -116,7 +144,7 @@ order of the reads is free.
 | 6 | Write FW_STATE 1, or 2 under HLT-04 |
 
 - **STA-01** The start sequence itself writes no queue command, no rate and no setting.
-- **STA-02** FW_STATE becomes 1 or 2 within 10 ms of the CPU start.
+- **STA-02** FW_STATE becomes 1 or 2 within 10 ms of the CPU start. The cost of the whole start sequence is at most 10 ms.
 - **STA-03** Without a valid retained record, policy returns to defaults and host settings stay.
 
 ## Queue reconciler
