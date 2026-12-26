@@ -206,4 +206,5 @@ subinterpreters, template strings, `compression.zstd`.
 | `-nostdlib -lgcc -Wl,--fatal-warnings` | RV32 | Only compiler support code is linked |
 | `-Wl,--build-id=sha1 -ffile-prefix-map` | RV32, native | Binary identity independent of the build path |
 | `-fsanitize=address,undefined -fno-sanitize-recover=all` | Sanitizer | The first report fails the test |
+| `-fsanitize=fuzzer-no-link`, `-fsanitize=fuzzer` | Fuzz job, Clang | Coverage for libFuzzer in every object, its main function in `fuzz_commands` only |
 | `-D_GLIBCXX_ASSERTIONS` | All test builds | Checks `span` and `expected` access in optimized code |
