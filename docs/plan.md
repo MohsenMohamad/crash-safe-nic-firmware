@@ -108,8 +108,8 @@ sweep. Health reports follow in stage 4.
 The *saturating load* sets each event bit again right after the access that
 cleared it, for QUEUE the bit of virtqueue 0. It lasts 100 ms from the end of the
 start sequence. The wait runs from the setting of a clear bit to the write that
-serves it. It is at most 128 passes that run a handler. No pass has more than 256
-accesses, so the wait is also within 3.3 ms.
+serves it. It is at most 32 passes that run a handler. No pass has more than 256
+accesses, so the wait is also within 0.85 ms of virtual time.
 
 Order: contract, frozen expectations, then firmware and device model in parallel,
 then qualification. The [handoffs](handoff/README.md) give the scope of each.
@@ -216,7 +216,7 @@ after stage 2 has closed.
 | Step | Content |
 | --- | --- |
 | 2e | The job `rv32` also runs the image. It repeats recorded runs of the native build, compares every device access and counts the instructions of each pass |
-| 2f | [Computing time](#computing-time) gets a limit that fits the deadlines. Contract first, then checks, then firmware |
+| 2f | [Computing time](#computing-time) gets a limit that fits the deadlines. Contract, checks, firmware, then the end of the transition |
 | 2g | `nict trace` prints the 256 trace records as a readable timeline, next to the device's own record if there is one |
 | 2h | `docs/bugs/` with the first two or three files, and a list of every real mistake so far: what it was, in which part, and what found it |
 
@@ -232,35 +232,36 @@ bugs are not allowed.
 
 ### Computing time
 
-Virtual time counts device accesses only, and computing is free. The two builds need
-that to stay equal. But the 3.3 ms bound of LOP-02 then leaves out the time in which
-the CPU computes, and so do all deadlines built on it.
+Virtual time leaves out the time in which the CPU computes. The rules for it are in
+the [specification](spec/firmware.md#computing-time): every 4th pass rotates, and a
+pass costs at most 100 µs. So an event waits at most 3.3 ms with computing time
+included, no deadline changes, and no promise to the host or the client gets weaker.
 
-The follow-up adds that time on paper and measures it. The *reference CPU* executes
-100 million instructions per second. This is an assumption about a small controller,
-and the [board](#board-a-real-cpu) tests it later. A pass costs 0.1 µs for each device
-access and 0.01 µs for each instruction.
-
-| | Longest pass | Passes until every event is served | Longest wait |
+| | Longest pass | Passes, with the one that sets the event | Longest wait |
 | --- | ---: | ---: | ---: |
-| What the documents say | 25.6 µs, computing left out | 128 | 3.3 ms |
-| What LOP-04 allows | 225.6 µs | 128 | 28.9 ms |
-| Measured after stage 2 | 127 µs, RSS_CONFIG | 128 | 16.3 ms |
-| **Target** | **100 µs** | **32** | **3.2 ms** |
+| Rules of stage 2, computing left out | 25.6 µs | 129 | 3.3 ms |
+| Rules of stage 2 with 20,000 instructions | 225.6 µs | 129 | 29.1 ms |
+| Measured after stage 2 | 127.1 µs | 129 | 16.4 ms |
+| **Rules now** | **100 µs** | **33** | **3.3 ms** |
 
-The target needs two changes:
+Two commands are over the limit after stage 2: RSS_CONFIG with 127.1 µs and a full
+MAC_TABLE_SET with 126.1 µs. A trial with the pinned compiler brought both below
+90 µs without a split, so the limit can be met.
 
-- Every 4th pass rotates instead of every 16th. An urgent event still gets three of four passes.
-- LOP-04 limits the cost of a pass to 100 µs. The limit of 256 accesses stays. Work that does not fit is split over passes.
+The checks and the firmware cannot change in one pull request, because their
+[roles](verification/plan.md#independence) are separate. The CMake target property
+`NIC_ROTATION` of `firmware` keeps `main` green in between:
 
-The wait stays within 3.3 ms with computing time included, so no deadline changes and no
-promise to the host or the client gets weaker. The firmware is close already: of the
-11,300 instructions of the longest pass, 3,400 clear a buffer byte by byte.
+| Order | Pull request | Rotation | Limit of 100 µs |
+| ---: | --- | --- | --- |
+| 1 | Contract | Firmware and checks still use 16 | Not checked |
+| 2 | [Checks](handoff/follow-up-checks.md) | Without the property the checks expect 16. With the value 4 they expect 4 | Measured and shown. It fails the job only with the property |
+| 3 | [Firmware](handoff/follow-up-firmware.md) | Changes to 4 and sets the property | In force |
+| 4 | Checks again | The rule for 16 and the property are removed | In force |
 
-`docs/timing.md` shows for each handler the longest measured pass, the limit and the
-margin, with the input that caused it. The job `rv32` fails if a pass exceeds the limit
-or if this table is out of date. The longest *measured* pass is not a proven worst
-case, and the page says so. The start sequence gets a row too, against STA-02.
+`docs/timing.md` shows the longest measured pass of each handler. Its
+[format](automation.md#computing-time) is fixed. The [board](#board-a-real-cpu) tests
+the assumption of the reference CPU later.
 
 ## Stage 3: queues
 
@@ -341,7 +342,7 @@ probe gives GDB access over SWD.
 | Ba | Bring-up on the RISC-V core without a vendor library: start code, linker script, clock, serial port, first GDB session |
 | Bb | The card over a wire. Each device access goes over the serial port to the device model, which answers it. Virtual time counts accesses and not the line, so a slow line changes no result |
 | Bc | The ARM core. New start code, linker script and access functions. The firmware modules stay as they are |
-| Bd | Cycles of each handler on both cores, without the time on the line, next to the assumption of the [reference CPU](#computing-time) |
+| Bd | Cycles of each handler on both cores, without the time on the line, next to the assumption of the [reference CPU](spec/firmware.md#computing-time) |
 | Be | Restart by the real reset line at random moments of a control command and of a record commit |
 
 Gate: the same replay files give the same register trace on both cores as in the native

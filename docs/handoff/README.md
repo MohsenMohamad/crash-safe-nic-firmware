@@ -10,6 +10,7 @@ Everyone may read `docs/spec`, `docs/plan.md`, `docs/standards.md`,
 | --- | --- | --- | --- | --- | --- |
 | `docs/verification/plan.md`, `witnesses.md` | Read | Read | **No** | **No** | Read |
 | The rest of `docs/verification/` | Read | **No** | **No** | **No** | Read |
+| `docs/bugs/` | Read | **No** | **No** | **No** | Read |
 | `host/reference`, `host/checks` | Write | Read | **No** | **No** | Read |
 | `host/random` | **No** | Write | **No** | **No** | Read |
 | `tests/` | Write | **No** | **No** | **No** | Read |
@@ -17,6 +18,9 @@ Everyone may read `docs/spec`, `docs/plan.md`, `docs/standards.md`,
 | `firmware/` | **No** | **No** | Write | **No** | Read |
 | `model/` | **No** | **No** | **No** | Write | Read |
 | Handoffs of other roles | Read | **No** | **No** | **No** | Read |
+
+The bug files name tests, checks and planted defects, so they follow the row of
+`docs/verification/`.
 
 *No* also covers branches, pull requests, reports and CI logs that show such a
 file. The tree is public, so this is a rule of conduct and not a lock. A role that
@@ -27,6 +31,10 @@ Stage 2 runs in this order. A step starts when the one before it is on `main`.
 1. Verification.
 2. Device model, firmware and random host, each in its own session at the same time. The device model is merged before the firmware.
 3. Qualification.
+
+The [follow-up of stage 2](../plan.md#computing-time) has two more, for the computing
+time: [checks](follow-up-checks.md), with the rights of Verification, and
+[firmware](follow-up-firmware.md), with those of Firmware. The plan gives their order.
 
 ## For every role
 

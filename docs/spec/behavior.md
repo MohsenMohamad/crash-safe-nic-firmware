@@ -94,15 +94,16 @@ The frame check sequence is outside this contract.
 
 - **BEH-01** Events with the same virtual timestamp are applied in this order: host writes, DMA completions and ends of classification, timer expiry, watchdog expiry, firmware pass, packet arrival.
 - **BEH-02** Under the test clock, a given build, profile and replay file produce the same register trace on every run.
-- **BEH-05** Under the guest clock, virtual time follows the monotonic clock of the machine that runs the device model. It advances in steps of at most 1 ms and never goes back. After each step the due events are applied in the order of BEH-01, and the firmware runs until no event is pending, at most 128 passes. A lag above 100 ms is cut to 100 ms, and the cut time is recorded.
+- **BEH-05** Under the guest clock, virtual time follows the monotonic clock of the machine that runs the device model. It advances in steps of at most 1 ms and never goes back. After each step the due events are applied in the order of BEH-01, and the firmware runs until no event is pending, at most 32 passes that run a handler. A lag above 100 ms is cut to 100 ms, and the cut time is recorded.
 
 The guest clock is used only when a real guest is connected. All other tests use
 the test clock. If firmware accesses bring virtual time ahead of the monotonic
 clock, it waits for that clock. The small steps let the firmware feed its
-watchdog after the process was delayed. The 128 passes are the bound of LOP-02.
+watchdog after the process was delayed. The 32 passes are the bound of LOP-02.
 
 Each firmware device access takes 100 ns of virtual time. It takes effect at its
 start. Computation and a CPU restart take none, so both builds see the same time.
+[Computing time](firmware.md#computing-time) is limited on its own.
 A CPU start takes effect at the moment of the restart, and the watchdog and the
 bound of STA-02 count from there. An access that has taken effect keeps its 100 ns
 even if the CPU restarts at it or during them. The new start makes its first access

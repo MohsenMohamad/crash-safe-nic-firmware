@@ -24,7 +24,10 @@ old or new value, chosen by seed. These times are initial choices. A CPU start
 empties the program buffer and stops the trial timer. A flash operation that is
 running continues.
 
-With nine event classes the LOP-02 bound becomes 144 passes.
+With nine event classes the LOP-02 bound becomes 9 × 4 = 36 passes and 37 × 100 µs =
+3.7 ms. CCX-05 has no room for that: 70 ms and seven waits of 3.7 ms are 95.9 ms, not
+95 ms. The contract of this extension settles it before any code. The other
+deadlines hold.
 
 | Flash range | Use |
 | --- | --- |
