@@ -6,18 +6,32 @@ include(GoogleTest)
 add_library(rehearsal STATIC card.cpp machine.cpp program.cpp)
 target_link_libraries(rehearsal PUBLIC checks)
 
-add_executable(rehearsal_tests ../directed/traffic.cpp coverage_test.cpp freedom_test.cpp play.cpp)
-target_link_libraries(rehearsal_tests PRIVATE rehearsal GTest::gtest_main)
-gtest_discover_tests(rehearsal_tests)
+add_library(rehearsal_test_objects OBJECT
+    ../directed/traffic.cpp coverage_test.cpp freedom_test.cpp play.cpp)
+target_link_libraries(rehearsal_test_objects PUBLIC rehearsal GTest::gtest)
 
 # The rows of tests/directed on the rehearsal. The prefix keeps them apart from the rows
 # on the real card, which `ci/run.sh directed` selects.
-add_executable(rehearse rows_main.cpp units.cpp)
-target_link_libraries(rehearse PRIVATE directed_objects directed_objects_2 rehearsal)
-# The long rows of stage 1 take over a minute with the sanitizers and run on the real card
-# anyway. `rehearse` without arguments runs them too.
-gtest_discover_tests(rehearse TEST_PREFIX rehearsal.
-    TEST_FILTER "-W_LOP_03.QueueAndMbox*:W_LOP_07.*:GATE_01.*")
+add_library(rehearse_objects OBJECT rows_main.cpp units.cpp)
+target_link_libraries(rehearse_objects PUBLIC directed_objects directed_objects_2 rehearsal)
+
+# With both rules of LOP-02, see host/checks/rotation.cmake.
+foreach(every IN ITEMS 4 16)
+    add_executable(rehearsal_tests_${every} $<TARGET_OBJECTS:rehearsal_test_objects>)
+    set_target_properties(rehearsal_tests_${every} PROPERTIES LINKER_LANGUAGE CXX)
+    target_link_libraries(rehearsal_tests_${every}
+        PRIVATE rehearsal rotation_${every} GTest::gtest_main)
+    gtest_discover_tests(rehearsal_tests_${every} TEST_PREFIX every${every}.)
+
+    add_executable(rehearse_${every} $<TARGET_OBJECTS:rehearse_objects>)
+    set_target_properties(rehearse_${every} PROPERTIES LINKER_LANGUAGE CXX)
+    target_link_libraries(rehearse_${every}
+        PRIVATE directed_objects directed_objects_2 rehearsal rotation_${every})
+    # The long rows of stage 1 take over a minute with the sanitizers and run on the real
+    # card anyway. `rehearse_<n>` without arguments runs them too.
+    gtest_discover_tests(rehearse_${every} TEST_PREFIX rehearsal.every${every}.
+        TEST_FILTER "-W_LOP_03.QueueAndMbox*:W_LOP_07.*:GATE_01.*")
+endforeach()
 
 # The defects of docs/verification/stage-2.md: the row that must find each one, and the
 # check and the rule of the first violation. The trigger must be there with the defect
@@ -25,17 +39,20 @@ gtest_discover_tests(rehearse TEST_PREFIX rehearsal.
 # R-01 another reference model, so both wait for the qualification.
 # With the same defect the neighbor, if one is named, passes.
 function(finds defect row violation)
-  add_test(NAME defect.${defect}
-      COMMAND rehearse --defect=${defect} --gtest_filter=${row}*)
-  set_tests_properties(defect.${defect} PROPERTIES
-      PASS_REGULAR_EXPRESSION "FIRST CHECK ${violation} "
-      FAIL_REGULAR_EXPRESSION "TRIGGER missing")
-  if(ARGN)
-    add_test(NAME defect.${defect}.neighbor
-        COMMAND rehearse --defect=${defect} --gtest_filter=${ARGN}*)
-    set_tests_properties(defect.${defect}.neighbor PROPERTIES
-        FAIL_REGULAR_EXPRESSION "0 tests from 0")
-  endif()
+  foreach(every IN ITEMS 4 16)
+    set(name defect.every${every}.${defect})
+    add_test(NAME ${name}
+        COMMAND rehearse_${every} --defect=${defect} --gtest_filter=${row}*)
+    set_tests_properties(${name} PROPERTIES
+        PASS_REGULAR_EXPRESSION "FIRST CHECK ${violation} "
+        FAIL_REGULAR_EXPRESSION "TRIGGER missing")
+    if(ARGN)
+      add_test(NAME ${name}.neighbor
+          COMMAND rehearse_${every} --defect=${defect} --gtest_filter=${ARGN}*)
+      set_tests_properties(${name}.neighbor PROPERTIES
+          FAIL_REGULAR_EXPRESSION "0 tests from 0")
+    endif()
+  endforeach()
 endfunction()
 finds(F-01 W_CTL_03.Second "CHK-ACK . CTL-18" W_CTL_01.Worked)
 finds(F-02 W_CTL_05.NeighborOneTooMany "CHK-BANK . CTL-11" W_CTL_05.BothListsFull)
@@ -80,4 +97,4 @@ finds(M-72 W_SET_26.Link "CHK-CLASS . RXC-01" W_SET_26.NeighborLink)
 finds(M-73 W_SET_28.Second "CHK-REG . DEV-04" W_SET_28.Misuse)
 finds(M-74 */W_CTL_37.NoPorts/IPv4_version_5 "CHK-CLASS . RXC-01" */W_CTL_37_Legal.NeighborPorts/F3)
 # CHK-LOOP sees the wrong comparison before the time is over.
-set_tests_properties(defect.F-113 PROPERTIES ENVIRONMENT "NICT_CHECK_OFF=CHK-LOOP")
+set_tests_properties(defect.every4.F-113 defect.every16.F-113 PROPERTIES ENVIRONMENT "NICT_CHECK_OFF=CHK-LOOP")

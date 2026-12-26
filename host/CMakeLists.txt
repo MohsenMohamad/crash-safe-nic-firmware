@@ -16,4 +16,7 @@ add_library(checks STATIC
 target_include_directories(checks PUBLIC ${CMAKE_SOURCE_DIR})
 target_link_libraries(checks PUBLIC reference project_flags)
 
+# rotation_4, rotation_16 and firmware_rotation.
+include(checks/rotation.cmake)
+
 add_subdirectory(random)

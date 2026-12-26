@@ -103,7 +103,9 @@ sanitizers of the preset `sanitize` are the check, and the place of the first wr
 access must be the intended one.
 For a defect with `batches` in the list, the random host must find it too, in each of 20
 batches. A batch is 8 seeds of 2,500 steps, because each seed leaves out some families.
-A defect of the random host itself names a run of it instead of tests.
+A defect of the random host itself names a run of it instead of tests. A defect of CHK-COST
+names two recordings of the job `rv32`: with the defect only the first one has a pass over
+its limit.
 
 CTest and pytest exit 0 if every test was skipped. The job therefore counts the
 results in the XML reports.
@@ -135,8 +137,14 @@ storage](https://docs.github.com/en/actions/reference/limits).
 limits](spec/firmware.md#computing-time). The job `rv32` measures the image on
 recorded runs, writes the page to `build/reports/rv32/timing.md` and compares it with
 the committed one. A difference fails, and so does a cost over a limit. Nobody edits
-the page by hand: a change copies the new one. It comes with the checks of step 2f of
-the [plan](plan.md#stage-2-follow-up-time-and-tools).
+the page by hand: a change copies the new one. The limit of a pass fails the job as soon as
+the firmware [has the property `NIC_ROTATION`](plan.md#computing-time). Until then a pass
+over it is only shown.
+
+Each failure names the rule, the handler, what the pass handled, the limit and the cost. The
+device accesses of the longest such pass are in the `registers.jsonl` of its recording in
+the reports of the job. A recording in which the native build breaks a rule fails with that
+rule, and its passes are measured too.
 
 The page begins with these statements: the numbers are measurements of the image
 that the pinned compiler builds from this tree, the reference CPU is an assumption,

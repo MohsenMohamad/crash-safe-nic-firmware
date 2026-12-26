@@ -190,6 +190,13 @@ def test_a_waiting_command_is_named_in_its_later_pass():
     assert inputs.describe("TABLE", values(("write", done, 5))) == "VLAN_ADD, 4 bytes, status 0"
 
 
+def test_a_recording_that_breaks_a_rule_is_measured_too(monkeypatch, tmp_path):
+    monkeypatch.setattr(rv32_runs, "RECORDINGS", tmp_path)
+    printed = "events-primary\twhat a check found\nwaits\n"
+    monkeypatch.setattr(rv32_runs, "_checked", lambda *_, **__: printed)
+    assert rv32_runs.record([]) == {"events-primary": "what a check found", "waits": ""}
+
+
 def test_recordings_that_leave_a_handler_out_give_no_verdict():
     everything = [entry(handler=name, start=2) for name in passes.HANDLERS]
     everything += [

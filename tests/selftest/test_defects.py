@@ -253,7 +253,7 @@ def test_without_patches_and_without_a_candidate(tmp_path):
     assert (unknown.state, unknown.reason) == (State.ERROR, "no such defect")
 
 
-@pytest.mark.parametrize(("stage", "count"), [(1, 15), (2, 60)])
+@pytest.mark.parametrize(("stage", "count"), [(1, 15), (2, 62)])
 def test_the_list_of_a_stage(stage, count):
     directory = jobs.ROOT / "docs/verification"
     listed = defects.defects_up_to(stage, jobs.ROOT / defects.DIRECTORY)
@@ -271,7 +271,47 @@ def test_the_list_of_a_stage(stage, count):
     source = "".join(p.read_text() for p in (jobs.ROOT / "tests/directed").glob("*.cpp"))
     for defect in listed.values():
         for test in (defect.trigger, defect.neighbor):
-            if test and not (defect.is_structural or defect.is_of_random_host):
+            if test and defect.is_witnessed:
                 suite, name = (part.split("/") for part in test.split("."))
                 assert re.search(rf"TEST(_[FP])?\({suite[-1]},\s*{name[0]}\)", source), test
         assert defect.neighbor or defect.is_structural
+
+
+OVER = "CHK-COST | LOP-04 | {} | expected: at most 100.00 µs | actual: 130.00 µs | 1 of them"
+COSTLY = defects.Defect(
+    name="X-01",
+    stage=2,
+    trigger="rv32 a",
+    neighbor="rv32 b",
+    check="CHK-COST",
+    places=(("LOP-04", "MBOX pass, MB_STATE 0x140001"),),
+)
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_a_pass_over_its_limit_is_caught(code):
+    """Shown is enough, because the limit is not in force before the new firmware."""
+    found = OVER.format("MBOX pass, MB_STATE 0x140001")
+    assert defects.judge_cost(COSTLY, defects.Run(code=code, output=f"  - {found}\n")) == found
+
+
+@pytest.mark.parametrize(
+    ("code", "output", "said"),
+    [
+        (0, "rv32: 2 PASS", "no pass over its limit"),
+        (1, "FAIL rv32: accesses of a: CHK-DIFF | a difference", "another check"),
+        (2, "ERROR", "another check"),
+        (0, OVER.format("MBOX pass, MB_STATE 0x0"), "another pass"),
+        (0, OVER.format("CTRL pass").replace("LOP-04", "STA-02"), "another pass"),
+    ],
+)
+def test_any_other_result_of_a_costly_defect_is_a_miss(code, output, said):
+    with pytest.raises(defects.MissedError, match=said):
+        defects.judge_cost(COSTLY, defects.Run(code=code, output=output))
+
+
+def test_a_neighbor_over_its_limit_fails():
+    defects.judge_cheap("rv32 b", defects.Run(code=0, output="rv32 b: 2 PASS"))
+    for run in (defects.Run(code=1, output=""), defects.Run(code=0, output=OVER.format("x"))):
+        with pytest.raises(defects.MissedError):
+            defects.judge_cheap("rv32 b", run)

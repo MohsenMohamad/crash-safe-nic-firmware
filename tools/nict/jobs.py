@@ -112,10 +112,12 @@ def _collect(
 
 
 def check(name: str, command: Sequence[str]) -> Result:
+    """A tree that cannot be configured has shown nothing, so there is no verdict."""
     finished = subprocess.run(command, check=False)
     if finished.returncode == 0:
         return Result(test=name, state=State.PASS)
-    return Result(test=name, state=State.FAIL, reason=f"exit code {finished.returncode}")
+    state = State.ERROR if name.endswith(": configure") else State.FAIL
+    return Result(test=name, state=state, reason=f"exit code {finished.returncode}")
 
 
 def run_steps(steps: Mapping[str, Sequence[str]]) -> list[Result]:

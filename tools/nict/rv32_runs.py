@@ -1,6 +1,6 @@
 """The part of the job rv32 that runs the image: records the native build, repeats every
-recording on the image (CHK-DIFF), and measures the passes. Images with a planted fault
-show that a difference is found."""
+recording on the image (CHK-DIFF), and measures the passes (CHK-COST, W-LOP-05). Images
+with a planted fault show that a difference is found."""
 
 import re
 import shutil
@@ -8,7 +8,7 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
-from nict import device_record, passes
+from nict import device_record, passes, timing
 from nict.results import InfrastructureError, Result, State
 from nict.rv32_image import ACCESSES, Image, ImageError, Player
 from nict.timeline import CONTROL_COMMANDS
@@ -19,6 +19,9 @@ REPORTS = Path("build/reports/rv32")
 
 NATIVE = Path("build/gcc")
 RECORDER = "rv32_recorder"
+# host/checks/rotation.cmake writes the rule of LOP-02 that the firmware follows. LOP-04 is in
+# force together with the rule of 4 (docs/plan.md, Computing time).
+ROTATION = NATIVE / "firmware-rotation.txt"
 
 PLANTED = Path("tests/rv32/planted")
 PLANTED_BUILD = Path("build/rv32/planted")
@@ -41,35 +44,45 @@ FAULTS = {
 def run(selection: Sequence[str]) -> list[Result]:
     """Everything, or the named recordings alone."""
     shutil.rmtree(REPORTS, ignore_errors=True)
-    names = record(selection)
+    recorded = record(selection)
     image = Image(IMAGE)
     results = []
     measured: list[passes.Pass] = []
-    for name in names:
+    for name, violation in recorded.items():
         difference, found = repeat(image, name)
         measured += found
+        # A native run that breaks a rule is no example, but its passes still have a cost.
+        difference = violation or difference
         if difference:
             keep(name)
             difference += f" | repeat: ci/run.sh rv32 {name}"
         results.append(_verdict(f"rv32: accesses of {name}", difference))
     passes.write_reports(measured, REPORTS)
+    enforced = ROTATION.read_text(encoding="utf-8") == "4"
+    limits = timing.limit_results(measured, enforced=enforced)
+    if any(result.state is State.FAIL for result in limits):
+        for name in {over[0].recording for over in timing.over_limit(measured).values()}:
+            keep(name)
+    # A recording that failed has not shown all of its passes.
     if selection or any(result.state is State.FAIL for result in results):
-        return results
-    return [*results, coverage(measured), *planted()]
+        return [*results, *limits]
+    return [*results, *limits, coverage(measured), timing.page_result(measured), *planted()]
 
 
-def record(selection: Sequence[str]) -> list[str]:
-    """Builds the recorder and runs it. The names of the recordings, in their order."""
+def record(selection: Sequence[str]) -> dict[str, str]:
+    """Builds the recorder and runs it. The names of the recordings, in their order, each
+    with what a check found in the native run, or nothing."""
     # No old file may stand in for one that is not written.
     shutil.rmtree(RECORDINGS, ignore_errors=True)
     RECORDINGS.mkdir(parents=True)
     _checked("configure the native build", ["cmake", "--preset", "gcc"])
     _checked("build the recorder", ["cmake", "--build", "--preset", "gcc", "--target", RECORDER])
     program = NATIVE / "tests/rv32" / RECORDER
-    names = _checked("record", [str(program), str(RECORDINGS), *selection]).split()
-    if not names:
+    printed = _checked("record", [str(program), str(RECORDINGS), *selection], good=(0, 1))
+    recorded = dict(line.partition("\t")[::2] for line in printed.splitlines())
+    if not recorded:
         raise InfrastructureError("there are no recordings")
-    return names
+    return recorded
 
 
 def repeat(image: Image, name: str) -> tuple[str, list[passes.Pass]]:
@@ -94,7 +107,7 @@ def recording_of(name: str) -> Path:
 def keep(name: str) -> None:
     """The files of a failure go to the reports, which CI keeps."""
     directory = REPORTS / name
-    directory.mkdir(parents=True)
+    directory.mkdir(parents=True, exist_ok=True)
     for file in (IMAGE, recording_of(name)):
         if file.exists():
             shutil.copy(file, directory)
@@ -150,11 +163,11 @@ def _verdict(test: str, problem: str) -> Result:
     return Result(test=test, state=State.FAIL if problem else State.PASS, reason=problem)
 
 
-def _checked(step: str, command: Sequence[str]) -> str:
+def _checked(step: str, command: Sequence[str], good: Sequence[int] = (0,)) -> str:
     done = subprocess.run(
         command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False
     )
-    if done.returncode != 0:
+    if done.returncode not in good:
         print(done.stdout)
         raise InfrastructureError(f"cannot {step}: exit code {done.returncode}")
     return done.stdout

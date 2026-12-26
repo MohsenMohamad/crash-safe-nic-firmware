@@ -51,6 +51,9 @@ constexpr std::uint64_t kFewestFeatures =
 constexpr std::uint32_t kStage = 2;
 
 constexpr std::array<std::uint8_t, 4> kVlanAdd = {2, 0, 100, 0};
+/// A frame that holds an old generation for a while.
+constexpr std::array<std::uint8_t, 60> kFrame = {0x02, 0x4E, 0x49, 0x43, 0x00, 0x01};
+constexpr std::uint64_t kLongClassification = 200 * kUs;
 
 /// A card with its host. Every check reads its record.
 class Card final : private nic::Scheduler {
@@ -66,6 +69,26 @@ class Card final : private nic::Scheduler {
 
     void raise(std::uint32_t event) {
         event == EVENT_QUEUE ? machine_.raise_queue(0) : machine_.raise_event(event);
+    }
+
+    /// Makes the choice of the next event as long as it can be: the next run rotates, and
+    /// the last rotating run has served `event`, so `event` comes last in its search.
+    void choose_last(std::uint32_t event) {
+        const auto& cpu = machine_.suite().timeline().cpu;
+        const std::uint64_t every = spec::rotating_every();
+        const auto until_rotating = [&] {
+            while ((cpu.runs() + 1) % every != 0) {
+                raise(EVENT_MBOX);
+                run_for(20 * kUs);
+            }
+        };
+        until_rotating();
+        // More than once if the sweep timer comes between.
+        while (cpu.rotated() != event) {
+            raise(event);
+            run_for(20 * kUs);
+            until_rotating();
+        }
     }
 
     [[nodiscard]] bool command_waits() const {
@@ -200,16 +223,20 @@ nic::reference::Limits limits_of(Profile profile) {
     return {.pairs = numbers.pairs, .unicast = numbers.unicast, .multicast = numbers.multicast};
 }
 
-/// Both lists are full, and every address differs in each of its bytes.
-ByteString full_mac_table(const nic::reference::Limits& limits) {
+/// Every address differs in each of its bytes.
+ByteString mac_table(std::uint32_t unicast, std::uint32_t multicast) {
     ByteString bytes = {1, 0};
-    for (const std::uint32_t count : {limits.unicast, limits.multicast}) {
+    for (const std::uint32_t count : {unicast, multicast}) {
         bytes.insert(bytes.end(), {static_cast<std::uint8_t>(count), 0, 0, 0});
         for (std::uint32_t i = 0; i < 6 * count; ++i) {
             bytes.push_back(static_cast<std::uint8_t>(i));
         }
     }
     return bytes;
+}
+
+ByteString full_mac_table(const nic::reference::Limits& limits) {
+    return mac_table(limits.unicast, limits.multicast);
 }
 
 /// Everything that makes the copy and the edit long: 128 table entries and the key.
@@ -268,10 +295,41 @@ std::string commands(const Make& make, Profile profile, std::uint64_t features) 
     return card.finish();
 }
 
+/// The inputs of docs/handoff/follow-up-checks.md, Longest passes, that no other recording
+/// has. Each is served with the longest choice of the event.
+std::string longest(const Make& make) {
+    Card card{make, Profile::primary};
+    nic::checks::JudgedMachine& host = card.host();
+    card.run_for(kMs);
+    host.set_driver_ok(kAllFeatures);
+    card.run_for(kMs);
+    const nic::reference::Limits limits = limits_of(Profile::primary);
+    for (const ByteString& command : {largest_rss_config(limits.pairs), full_mac_table(limits),
+                                      mac_table(limits.unicast + 2, limits.multicast)}) {
+        card.choose_last(EVENT_CTRL);
+        card.command(command);
+        // It waits after its COMMIT.
+        card.choose_last(EVENT_CTRL);
+        host.receive(kFrame, host.now_ns(), kLongClassification);
+        card.command(command);
+        // It waits before its BEGIN, and a TABLE pass does the rest.
+        host.hold_old_generation(true);
+        host.post_command(command);
+        card.run_for(20 * kUs);
+        card.choose_last(EVENT_TABLE);
+        host.hold_old_generation(false);
+        card.finish_command();
+    }
+    card.choose_last(EVENT_QUEUE);
+    for (std::uint32_t queue = 0; queue < card.queues(); ++queue) {
+        host.set_host_enable(queue, true);
+    }
+    card.run_for(kSweepNs);
+    return card.finish();
+}
+
 /// Commands wait for an old generation before their COMMIT, and for a frame behind it.
 std::string waits(const Make& make) {
-    constexpr std::array<std::uint8_t, 60> kFrame = {0x02, 0x4E, 0x49, 0x43, 0x00, 0x01};
-    constexpr std::uint64_t kLongClassification = 200 * kUs;
     Card card{make, Profile::primary};
     nic::checks::JudgedMachine& host = card.host();
     card.run_for(kMs);
@@ -373,6 +431,7 @@ std::vector<Recording> recordings() {
     list.push_back({"commands-without-features", [](const Make& make) {
                         return commands(make, Profile::primary, kFewestFeatures);
                     }});
+    list.push_back({"longest-passes", longest});
     list.push_back({"waits", waits});
     list.push_back({"restarts", restarts});
     list.push_back({"watchdog", watchdog});

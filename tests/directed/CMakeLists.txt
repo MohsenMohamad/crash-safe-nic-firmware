@@ -56,5 +56,5 @@ if(built_stage GREATER_EQUAL 2 AND DIRECTED_STAGE GREATER_EQUAL 2)
 endif()
 # The machine calls the firmware, and the firmware calls the machine.
 target_link_libraries(directed_tests PRIVATE
-    directed_objects GTest::gtest_main "$<LINK_GROUP:RESCAN,machine,model,firmware>")
+    directed_objects firmware_rotation GTest::gtest_main "$<LINK_GROUP:RESCAN,machine,model,firmware>")
 gtest_discover_tests(directed_tests PROPERTIES TIMEOUT 300)

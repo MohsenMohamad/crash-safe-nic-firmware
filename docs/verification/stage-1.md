@@ -6,6 +6,12 @@ Literal stimuli and expected entries for the rows of [stage
 The rows themselves are in [witnesses](witnesses.md) and
 [detectors](detectors.md). A later change of a value names its cause and a rule.
 
+The values that follow from [LOP-02 and LOP-04](../spec/firmware.md#loop) changed on
+2026-12-26. Decisions [51 and 57](../decisions.md) are the cause: every 4th run rotates
+instead of every 16th, and a pass has a limit of 100 µs with its computing time. Until the
+firmware follows, the checks can also expect the old rotation ([decision
+59](../decisions.md)). Its numbers are then those for 16 in place of 4.
+
 ## Notation
 
 - `S` is the start time, the first TIME_US value that a start sequence reads. `Pn` is the pass time of handler run `n`. Runs count from 1 after each CPU start and leave out idle passes.
@@ -41,12 +47,13 @@ queue 1 is the words `0x000061A8`, `0x00010103` and the bytes `a8 61 00 00 03 01
 
 | Bound | Arithmetic |
 | --- | --- |
-| Longest pass | 256 accesses · 100 ns = 25.6 µs |
-| LOP-02 | Rotating runs are 16, 32, 48, … Of `k` events that are always pending each gets every `k`-th one: 16 · `k` runs. 8 events: 128, 7: 112, 3: 48, 2: 32 |
-| 3.3 ms | The bit is set after the clear of run `r` and served by the clear of run `r + 128`: at most 255 + 127 · 256 = 32,767 accesses, and those of the last pass up to its clear. 3,276.7 µs + 0.1 µs for each of these. The limit leaves room for 233 |
-| 15 ms | Loss right after a sweep read the level: 10,000 µs to the next sweep, then the rest of the sweep pass and the clear of the next one, 2 · 25.6 µs. At most 10,051.2 µs in an idle system |
+| Longest pass | 256 accesses · 100 ns = 25.6 µs of virtual time. 100 µs with computing time |
+| LOP-02 | Rotating runs are 4, 8, 12, … Of `k` events that are always pending each gets every `k`-th one: 4 · `k` runs. 8 events: 32, 7: 28, 3: 12, 2: 8 |
+| 3.3 ms | The bit is set in run `r` and served in run `r + 32`: less than 33 passes · 100 µs |
+| 0.85 ms | The same in virtual time: 33 · 256 accesses · 0.1 µs = 844.8 µs |
+| 15 ms | Loss right after a sweep read the level: 10,000 µs to the next sweep, then the rest of the sweep pass and the clear of the next one, 2 · 25.6 µs. At most 10,051.2 µs in an idle system. With computing time and all events pending: 10 + 3.3 ms until the sweep, and its pass, 13.4 ms |
 | Feeding | Age 49,999 µs feeds, 50,000 µs does not |
-| 155 ms | First sweep at `L`, next due and lost at t0 = `S` + 20,000 µs. `L` lies between `S` + 10,000 and one pass later. The last feed belongs to a pass whose time is below `L` + 50,000, and passes follow each other without a gap. So it lies within 51.2 µs of `S` + 60,000, and the restart is at t0 + 140,000 ± 51.2 µs |
+| 155 ms | First sweep at `L`, next due and lost at t0 = `S` + 20,000 µs. `L` lies between `S` + 10,000 and one pass later. The last feed belongs to a pass whose time is below `L` + 50,000, and passes follow each other without a gap. So it lies within 51.2 µs of `S` + 60,000, and the restart is at t0 + 140,000 ± 51.2 µs. With computing time the last feed is at most 50.1 ms after the last sweep, and the lost event was due at least 6.7 ms after this sweep: 50.1 + 100 − 6.7 = 143.4 ms |
 | Wrap | TIME_US `0xFFFFFFF0` is 16 µs before 0, and `0x10` is 16 µs after it: 32 µs |
 
 ## Clear start
@@ -57,7 +64,7 @@ the value that selects.
 | Part | Expected |
 | --- | --- |
 | Start sequence | HW_ID and HW_CAPS are read before the first write. Random retained RAM: count := 0, then magic. Record 0 := `S`, start. FEAT_OFFER := both words. TIMER_CMP := `S` + 10,000, then TIMER_ON := 1. FW_STATE := 1, at most 10 ms after the CPU start |
-| Runs 1 to 8 | Serve events 0, 1, 2, 3, 4, 5, 6, 7 |
+| Runs 1 to 8 | Serve events 0, 1, 2, 3, 4, 5, 6, 7. Runs 4 and 8 rotate. Behind LINK the first pending event is CTRL in run 4, and behind CTRL it is LINK in run 8 |
 | EV_PENDING in runs 1 to 8 | `0xDF`, `0xDE`, `0xDC`, `0xD8`, `0xD0`, `0xC0`, `0xC0`, `0x80`. TIMER is software-pending only, and its bit is cleared all the same |
 | Run 3 | QUEUE_PENDING = `0x1FF`, QUEUE_PENDING := `0x1FF`, then Q_STATE and Q_HOST of 9 queues |
 | Run 6 | No sweep, because nothing is due. TIMER_CMP := `S` + 10,000, TIMER_ON := 1 |
@@ -116,11 +123,11 @@ level that cannot exist.
 
 | Row | Stimulus | Expected | Neighbor |
 | --- | --- | --- | --- |
-| W-LOP-01 | Clear start, idle. At one time raise 0, 1, queue 0, 3, 4, 6, 7 | Runs 9 to 15 serve 0, 1, 2, 3, 4, 6, 7. EV_PENDING = `0xDF`, `0xDE`, `0xDC`, `0xD8`, `0xD0`, `0xC0`, `0x80`. QUEUE_PENDING := `0x001`. Then idle | HOST raised again after the last access of run 10: runs 9 to 16 serve 0, 1, 1, 2, 3, 4, 6, 7. Run 16 is rotating and only LINK is left |
-| W-LOP-02 L1 | `pending_select`, every pending value 1 to 255, runs 1 to 256, every last rotating event | Runs 16, 32, … give the first pending event behind the last rotating one, all others the lowest bit. All eight pending, runs 1 to 128: run 16 · `k` gives `k` − 1, the others 0 | One event left out, eight cases: each other event within 112 runs |
-| W-LOP-02 L3 | From power-on, raise each event again after its clear, queue 0 for QUEUE | Run 16 · `k` serves `k` − 1 for `k` = 1 to 8. The other 120 runs serve FATAL. Run 48 writes QUEUE_PENDING := `0x1FF` | After run 8 only QUEUE and LINK are kept pending: run 16 QUEUE, 32 LINK, 48 QUEUE, 64 LINK, all others QUEUE |
-| W-LOP-02 three | After run 8 keep QUEUE, TIMER and MBOX pending | Runs 16, 32, 48, 64 serve 2, 5, 6, 2, all others 2 | Only QUEUE is kept pending: every run serves 2. Only LINK: every run serves 7 |
-| W-LOP-03 | After run 8 keep QUEUE and MBOX pending, for 1 s | One CPU start. 99 or 100 sweeps. TIMER is served within 48 runs. Every pass feeds | Idle for 1 s: the same, with at most 1,200 passes |
+| W-LOP-01 | Clear start, idle. At one time raise 0, 1, queue 0, 3, 4, 6, 7 | Runs 9 to 15 serve 0, 1, 2, 3, 4, 6, 7. EV_PENDING = `0xDF`, `0xDE`, `0xDC`, `0xD8`, `0xD0`, `0xC0`, `0x80`. QUEUE_PENDING := `0x001`. Then idle. Run 12 rotates, and behind LINK the first pending event is CTRL | HOST raised again after the last access of run 10: runs 9 to 16 serve 0, 1, 1, 2, 3, 4, 6, 7. Run 12 rotates to QUEUE, and in run 16 only LINK is left |
+| W-LOP-02 L1 | `pending_select`, every pending value 1 to 255, runs 1 to 256, every last rotating event | Runs 4, 8, … give the first pending event behind the last rotating one, all others the lowest bit. All eight pending, runs 1 to 32: run 4 · `k` gives `k` − 1, the others 0 | One event left out, eight cases: each other event within 28 runs |
+| W-LOP-02 L3 | From power-on, raise each event again after its clear, queue 0 for QUEUE | Run 4 · `k` serves `k` − 1 for `k` = 1 to 8. The other 24 runs serve FATAL. Run 12 writes QUEUE_PENDING := `0x1FF` | After run 8 only QUEUE and LINK are kept pending: run 12 QUEUE, 16 LINK, 20 QUEUE, 24 LINK, all others QUEUE |
+| W-LOP-02 three | After run 8 keep QUEUE, TIMER and MBOX pending | Runs 12, 16, 20, 24 serve 2, 5, 6, 2, all others 2 | Only QUEUE is kept pending: every run serves 2. Only LINK: every run serves 7 |
+| W-LOP-03 | After run 8 keep QUEUE and MBOX pending, for 1 s | One CPU start. 99 or 100 sweeps. TIMER is served within 12 runs. Every pass feeds | Idle for 1 s: the same, with at most 1,200 passes |
 | W-LOP-07 | Idle at `S` + 10,100 µs: `lose_next(TIMER)`, then change the enable of queue 0 after each clear of QUEUE | Loss at `S` + 20,000 µs. No feed from age 50,000 µs on. CPU start with cause 1 at 140,000 ± 51.2 µs after the loss, which is within 155 ms. Then a normal start and a sweep 10 ms later | Nothing lost: no CPU start for 200 ms |
 | W-LOP-08 L2 | TIME_US starts at `0xFFFFFFF0`. TIMER_CMP := `0x10` at 0, TIMER_ON := 1 at 100 ns | EV_PENDING = `0xDF` at 31,900 ns and `0xFF` at 32,000 ns, TIMER_ON = 0. Cleared, it stays `0xDF` for 1 ms | TIMER_CMP := `0xFFFFFFEF`: fires at 100 ns |
 | W-LOP-09 L1, L2 | TIME_US 1,000. TIMER_CMP `0x800003E7`, `0x800003E8` | `0x3E8` − TIMER_CMP = `0x80000001`, `0x80000000`: negative. Not reached, and not fired after 10 µs | `0x800003E9`: `0x7FFFFFFF`, reached and fired at once |
@@ -153,11 +160,11 @@ changes it while all others stay.
 
 | Part | Stimulus | Expected |
 | --- | --- | --- |
-| Longest wait | From the end of the start sequence, for 100 ms, raise each event again right after its clear, queue 0 for QUEUE | HOST to LINK wait exactly 128 runs at the longest, FATAL 2. No wait is longer than 3.3 ms. No CPU restart. Then the loop drains to idle |
+| Longest wait | From the end of the start sequence, for 100 ms, raise each event again right after its clear, queue 0 for QUEUE | HOST to LINK wait exactly 32 runs at the longest, FATAL 2. No wait is longer than 0.85 ms of virtual time. No CPU restart. Then the loop drains to idle |
 | Lost event | The seven runs of W-LOP-14 | As there |
 
 FATAL waits 2 runs when a rotating run between serves another event. A shorter
-longest wait than 128 means that the load did not saturate, which is a failure of
+longest wait than 32 means that the load did not saturate, which is a failure of
 the test.
 
 ### Structure
@@ -205,12 +212,12 @@ change breaks.
 | --- | --- | --- | --- | --- |
 | F-11 | The LINK handler reads LINK_STATE and LINK_RATE, then clears the bit | W-RAC-12 LINK, change after the clear | CHK-LOOP, DEV-05: the clear of run 8 | W-RAC-12 MBOX, judged after the clear start |
 | F-36 | The age of the sweep is not compared | W-LOP-07, loss | CHK-TIME, LOP-06: first feed at age 50,000 µs or more | W-LOP-07 without the loss |
-| F-37 | A rotating run serves the pending event with the lowest number, as every other run does | W-LOP-02 three | CHK-LOOP, LOP-02: the clear of run 32, QUEUE for TIMER | W-LOP-02, only QUEUE |
+| F-37 | A rotating run serves the pending event with the lowest number, as every other run does | W-LOP-02 three | CHK-LOOP, LOP-02: the clear of run 16, QUEUE for TIMER | W-LOP-02, only QUEUE |
 | F-44 | The time of the last feed is a file-scope variable of `core` | W-FWK-01 | CHK-BUILD, FWK-01: a second writable object | A constant table |
 | F-45 | The sweep reads QUEUE_PENDING before Q_STATE and Q_HOST | W-LOP-11, queue 3 enabled right before the sweep reads its Q_HOST | CHK-LOOP, LOP-05: the end of the sweep pass, or QUEUE_PENDING := `0x1FF` for `0x008` in the next one | A sweep without a change |
 | F-73 | TIMER comes before TABLE in the priority | W-LOP-01, both pending after the start | CHK-LOOP, LOP-01: the clear of run 5, TIMER for TABLE | L1 only: one of the two pending |
 | F-75 | A static function of `core` copies an array by calling itself | W-FWK-03 | CHK-BUILD, FWK-03: a cycle | The same function as a loop |
-| F-98 | The first rotating run begins with LINK | W-LOP-02 L3 | CHK-LOOP, LOP-02: the clear of run 16, LINK for FATAL | W-LOP-02, only LINK |
+| F-98 | The first rotating run begins with LINK | W-LOP-02 L3 | CHK-LOOP, LOP-02: the clear of run 4, LINK for FATAL | W-RAC-12 MBOX, judged after the clear start |
 | F-105 | The sweep reads LINK_STATE and LINK_RATE and ignores them | W-LOP-14 LINK, loss | CHK-TIME with CHK-LOOP [masked](detectors.md#qualification-rules), LOP-05: first entry more than 15 ms after the loss | W-LOP-14 MBOX |
 | F-106 | FW_STATE := 1 comes before FEAT_OFFER | W-CPU-17, power-on | CHK-HOST, HIF-01: the write to FW_STATE | W-CPU-17, judged from the second start |
 | F-109 | `trace` calls a function of `health` | W-FWK-04 | CHK-BUILD, FWK-04: the call or its include | `health` calls `trace` |
@@ -223,11 +230,13 @@ change breaks.
 The part before it contains the trigger of the defect itself, and the row next to
 it judges that part.
 
-F-37 does not show in run 16. The first rotating run after a start goes on behind
-LINK, and of QUEUE, TIMER and MBOX this is QUEUE, which also has the lowest number.
-Run 32 goes on behind QUEUE and serves TIMER. A run that serves the highest number
-would show in run 16, but that is another defect: TIMER and MBOX would not both
-starve.
+F-37 does not show in run 12. Run 8 served LINK, and behind it the first of QUEUE, TIMER
+and MBOX is QUEUE, which also has the lowest number. Run 16 goes on behind QUEUE and
+serves TIMER. A run that serves the highest number would show in run 12, but that is
+another defect: TIMER and MBOX would not both starve.
+
+F-98 shows in every clear start, because run 4 rotates there. So the neighbor is judged
+behind it.
 
 F-105 and F-110 need the mask, because a level that differs already obliges the sweep
 (LOP-05). CHK-LOOP knows it at the end of that pass, long before the 15 ms end.

@@ -19,7 +19,8 @@ target_link_libraries(random_host_parts PUBLIC checks project_flags)
 # The real card. It is complete for the lowest stage of its parts, and the programs answer
 # NOT_RUN before stage 2.
 add_library(random_host_card INTERFACE)
-target_link_libraries(random_host_card INTERFACE random_host_parts machine firmware)
+target_link_libraries(random_host_card INTERFACE
+    random_host_parts machine firmware firmware_rotation)
 foreach(part IN ITEMS firmware model machine)
     string(TOUPPER ${part} name)
     set(stage $<TARGET_PROPERTY:${part},NIC_STAGE>)

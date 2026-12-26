@@ -125,7 +125,7 @@ void Program::trace(std::uint32_t code, std::uint32_t argument) {
 
 /// LOP-01 and LOP-02.
 std::uint32_t Program::choose(std::uint32_t pending) {
-    if (++runs_ % spec::kRotatingEvery != 0) {
+    if (++runs_ % spec::rotating_every() != 0) {
         return static_cast<std::uint32_t>(std::countr_zero(pending));
     }
     rotated_ = (rotated_ + 1) % kPriorities;

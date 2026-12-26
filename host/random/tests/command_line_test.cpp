@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "host/checks/spec.hpp"
 #include "host/random/campaign.hpp"
 #include "host/random/identity.hpp"
 #include "host/random/recording.hpp"
@@ -71,12 +72,16 @@ class CommandLine : public testing::Test {
     }
     void TearDown() override { std::filesystem::remove_all(directory_); }
 
+    /// The program whose stand-in follows the same rule of LOP-02 as this one.
+    static std::string rehearsal() {
+        return RANDOM_REHEARSAL + std::to_string(checks::spec::rotating_every());
+    }
     static Result command(Flaw flaw, std::vector<std::string> words) {
         const std::vector<std::string_view> arguments{words.begin(), words.end()};
         std::ostringstream out;
         Result result;
         result.code = run_command_line(
-            arguments, {.make = with(flaw), .start = {RANDOM_REHEARSAL, name_of(flaw)}}, out);
+            arguments, {.make = with(flaw), .start = {rehearsal(), name_of(flaw)}}, out);
         result.output = out.str();
         return result;
     }

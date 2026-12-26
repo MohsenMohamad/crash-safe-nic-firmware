@@ -1,0 +1,7 @@
+--- a/firmware/pending.c
++++ b/firmware/pending.c
+@@ -10,3 +10,3 @@
+ /* The count wraps at 2^32, which is a multiple of the period. */
+-static bool is_rotating(uint32_t run) { return (run % ROTATING_PERIOD) == 0U; }
++static bool is_rotating(uint32_t run) { return (run % 5U) == 0U; }
+ 

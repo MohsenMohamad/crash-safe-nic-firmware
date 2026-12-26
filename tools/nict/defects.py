@@ -7,10 +7,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from nict import directed, structure
@@ -45,6 +46,11 @@ SEED = re.compile(
 )
 # A defect of the random host itself has seeds as trigger and neighbor.
 RANDOM_TRIGGER = "random_host "
+# A defect of CHK-COST has recordings of the job `rv32` as trigger and neighbor.
+IMAGE_TRIGGER = "rv32 "
+OVER_LIMIT = re.compile(
+    r"(?P<check>CHK-COST) \| (?P<rule>[^|]+) \| (?P<field>[^|]+) \| expected: .*$", re.MULTILINE
+)
 REPEATED = re.compile(
     r"^(?P<state>PASS|FAIL|ERROR) seed 17 primary(?P<again> again)?: .*$(?:\n  (?P<reason>.+)$)?",
     re.MULTILINE,
@@ -65,6 +71,8 @@ class Defect:
     places: tuple[tuple[str, str], ...]  # rule and field
     masked: str = ""
     in_batches: bool = False
+    # The place for a firmware in which every 4th run rotates, if it is another one.
+    every4: tuple[str, str] | None = None
 
     @property
     def is_structural(self) -> bool:
@@ -73,6 +81,15 @@ class Defect:
     @property
     def is_of_random_host(self) -> bool:
         return self.trigger.startswith(RANDOM_TRIGGER)
+
+    @property
+    def is_witnessed(self) -> bool:
+        """A test of tests/directed shows it."""
+        return not (self.is_structural or self.is_of_random_host or self.is_of_image)
+
+    @property
+    def is_of_image(self) -> bool:
+        return self.trigger.startswith(IMAGE_TRIGGER)
 
     @property
     def preset(self) -> str:
@@ -110,6 +127,9 @@ def read_defects(stage: int, directory: Path = DIRECTORY) -> dict[str, Defect]:
             masked=entry.get("masked", ""),
             in_batches=entry.get("batches", False),
             places=tuple((place["rule"], place["field"]) for place in places),
+            every4=(entry["every4"]["rule"], entry["every4"]["field"])
+            if "every4" in entry
+            else None,
         )
     return defects
 
@@ -223,6 +243,20 @@ def judge_repeat(defect: Defect, run: Run) -> str:
     return reasons[1]
 
 
+def judge_cost(defect: Defect, run: Run) -> str:
+    """The recording holds the trigger, so a missing one cannot pass as a missed defect: the
+    field names what the pass has read."""
+    found = list(OVER_LIMIT.finditer(run.output))
+    if "CHK-DIFF" in run.output or (run.code != 0 and not found):
+        raise MissedError(f"another check failed first in {defect.trigger}, code {run.code}")
+    if not found:
+        raise MissedError(f"{defect.trigger} has no pass over its limit")
+    for problem in found:
+        if not _is_intended(defect, problem):
+            raise MissedError(f"another pass is over its limit: {problem[0]}")
+    return found[0][0]
+
+
 def judge_neighbor(defect: Defect, run: Run) -> None:
     if run.code != 0 or run.violations:
         first = run.violations[0][0] if run.violations else f"code {run.code}"
@@ -297,6 +331,16 @@ class Workspace:
         options = ["--profile", "primary", "--seeds", "17", "--output", str(output), "--record"]
         return self._run_program(preset, [RANDOM_HOST, "run", *options])
 
+    def repeat_on_image(self, trigger: str) -> Run:
+        """The job of the copy, with the recordings that this defect names."""
+        # The path of Python is absolute, so the preset has no say in it.
+        return self._run_program("gcc", [sys.executable, "-m", "nict.jobs", *trigger.split()])
+
+    def rotation(self, preset: str) -> int:
+        """The rule of LOP-02 that the firmware of a built preset follows."""
+        file = self.directory / "build" / preset / "firmware-rotation.txt"
+        return int(file.read_text(encoding="utf-8"))
+
     def replay(self, preset: str, file: Path) -> Run:
         return self._run_program(preset, [RANDOM_HOST, "replay", str(file)])
 
@@ -304,6 +348,7 @@ class Workspace:
         self, preset: str, command: Sequence[str], checks_off: Sequence[str] = ()
     ) -> Run:
         env = {key: value for key, value in os.environ.items() if key != "NICT_CHECK_OFF"}
+        env["PYTHONPATH"] = str(self.directory / "tools")
         if checks_off:
             env["NICT_CHECK_OFF"] = ",".join(checks_off)
         try:
@@ -324,6 +369,8 @@ class Workspace:
 def run_witness_defect(defect: Defect, workspace: Workspace, patches: Path) -> str:
     workspace.apply(patches / f"{defect.name}.patch")
     workspace.build(defect.preset)
+    if defect.every4 and workspace.rotation(defect.preset) == 4:
+        defect = replace(defect, places=(defect.every4,))
     masked = [defect.masked] if defect.masked else []
     caught = judge_trigger(defect, workspace.run(defect.preset, defect.trigger, masked))
     judge_neighbor(defect, workspace.run(defect.preset, defect.neighbor, masked))
@@ -350,6 +397,21 @@ def run_random_defect(defect: Defect, workspace: Workspace, patches: Path) -> st
     if neighbor.code != 0 or "result: PASS" not in neighbor.output:
         raise MissedError(f"the neighbor {defect.neighbor} fails: code {neighbor.code}")
     return f"{caught} (without {defect.check}: no other check)"
+
+
+def run_image_defect(defect: Defect, workspace: Workspace, patches: Path) -> str:
+    """The same recordings without the defect have no such pass (rule 1)."""
+    for recording in (defect.trigger, defect.neighbor):
+        judge_cheap(recording, workspace.repeat_on_image(recording))
+    workspace.apply(patches / f"{defect.name}.patch")
+    caught = judge_cost(defect, workspace.repeat_on_image(defect.trigger))
+    judge_cheap(defect.neighbor, workspace.repeat_on_image(defect.neighbor))
+    return f"{caught} (without {defect.check}: no other check)"
+
+
+def judge_cheap(recording: str, run: Run) -> None:
+    if run.code != 0 or OVER_LIMIT.search(run.output):
+        raise MissedError(f"{recording} fails without its trigger, code {run.code}")
 
 
 def find_others(defect: Defect, workspace: Workspace) -> str:
@@ -389,7 +451,7 @@ def check_clean_source(defects: Sequence[Defect], workspace: Workspace) -> None:
     """Rule 1: without a defect the witness and its neighbor pass."""
     if missing := directed.missing_parts(workspace.directory):
         raise InfrastructureError(f"NOT_RUN: there is no CMake library {', '.join(missing)}")
-    witnessed = [d for d in defects if not (d.is_structural or d.is_of_random_host)]
+    witnessed = [d for d in defects if d.is_witnessed]
     for preset in sorted({defect.preset for defect in witnessed}):
         workspace.build(preset)
     tests = {(d.preset, test) for d in witnessed for test in (d.trigger, d.neighbor)}
@@ -441,6 +503,8 @@ def _run_one(defect: Defect, workspace: Workspace, patches: Path) -> Result:
         run = run_structure_defect
     elif defect.is_of_random_host:
         run = run_random_defect
+    elif defect.is_of_image:
+        run = run_image_defect
     try:
         caught = run(defect, workspace, patches)
     except MissedError as problem:

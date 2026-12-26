@@ -2,14 +2,14 @@
 #include <cstdint>
 #include <span>
 
+#include "host/checks/spec.hpp"
 #include "host/reference/command.hpp"
 #include "interface/firmware_units.h"
 
 // The units that the rows call, for the rehearsal.
 
 uint32_t pending_select(uint32_t pending, uint32_t run, uint32_t rotated) {
-    constexpr std::uint32_t kRotatingEvery = 16;
-    if (run % kRotatingEvery != 0) {
+    if (run % nic::checks::spec::rotating_every() != 0) {
         return static_cast<uint32_t>(std::countr_zero(pending));
     }
     std::uint32_t event = (rotated + 1) % 8;
