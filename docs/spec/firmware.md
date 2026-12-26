@@ -74,8 +74,7 @@ most 25.6 µs, and the wait stays below 0.85 ms.
 | DMA deadline | 20 ms | 100 times the largest normal DMA latency |
 | Abnormal starts | 3 in 10 s | Initial choice |
 
-Two DMA deadlines and up to five waits of 3.3 ms give the 60 ms bound of QRC-03.
-One deadline and the same waits give the 40 ms bound of RST-05.
+The [table of the deadlines](#deadlines-in-numbers) derives every longer bound from these.
 
 ### Computing time
 
@@ -167,16 +166,53 @@ pass HIF-03 and the queue is not under recovery. Otherwise it is stopped.
 | HALTED | RESUME | None | RELEASE |
 | ERROR | None | STOP | ABORT |
 
-Deadlines start when the firmware first sees the state. The hardware state is
-read once per call. A command that has become illegal in between is race R13.
-Checks of a deadline allow 100 µs, because the firmware reads the time before it
-acts.
+The hardware state is read once per call. A command that has become illegal in between is
+race R13.
+
+A deadline belongs to one visit of STOPPING or ABORTING. It starts at the pass time of the
+first call that reads this state, and no later read, event or reset moves it. It is over
+when the pass time has reached its start + 20,000 µs, by the comparison of DEV-01. A CPU
+start forgets it. A TIMER pass arms the timer for the earliest of all deadlines and the
+next sweep. No other pass has to arm it: a deadline is 20 ms away, and the next sweep
+comes earlier. Checks of a deadline allow 100 µs, because the firmware reads the time
+before it acts.
+
+A sweep reads Q_AGE_US of each queue that it finds in RUN or ERROR while no reset is
+requested. More than 20,000 puts the queue *under recovery*, and the same pass calls its
+reconciler.
 
 - **QRC-01** The reconciler issues exactly the command in the table.
 - **QRC-02** A queue in ERROR is reported once per CPU start and visit. It stays there until the host stops or resets it, or until recovery. After RESUME it meets the bad chain again.
 - **QRC-03** A ring stop reaches HALTED within 60 ms, even if DMA never finishes.
 - **QRC-04** Before START or RESUME of a TX queue, firmware writes Q_RATE = min(f, x) of the [allocator](qos.md) and Q_BURST = 3,036.
-- **QRC-05** A queue *under recovery* counts as wanted stopped until it has been HALTED once. Then recovery ends. It may start again at once if DMA sticks again.
+- **QRC-05** A queue *under recovery* counts as wanted stopped until a call reads HALTED. Then recovery ends, and this call already uses the new wanted state. Recovery may start again at once if DMA sticks again.
+- **QRC-06** After FORCE the same pass calls the reconciler of this queue once more. It reads HALTED, so the queue is released or resumed without another wait.
+
+### Deadlines in numbers
+
+One *wait* is 3.4 ms: the LOP-02 bound, and the pass that ends it. A frame holds its
+generation for at most 0.6 ms: classification, data, and the return behind the chain
+before it, each at most 0.2 ms.
+
+| Bound | Steps | Sum |
+| --- | --- | ---: |
+| QRC-03, 60 ms | STOP, STOPPING is read, 20 ms, ABORT, ABORTING is read, 20 ms, FORCE | 40 + 5 · 3.4 = 57.0 |
+| RST-05, 40 ms | ABORT, ABORTING is read, 20 ms, FORCE with RELEASE and the defaults, frames in classification 0.2 ms, RESET_DONE | 20 + 4 · 3.4 + 0.2 = 33.8 |
+| CCX-04, 10 ms | COMMIT, frames 0.6 ms, CC_DONE | 2 · 3.4 + 0.6 = 7.4 |
+| CCX-05, 95 ms for each further operation | Age 20 ms, next sweep 10 ms, STOP in the sweep, STOPPING is read, 20 ms, ABORT, ABORTING is read, 20 ms, FORCE with RESUME, command read 0.2 ms, COMMIT, frames 0.6 ms, CC_DONE, status byte 0.2 ms | 70 + 7 · 3.4 + 1.0 = 94.8 |
+| CCX-05, 120 ms | The first execution up to a status byte that sticks, 7.4 ms, and the line above | 102.2 |
+| Report of stuck DMA, 35 ms | Age 20 ms, next sweep 10 ms, the sweep | 30 + 3.4 = 33.4 |
+
+A pass that calls several reconcilers is never split. A split would add a wait to each
+step, and a ring stop would need 74 ms.
+
+| Pass with nine queues | Accesses at most |
+| --- | ---: |
+| QUEUE: nine START, with the rates of four TX queues | 71 |
+| HOST: nine RELEASE and the whole reset step | 81 |
+| TIMER: sweep, nine FORCE, nine RELEASE and the whole reset step | 171 |
+
+The last one leaves 8,290 instructions for a sweep, 18 calls and 19 trace records.
 
 ## Host reset
 
@@ -188,10 +224,10 @@ While RESET_REQ is set:
 
 Steps 2 and 3 are the *reset step*. It follows the calls of the reconciler in every pass
 that calls it and finds RESET_REQ set. If it waits for old generations, it also runs in a
-TABLE pass, after a waiting command. It reads Q_STATE of every queue itself, so a queue that this pass has released
-counts already. Both of its steps belong to one pass if nothing holds an old generation.
-Otherwise the TABLE event or the sweep continues it. *Once per request* ends with
-RESET_DONE, which is followed by trace record 6.
+TABLE pass, after a waiting command. It reads Q_STATE of every queue itself, so a queue
+that this pass has released counts already. Both of its steps belong to one pass if
+nothing holds an old generation. Otherwise the TABLE event or the sweep continues it.
+*Once per request* ends with RESET_DONE, which is followed by trace record 6.
 
 - **HRS-01** RESET_DONE is written only after steps 1 to 3 in this order. A pending command can therefore not commit after the defaults.
 - **HRS-02** The result is the same when the procedure restarts from any intermediate point.
@@ -212,8 +248,8 @@ RESET_DONE, which is followed by trace record 6.
 - **CCX-06** Steps 4 and 5 apply to every command that returns OK.
 - **CCX-05** If one DMA operation never finishes, a command completes within 120 ms, through recovery of the stuck queue. Each further stuck operation of the control queue adds at most 95 ms.
 
-The 95 ms are 20 ms until the operation counts as stuck, 10 ms until the next
-sweep, two DMA deadlines of 20 ms, and up to seven waits of 3.3 ms.
+A command *completes* when its status byte is visible to the host. The [table of the
+deadlines](#deadlines-in-numbers) shows the sums.
 
 One *execution* is one run from step 1 to step 6, over several passes if it waits.
 An execution that waits continues in a TABLE pass. This pass reads TBL_OLDEST and

@@ -37,6 +37,8 @@ KINDS = (
     "config_notify",
     "frame_sent",
     "frame_end",
+    "discard",
+    "refused",
 )
 # What happens all the time and is shown on demand only.
 ROUTINE = frozenset(
