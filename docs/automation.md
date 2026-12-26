@@ -14,6 +14,7 @@ defines versions. Times are targets or initial choices, not measurements.
 | `nict rules` | Compares the rule IDs of the specification with `trace.csv` |
 | `nict run <suite>`, `nict replay <file>` | Runs a suite, repeats a replay file |
 | `nict bisect <file>` | Finds the first bad commit |
+| `nict trace <file>` | Prints the firmware trace as a timeline |
 | `nict report` | Rebuilds results store and dashboard |
 
 - **AUT-01** Every job is one `ci/run.sh` call in the pinned container, locally and in CI.
@@ -119,6 +120,7 @@ a port that another test can use, and its result does not depend on the wall clo
 | `replay.jsonl` | Original and shrunk operations, if the suite has them |
 | `registers.jsonl` | Device access trace |
 | `firmware.bin` | Firmware trace and panic record |
+| `wire.pcap` | Frames on the wire port, from stage 3 on |
 | `*.log`, `core` | Model, QEMU and guest output, core dump |
 
 - **AUT-35** Every failure has one directory with these files. A pass keeps only its result record.
@@ -148,7 +150,7 @@ Of the jobs of T2, `random` and `fuzz` exist so far. They are a part of the dail
 | `sanitize` | L1 to L3 and the change seed set of L4, with ASan and UBSan |
 | `cbmc-<n>` | L6: bounded checks on the firmware of closed stages and on samples, each job its share |
 | `static` | L0, cppcheck, `-fanalyzer` |
-| `rv32` | Build, [size and stack limits](plan.md#limits-of-the-rv32-image). From stage 7 on, instruction limits and one comparison with the native build |
+| `rv32` | Build, [size and stack limits](plan.md#limits-of-the-rv32-image). From the [follow-up of stage 2](plan.md#stage-2-follow-up-time-and-tools) on, it runs the image, compares it with the native build and checks the computing time |
 | `guest-smoke` | One boot, `smoke` tests |
 | `trace` | Every rule has one row in `trace.csv`. In a closed stage its tests exist. `check_ids` contains the detector of every listed defect |
 | `gate` | Result of all jobs above |
@@ -156,7 +158,7 @@ Of the jobs of T2, `random` and `fuzz` exist so far. They are a part of the dail
 - **AUT-40** `gate` always runs and fails unless every T1 job listed in `ci/jobs.txt` succeeded. Skipped and cancelled count as failure.
 - **AUT-41** The fix of a random failure adds its shrunk replay file to the T1 suites.
 - **AUT-43** `defects-part` runs all core defects and one seventh of the extended ones, so a week covers all.
-- **AUT-44** Each pull request run writes a summary to the job page: tests, coverage change, size, stack and, from stage 7 on, instruction counts. Growth of size, stack or instructions above 2% of the committed `firmware/rv32/baseline.toml` fails. A pull request that raises the baseline states a reason.
+- **AUT-44** Each pull request run writes a summary to the job page: tests, coverage change, size, stack and, from the follow-up of stage 2 on, computing time of each handler. Growth of size, stack or computing time above 2% of the committed `firmware/rv32/baseline.toml` fails. A pull request that raises the baseline states a reason.
 - **AUT-45** Every file that is compiled is checked by exactly one of the jobs `tidy-<n>` in `ci/jobs.txt`. Another job there makes the shares smaller. `ci/run.sh tidy` checks all files.
 - **AUT-46** A T1 job that takes more than 8 minutes shows a warning on its page, and is made faster before the next stage starts. Hosted machines differ by a factor of almost two, so a job of 8 minutes can already use up the budget.
 - **AUT-47** A job `tidy-<n>` leaves out a file that passed before, unless its source, a header, the command, the rules or the image has changed. In the same way, the builds take unchanged objects from ccache. `main` never uses a result from a pull request, because GitHub [keeps their caches apart](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching). The daily run starts without any of this, and `ci/run.sh tidy` checks every file.

@@ -12,7 +12,7 @@ These rules apply to every change. The column *From* names the
 | Only `hal` touches device addresses, one access per statement | L0 lint | 1 |
 | A module calls only modules above it in the [module table](spec/firmware.md#structure) | L0 call graph | 1 |
 | A handler never waits, and stays within 256 device accesses | Observer in the device model | 1 |
-| A handler stays within 20,000 instructions | RV32 build | 7 |
+| A pass stays within its [computing time](plan.md#computing-time) | Job `rv32` | Follow-up of 2 |
 | Host data is copied once, then the copy is checked and used | Read counter of the command window | 2 |
 | Cognitive complexity of a function is at most 25 | clang-tidy | 1 |
 | A comment gives the reason or the rule ID, not a description of the code | Review | 1 |
@@ -127,7 +127,7 @@ here can show a weak barrier.
 | Fuzzing runs sequences of operations against the reference model | 2 |
 | MC/DC is reported for the firmware. Each gap gets a reason. There is no percentage target | 2 |
 | Ten [blind defects](verification/plan.md#blind-defects) after stages 4 and 6 | 4 |
-| Mutation testing at the end of a stage or weekly, not for each pull request | 8 |
+| Mutation testing at the end of a stage or weekly, not for each pull request | 3 |
 | Each failure found by fuzzing, mutation or a blind defect adds a permanent check | 2 |
 
 "Every event order" always means every order of the reduced small system.
