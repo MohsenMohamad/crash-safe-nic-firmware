@@ -24,7 +24,7 @@ from the specification and the public interfaces.
 | --- | --- | --- |
 | Contract | Specification changes and rulings, `interface/` | |
 | Verification | Witnesses, reference model, continuous checks, coverage bins, bounded checks, rows of the planted defects, L0 checks | Firmware, device model, random host |
-| Random host | Generator, schedule, replay, shrinking, fuzzing harness | Firmware, device model, defects |
+| Random host | Generator, schedule, replay, shrinking, fuzzing harness, and from stage 3 on the explorer of the small profile | Firmware, device model, defects |
 | Implementation | Firmware. In a separate session, the device model and the adapter | Tests, reference model, defects, and the other half of the implementation |
 | Qualification | Turns each frozen defect row into a patch of the merged source, runs the frozen checks, reports failures | |
 
@@ -150,6 +150,26 @@ To reach a point inside a pass, the explorer restores the state before the pass
 and runs the pass again with a recorded list of event choices, one for each
 device access. It tries every enabled event at every access and checks INV-1 and
 INV-2 there. The start sequence counts as a pass here. A CPU restart ends a pass.
+
+Two states are the same if their *keys* are equal. The explorer builds the key from
+registers that it reads with `peek`, from the record, and from the firmware state. It asks
+neither the device model nor the firmware for one. The firmware state holds times and
+counts that never repeat. `firmware_varying_words` lists them, and in the key each becomes:
+
+| Kind | In the key | The explorer changes the word |
+| --- | --- | --- |
+| DUE | *Running* or *expired* | A running one becomes due 10 ms from now in every new state. *Expire* is an event of its own: the word becomes due now, and TIMER is raised |
+| AGE | Left out | Its age becomes 0 in every new state |
+| CYCLE | The remainder | No |
+| NUMBER | Whether it equals CC_SEQ | No |
+
+DMA operations never end by themselves (`DmaTiming::STUCK`), and `finish_dma` is an event.
+So is `expire_coalescing`. Frames are 14 bytes long, so the limiter never holds one, and the
+wire offers no choice.
+
+A word that is missing in the list makes the run endless, which is ERROR. A word that is in
+it wrongly would hide states. So for 1,000 seeded pairs of states with equal keys and
+different histories the explorer compares all successors. A difference fails the run.
 
 | Kept as state | Reduced or removed |
 | --- | --- |

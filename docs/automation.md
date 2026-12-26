@@ -344,6 +344,25 @@ A full trace writes the next record over the oldest one. If the CPU stops in bet
 oldest record is a mixture. Its time then usually shows it, and the record is *in doubt*.
 Only the device record can tell for certain.
 
+## Packet capture
+
+`--capture <file>` makes `adapter/nic_device` and `random_host replay` write every frame at
+the cable of the device to a pcap file. Wireshark and tcpdump open it. The option changes
+nothing else in a run.
+
+| Field | Value |
+| --- | --- |
+| File header, 24 bytes, little-endian | Magic `0xA1B23C4D`: times in nanoseconds. Version 2.4, two words 0, longest frame 65,535, link type 1 (Ethernet) |
+| Record header, 16 bytes | Virtual time as u32 seconds and u32 nanoseconds, then twice the frame length |
+| Order | As the frames happen. A received frame has the time of its arrival, a sent one the time at which its last bit has left. A frame that the device drops is included |
+
+The first frame at 25,000 µs with 60 bytes begins with these 40 bytes:
+
+```text
+4d 3c b2 a1 02 00 04 00 00 00 00 00 00 00 00 00 ff ff 00 00 01 00 00 00
+00 00 00 00 40 78 7d 01 3c 00 00 00 3c 00 00 00
+```
+
 ## Recorded runs
 
 The job `rv32` shows that the RV32 image makes the same device accesses as the native

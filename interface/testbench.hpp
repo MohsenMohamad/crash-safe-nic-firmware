@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <iosfwd>
 #include <memory>
 #include <optional>
 #include <span>
@@ -156,6 +157,10 @@ class Stimulus {
     /// that is the late completion of QUE-04.
     virtual void finish_dma(std::uint64_t /*chain*/, DmaStep /*step*/) { std::abort(); }
 
+    /// Injection. The coalescing timer of the queue is due now. Without a running timer
+    /// nothing happens.
+    virtual void expire_coalescing(std::uint32_t /*queue*/) { std::abort(); }
+
     /// Injection. As long as it is on, TBL_OLDEST reads one less than the oldest
     /// generation that a frame holds, or than TBL_GEN if none does. Impossible to
     /// switch on while a transaction is open. A real device gets there only by COMMIT,
@@ -219,6 +224,18 @@ class Device : public Stimulus {
     virtual void close() = 0;
 };
 
+/// Everything that can change in a machine: device, firmware state and virtual time. Guest
+/// memory is not part of it, because the caller owns it.
+class Snapshot {
+  public:
+    Snapshot() = default;
+    Snapshot(const Snapshot&) = delete;
+    Snapshot& operator=(const Snapshot&) = delete;
+    Snapshot(Snapshot&&) = delete;
+    Snapshot& operator=(Snapshot&&) = delete;
+    virtual ~Snapshot() = default;
+};
+
 /// The device with the firmware of the native build.
 class Machine : public Stimulus {
   public:
@@ -233,9 +250,22 @@ class Machine : public Stimulus {
     /// before it unless the host acts, so a connection may sleep until then. Now, if a pass
     /// is due.
     [[nodiscard]] virtual std::uint64_t next_due_ns() const { std::abort(); }
+    /// Both between two calls of run_pass only, and `restore` with a snapshot of the same
+    /// machine. After `restore` the numbers of the record go on, and its times go back.
+    [[nodiscard]] virtual std::unique_ptr<Snapshot> save() const { std::abort(); }
+    virtual void restore(const Snapshot& /*snapshot*/) { std::abort(); }
     /// Ends the record. Nothing may be called afterwards.
     virtual void close() = 0;
 };
+
+/// Writes frames to a pcap file as docs/automation.md, *Packet capture*, describes. In
+/// `adapter/`. The stream must outlive the result.
+class Capture : public Wire {
+  public:
+    /// A frame that the device receives, at the time of its arrival.
+    virtual void received(std::uint64_t time_ns, std::span<const std::byte> frame) noexcept = 0;
+};
+[[nodiscard]] std::unique_ptr<Capture> make_capture(std::ostream& file);
 
 /// The guest clock of BEH-05. It drives a machine by a clock that the caller reads.
 class GuestClock {

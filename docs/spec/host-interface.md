@@ -213,6 +213,30 @@ The control queue is never coalesced. Virtio treats coalescing as best effort.
 The exact rules here are stricter so that they can be tested. COA-01 and COA-02
 apply in RUN and ERROR. In STOPPING and ABORTING only COA-05 notifies.
 
+A chain is *used* when its used index is visible. Each RX and TX queue keeps the number of
+its unreported chains and the time at which the first of them was used.
+
+| Moment | In RUN and ERROR | In STOPPING and ABORTING |
+| --- | --- | --- |
+| A chain is used | The number rises by 1. With a value of 0, or at `max_packets` or more, a notification is due | The number rises by 1 |
+| The time of the first unreported chain + `max_usecs` | Due, if a chain is unreported and no value is 0 | Nothing |
+| COMMIT | Due at once if the new values say so for what is waiting, also if the new time has passed | Nothing |
+| The queue becomes HALTED | | Due, if a chain is unreported and no reset is requested |
+
+The values are those of the active bank at that moment. When a notification is due, RNG-03
+decides whether it is sent. The number is 0 afterwards in both cases, and the timer does not
+run. RESUME and START begin with 0. The time is a 64-bit sum in nanoseconds, so
+`max_usecs` = `0xFFFFFFFF` is 4,294.967295 s and does not wrap. If a chain is used at the time at
+which the timer is due, the chain counts first, and one notification covers it too.
+
+Virtio counts packets, lets the device notify more or less often, and says that a device
+sends nothing as long as notifications are suppressed (V). Counting a chain when it is
+used, and not making up for a withheld notification later, are choices (D). Linux looks
+at the used ring again after it has allowed notifications (L).
+
+Between RESET_REQ and ABORT a queue is still in RUN, so it may notify. Nothing does after
+RESET_DONE (RST-02).
+
 ## Reset
 
 | Setting after reset | Value | Basis |

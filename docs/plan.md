@@ -14,7 +14,7 @@ results.
 | `firmware/boot/` | Boot stage of the image update extension |
 | `model/` | Device model |
 | `adapter/` | Vhost-user connection, guest clock, ordered access to guest rings |
-| `host/` | Checks of the record, random host, reference model, replay and shrinking |
+| `host/` | Checks of the record, random host, reference model, replay and shrinking. From stage 3 on the explorer of the small profile |
 | `tests/unit`, `tests/reference`, `tests/checks`, `tests/directed` | GoogleTest: single functions of `adapter/`, tests of `host/reference`, self-tests of `host/checks`, witnesses of every level |
 | `tests/rehearsal` | A small card with its firmware, written from the specification by verification. It tests the witnesses and the checks before the real parts exist, and closes no row |
 | `firmware/tests`, `model/tests` | Tests of the authors. They close no row |
@@ -307,6 +307,7 @@ part that the target contains completely. Missing means 0. With part 3 each of t
 | Module `queue` | DISABLED to RUN, with the rates of QRC-04. No other command | The whole [table](spec/firmware.md#queue-reconciler), deadlines, recovery | | 4: reports. 6: rates of the allocator |
 | Module `dev` | Feature check of HIF-03, reset step | | | 4: FEATURES event |
 | Module `settings` | DEFAULTS | | | |
+| Exploration | | | `save` and `restore` of a machine, the list of varying words of the firmware, the explorer in `host/explore` | 4: E4 |
 | Trace records | 3 and 6 | | | 6: 7, 8, 10. 4: 9 |
 | Connection to Linux | VHU-01 to 07, 09 and 10. One connection for the life of the process | Driver reload | | 5: VHU-08, VHU-11, pause and resume, link changes |
 | Guest test | Boot, 100 pings, new MAC address | Reload | Runs with a packet capture | 5 |
@@ -344,7 +345,7 @@ rows that it replaces.
 
 | Tool | Use |
 | --- | --- |
-| Packet capture | The device model writes the frames on its wire port to a pcap file with virtual timestamps. Wireshark and tcpdump open it |
+| [Packet capture](automation.md#packet-capture) | The frames at the cable go to a pcap file with virtual timestamps. Wireshark and tcpdump open it |
 | A shrunk failure in the documents | One long random run cut down to the few steps that cause the failure, with both replay files. A real failure if there is one. Otherwise a planted one, and the page says so |
 | `docs/debugging.md` | The way from a red job to the cause: repeat, shrink, read the timeline and the packets, stop in GDB. It follows one example with real output |
 

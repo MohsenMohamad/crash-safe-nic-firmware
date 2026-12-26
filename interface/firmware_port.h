@@ -36,6 +36,28 @@ struct firmware_memory {
 };
 struct firmware_memory firmware_state(void);
 
+/* Words of the state structure that take new values forever, although the firmware does
+ * not behave in a new way. An exhaustive exploration compares states byte by byte and
+ * would never end without this list. Every such word is in it. A word that is not in the
+ * list counts with its value. `period` is in µs for the first two kinds. */
+// NOLINTNEXTLINE(cppcoreguidelines-use-enum-class, performance-enum-size): C has no enum class.
+enum firmware_word_kind : uint32_t {
+    FIRMWARE_WORD_DUE,    /* A time. Something is due `period` after it, by DEV-01. */
+    FIRMWARE_WORD_AGE,    /* A time. Its age is compared with `period`, and nothing is due. */
+    FIRMWARE_WORD_CYCLE,  /* Only the remainder modulo `period` matters. With 1 nothing does. */
+    FIRMWARE_WORD_NUMBER, /* A copy of CC_SEQ that is only compared with it. `period` is 0. */
+};
+struct firmware_word {
+    uint32_t offset; /* From the start of the state structure, a multiple of 4. */
+    enum firmware_word_kind kind;
+    uint32_t period;
+};
+struct firmware_words {
+    const struct firmware_word* words;
+    size_t count;
+};
+struct firmware_words firmware_varying_words(void);
+
 #ifdef __cplusplus
 }
 #endif
