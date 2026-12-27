@@ -1,17 +1,18 @@
 # Bugs
 
 This is a list of the real mistakes found in this project so far, in whichever part they
-were. Three of them have a page of their own, because they show best how such a mistake
+were. Four of them have a page of their own, because they show best how such a mistake
 comes about and why it stays hidden:
 
 - [BUG-001](BUG-001.md): a second error raised no event. The specification was wrong.
 - [BUG-002](BUG-002.md): the random test could not see a mistake in its own judge.
 - [BUG-003](BUG-003.md): a check refused a card that was right.
+- [BUG-004](BUG-004.md): the firmware slept through a broken queue. The simulated card was wrong.
 
 | Part | Mistakes |
 | --- | ---: |
 | Specification and plans | 12 |
-| Simulated card and stand-in device | 2 |
+| Simulated card and stand-in device | 3 |
 | Firmware | 0 in what it does |
 | Tests and checks | 18 |
 | Tools and CI | 5 |
@@ -47,13 +48,14 @@ Wrong numbers in texts and slips that an author corrected right away are left ou
 | --- | --- | --- |
 | The simulated card let the host report *driver ready* twice, and took over new features the second time | Reading the code against the specification | [84cbede](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/84cbede) |
 | The small stand-in device of the Linux test ran in an endless loop if it was given a pipe with a closed end in place of an event counter | Its author, while planting mistakes by hand | [3ebb33a](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/3ebb33a). It was fixed before that commit, so the faulty version is not in the history |
+| [BUG-004](BUG-004.md): if an arriving packet raised an event, the simulated card woke the firmware too late | The first run of the queue tests on the real card model | [01d0606](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/01d0606) |
 
 ## Firmware
 
 No mistake in the behavior of the firmware has been found so far. That says less than it
-sounds. The firmware is still small, about 1,000 lines, and it was written from a very
-detailed specification. The hard parts, packet queues and a crash under live traffic, do not
-exist yet.
+sounds. The firmware is still small, about 1,300 lines, and it was written from a very
+detailed specification. It starts its packet queues now, but it cannot stop them yet. A crash
+under live traffic does not exist yet either.
 
 Two mistakes kept it from building before it was first committed. A structure had unused
 bytes in it, which a compiler flag forbids. And a 64-bit shift needed a library function that
