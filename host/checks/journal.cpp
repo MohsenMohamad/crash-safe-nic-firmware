@@ -43,19 +43,24 @@ const PassRecord* StartRecord::run(std::uint64_t number) const {
     return found == passes.end() ? nullptr : &*found;
 }
 
+namespace {
+
+PassRecord record_of(const PassView& cpu) {
+    PassRecord record;
+    record.run = cpu.served() ? cpu.runs() : 0;
+    record.event = cpu.served();
+    record.time = cpu.pass_time();
+    record.queues = cpu.served_queues();
+    record.accesses.assign(cpu.accesses().begin(), cpu.accesses().end());
+    record.pending = record.read(spec::reg(REG_EV_PENDING)).value_or(0);
+    record.swept = cpu.sweeps();
+    return record;
+}
+
+}  // namespace
+
 void Journal::observe(const Observation& entry, const Timeline& before) {
     const PassView& cpu = before.cpu;
-    const auto take = [&] {
-        PassRecord record;
-        record.run = cpu.served() ? cpu.runs() : 0;
-        record.event = cpu.served();
-        record.time = cpu.pass_time();
-        record.queues = cpu.served_queues();
-        record.accesses.assign(cpu.accesses().begin(), cpu.accesses().end());
-        record.pending = record.read(spec::reg(REG_EV_PENDING)).value_or(0);
-        record.swept = cpu.sweeps();
-        return record;
-    };
     switch (entry.kind) {
         case Observed::cpu_start:
             starts_.push_back(
@@ -63,14 +68,14 @@ void Journal::observe(const Observation& entry, const Timeline& before) {
             break;
         case Observed::pass_begin:
             if (cpu.phase() == Phase::start && !starts_.empty()) {
-                starts_.back().sequence = take();
+                starts_.back().sequence = record_of(cpu);
             }
             break;
         case Observed::pass_end:
             ++passes_;
             sweeps_ += cpu.sweeps() ? 1U : 0U;
             if (keep_ && !starts_.empty()) {
-                starts_.back().passes.push_back(take());
+                starts_.back().passes.push_back(record_of(cpu));
             }
             break;
         case Observed::write:

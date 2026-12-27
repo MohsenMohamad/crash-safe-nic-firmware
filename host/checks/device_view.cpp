@@ -354,7 +354,8 @@ bool DeviceView::completes_reset(const Observation& entry) const {
 }
 
 std::uint32_t DeviceView::now(std::uint32_t offset) const {
-    return registers_[offset / kWord].value.value_or(0);
+    const auto& value = registers_[offset / kWord].value;
+    return value ? *value : 0;
 }
 
 std::uint64_t DeviceView::features() const {

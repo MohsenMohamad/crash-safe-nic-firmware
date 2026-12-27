@@ -99,6 +99,7 @@ void RingView::ring_doorbell(std::uint32_t queue, const DeviceView& device) {
     Queue& rung = queues_.at(queue);
     if (rung.direction != Direction::receive && device.queue_state(queue) == spec::kRun) {
         rung.announced = memory_->load16(rung.rings.available + 2);
+        note_busy();
     }
     ++changes_;
 }
@@ -167,8 +168,8 @@ bool RingView::fetches(std::uint32_t queue, const DeviceView& device) {
 
 bool RingView::must_look(std::uint32_t queue, const DeviceView& device) const {
     const Queue& at = queues_.at(queue);
-    return at.direction != Direction::receive && fetches(queue, device) &&
-           at.chains.size() < places(queue) && at.announced && at.announced != at.next;
+    return at.announced && at.announced != at.next && at.direction != Direction::receive &&
+           at.chains.size() < places(queue) && fetches(queue, device);
 }
 
 std::optional<std::uint64_t> RingView::passes_at(std::uint32_t queue,
@@ -226,12 +227,9 @@ std::optional<RingView::Bytes> RingView::arriving_command() const {
     return gather(*chains.front().memory, content, 0, content.readable_bytes());
 }
 
-std::optional<RingView::Sending> RingView::sending(const DeviceView& device) const {
-    if (sending_) {
-        return sending_;
-    }
+std::optional<RingView::Sending> RingView::next_sending(const DeviceView& device) const {
     std::uint32_t ready = 0;
-    for (std::uint32_t queue = 0; queue < queues_.size(); ++queue) {
+    for (const std::uint32_t queue : spec::SetBits{busy_}) {
         ready |= std::ranges::any_of(queues_[queue].chains, &Chain::ready) ? 1U << queue : 0U;
     }
     if (ready == 0) {
@@ -255,43 +253,53 @@ std::optional<std::uint32_t> RingView::value(std::uint32_t address, std::uint64_
         address >= first && address < first + (4 * reference::kCounters)) {
         return counters_.value(static_cast<Counter>((address - first) / 4));
     }
-    const auto queue = spec::queue_register(address, numbers_.queues());
-    return queue ? queue_value(*queue, time_ns, device) : std::nullopt;
-}
-
-std::optional<std::uint32_t> RingView::queue_value(const spec::QueueRegister& address,
-                                                   std::uint64_t time_ns,
-                                                   const DeviceView& device) const {
-    const Queue& queue = queues_.at(address.queue);
-    switch (address.offset) {
+    const auto found = spec::queue_register(address, numbers_.queues());
+    if (!found) {
+        return std::nullopt;
+    }
+    const QueueValues values = queue_values(found->queue, time_ns, device);
+    switch (found->offset) {
         case REG_Q_INFLIGHT:
-            return static_cast<std::uint32_t>(queue.chains.size());
+            return values.in_flight;
         case REG_Q_BYTES:
-            return counters_.bytes(address.queue);
+            return values.bytes;
         case REG_Q_AGE_US:
-            return age_us(queue, time_ns);
-        case REG_Q_THROTTLED: {
-            if (queue.direction != Direction::transmit) {
-                return std::nullopt;
-            }
-            if (queue.throttled || held(address.queue, device)) {
-                return 1;
-            }
-            // A chain without a doorbell may be seen already (DEV-11).
-            const bool open = fetches(address.queue, device) && !must_look(address.queue, device) &&
-                              look(address.queue).chain;
-            return open ? std::nullopt : std::optional{0U};
-        }
+            return values.age_us;
+        case REG_Q_THROTTLED:
+            return values.throttled;
         default:
             return std::nullopt;
     }
+}
+
+std::optional<std::uint32_t> RingView::throttled(std::uint32_t queue,
+                                                 const DeviceView& device) const {
+    if (queues_[queue].direction != Direction::transmit) {
+        return std::nullopt;
+    }
+    if (queues_[queue].throttled || held(queue, device)) {
+        return 1;
+    }
+    // A chain without a doorbell may be seen already (DEV-11).
+    const bool open =
+        fetches(queue, device) && !must_look(queue, device) && look(queue).chain.has_value();
+    return open ? std::nullopt : std::optional{0U};
+}
+
+RingView::QueueValues RingView::queue_values(std::uint32_t queue, std::uint64_t time_ns,
+                                             const DeviceView& device) const {
+    const Queue& at = queues_[queue];
+    return {.in_flight = static_cast<std::uint32_t>(at.chains.size()),
+            .bytes = counters_.bytes(queue),
+            .age_us = at.chains.empty() ? 0 : age_us(at, time_ns),
+            .throttled = throttled(queue, device)};
 }
 
 // The entries
 
 void RingView::settle(const DeviceView& device) {
     sending_ = sending(device);
-    for (std::uint32_t queue = 0; queue < queues_.size(); ++queue) {
+    for (const std::uint32_t queue : spec::SetBits{busy_}) {
         queues_[queue].throttled |=
             queues_[queue].direction == Direction::transmit && held(queue, device);
     }
@@ -312,11 +320,11 @@ void RingView::apply(const Observation& entry, const DeviceView& device, const H
     switch (entry.kind) {
         case Observed::read:
             settle(device);
-            break;
+            return;
         case Observed::write:
             settle(device);
             write(entry, device);
-            break;
+            return;
         case Observed::level:
             settle(device);
             level(entry);
@@ -365,7 +373,19 @@ void RingView::apply(const Observation& entry, const DeviceView& device, const H
             end_frame(entry);
             break;
         default:
-            break;
+            return;
+    }
+    note_busy();
+}
+
+void RingView::note_busy() {
+    busy_ = 0;
+    for (std::uint32_t queue = 0; queue < queues_.size(); ++queue) {
+        const Queue& at = queues_[queue];
+        const bool busy = !at.chains.empty() || !at.frames.empty() || !at.ending.empty() ||
+                          (at.announced && at.announced != at.next) || at.found_error ||
+                          at.told_error || at.report.time_ns == now_ns_;
+        busy_ |= busy ? 1U << queue : 0U;
     }
 }
 
@@ -428,6 +448,7 @@ void RingView::start(std::uint32_t queue) {
     started.found_error.reset();
     started.told_error.reset();
     remember_used_ring(queue);
+    note_busy();
 }
 
 void RingView::remember_used_ring(std::uint32_t queue) {

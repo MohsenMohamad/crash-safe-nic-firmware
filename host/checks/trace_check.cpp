@@ -37,7 +37,7 @@ void TraceCheck::observe(const Observation& entry, const Timeline& before) {
     if (before.stage >= 2) {
         follow_command(entry, before);
     }
-    if (before.part >= 1) {
+    if (before.part >= 1 && entry.kind != Observed::read) {
         follow_queues(entry, before);
     }
     switch (entry.kind) {

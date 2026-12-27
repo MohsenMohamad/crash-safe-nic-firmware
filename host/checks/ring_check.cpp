@@ -122,7 +122,7 @@ void RingCheck::observe(const Observation& entry, const Timeline& before) {
 
 /// A bad ring has stopped its queue at the moment of the look.
 void RingCheck::check_settled(const Observation& entry, const Timeline& before) {
-    for (std::uint32_t queue = 0; queue < before.rings.queues().size(); ++queue) {
+    for (const std::uint32_t queue : spec::SetBits{before.rings.busy()}) {
         const auto& at = before.rings.queues()[queue];
         const std::uint64_t now_ns = before.rings.now_ns();
         Cause cause = Cause::none;
@@ -360,7 +360,7 @@ void ChainCheck::observe(const Observation& entry, const Timeline& before) {
 
 /// What the last time has left undone.
 void ChainCheck::check_settled(const Observation& entry, const Timeline& before) {
-    for (std::uint32_t queue = 0; queue < before.rings.queues().size(); ++queue) {
+    for (const std::uint32_t queue : spec::SetBits{before.rings.busy()}) {
         const auto& at = before.rings.queues()[queue];
         check_ring_is_followed(entry, before, queue);
         bool first = true;
@@ -505,7 +505,11 @@ void DmaCheck::observe(const Observation& entry, const Timeline& before) {
 }
 
 void DmaCheck::check_settled(const Observation& entry, const Timeline& before) {
-    for (const RingView::Queue& queue : before.rings.queues()) {
+    if (before.rings.busy() == 0 && entry.kind != Observed::closed) {
+        return;
+    }
+    for (const std::uint32_t number : spec::SetBits{before.rings.busy()}) {
+        const RingView::Queue& queue = before.rings.queues()[number];
         if (is_later(entry, before) && !queue.ending.empty()) {
             fail(entry, "DEV-10", std::format("end of index of chain {}", queue.ending.front()),
                  "at the time of its used index", "none");
@@ -538,14 +542,16 @@ void DmaCheck::check_operation(const Observation& entry, const Timeline& before,
     if (!operation) {
         return;
     }
-    const std::string which =
-        std::format("{} of {}", name(step), chain_name(chain.queue, chain.number));
+    // Only a failure needs the text.
+    const auto which = [&] {
+        return std::format("{} of {}", name(step), chain_name(chain.queue, chain.number));
+    };
     if (!operation->end_ns) {
         // What is due at the time of an access comes before the access.
         const bool access = entry.kind == Observed::read || entry.kind == Observed::write;
         const auto due = before.rings.visible_ns(chain, step);
         if (due && (entry.time_ns > *due || (access && entry.time_ns == *due))) {
-            fail(entry, "DEV-10", "end of " + which, std::format("at {} ns", *due), "later");
+            fail(entry, "DEV-10", "end of " + which(), std::format("at {} ns", *due), "later");
         }
         return;
     }
@@ -553,7 +559,7 @@ void DmaCheck::check_operation(const Observation& entry, const Timeline& before,
         return;
     }
     if (step == DmaStep::index || (step == DmaStep::element && !chain.returned)) {
-        fail(entry, "DEV-10", which, "visible at its end", "not visible");
+        fail(entry, "DEV-10", which(), "visible at its end", "not visible");
     }
     if (step == DmaStep::status || (step == DmaStep::data && chain.frame)) {
         std::uint64_t bytes = 0;
@@ -561,7 +567,7 @@ void DmaCheck::check_operation(const Observation& entry, const Timeline& before,
             bytes += piece.touched;
         }
         if (operation->written != bytes) {
-            fail(entry, "DEV-12", std::format("bytes that {} has written", which),
+            fail(entry, "DEV-12", std::format("bytes that {} has written", which()),
                  std::to_string(bytes), std::to_string(operation->written));
         }
     }
@@ -725,7 +731,7 @@ void NotifyCheck::observe(const Observation& entry, const Timeline& before) {
 }
 
 void NotifyCheck::check_settled(const Observation& entry, const Timeline& before) {
-    for (std::uint32_t queue = 0; queue < before.rings.queues().size(); ++queue) {
+    for (const std::uint32_t queue : spec::SetBits{before.rings.busy()}) {
         const auto& report = before.rings.queues()[queue].report;
         if (report.time_ns != before.rings.now_ns() || !reports_at_once(before, queue)) {
             continue;

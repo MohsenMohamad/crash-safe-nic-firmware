@@ -86,7 +86,9 @@ void QueueCheck::observe(const Observation& entry, const Timeline& before) {
     if (before.part == 0 || !before.device.identity_matches()) {
         return;
     }
-    check_refused(entry);
+    if (refused_ || entry.kind == Observed::refused) {
+        check_refused(entry);
+    }
     if (entry.kind == Observed::pass_end) {
         check_calls(entry, before);
     }
@@ -192,16 +194,22 @@ void RateCheck::observe(const Observation& entry, const Timeline& before) {
                         reference::Direction::transmit) {
         return;
     }
+    check_write(entry, before, *written);
+}
+
+void RateCheck::check_write(const Observation& entry, const Timeline& before,
+                            const spec::QueueRegister& written) {
+    const std::uint32_t queues = before.device.numbers().queues();
     const auto accesses = before.cpu.after_clear();
     const auto read = last(accesses, spec::reg(REG_LINK_RATE), false);
     const std::uint32_t link_rate =
         read ? read->value
              : before.device.value(spec::reg(REG_LINK_RATE), entry.time_ns).value_or(0);
-    if (written->offset == REG_Q_RATE) {
+    if (written.offset == REG_Q_RATE) {
         sampled();
         std::uint64_t sum = entry.value;
         for (std::uint32_t queue = 1; queue + 1 < queues; queue += 2) {
-            sum += queue == written->queue
+            sum += queue == written.queue
                        ? 0
                        : before.device.value(spec::queue_reg(queue, REG_Q_RATE), entry.time_ns)
                              .value_or(0);
@@ -211,14 +219,14 @@ void RateCheck::observe(const Observation& entry, const Timeline& before) {
                  std::to_string(sum));
         }
     }
-    if (written->offset != REG_Q_CMD || entry.value != spec::kStartQueue) {
+    if (written.offset != REG_Q_CMD || entry.value != spec::kStartQueue) {
         return;
     }
     sampled();
     const auto check = [&](std::uint32_t offset, std::string_view name, std::uint32_t expected) {
-        const auto value = last(accesses, spec::queue_reg(written->queue, offset), true);
+        const auto value = last(accesses, spec::queue_reg(written.queue, offset), true);
         if (!value || value->value != expected) {
-            fail(entry, "QRC-04", std::format("{} of queue {} before START", name, written->queue),
+            fail(entry, "QRC-04", std::format("{} of queue {} before START", name, written.queue),
                  std::to_string(expected),
                  value ? std::to_string(value->value) : std::string{"not written in this pass"});
         }

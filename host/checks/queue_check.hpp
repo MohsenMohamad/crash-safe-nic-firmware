@@ -5,6 +5,7 @@
 
 #include "host/checks/check.hpp"
 #include "host/checks/pass_view.hpp"
+#include "host/checks/spec.hpp"
 #include "interface/observation.hpp"
 
 namespace nic::checks {
@@ -39,6 +40,10 @@ class RateCheck final : public Check {
     RateCheck() : Check{CheckId::rate} {}
 
     void observe(const Observation& entry, const Timeline& before) override;
+
+  private:
+    void check_write(const Observation& entry, const Timeline& before,
+                     const spec::QueueRegister& written);
 };
 
 }  // namespace nic::checks

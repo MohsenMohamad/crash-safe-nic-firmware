@@ -115,6 +115,10 @@ void BankCheck::check_reset(const Observation& entry, const Timeline& before) {
 }
 
 void BankCheck::observe(const Observation& entry, const Timeline& before) {
+    if (entry.kind != Observed::write && entry.kind != Observed::level &&
+        entry.kind != Observed::cpu_start) {
+        return;
+    }
     if (before.part >= 1) {
         check_reset(entry, before);
     }

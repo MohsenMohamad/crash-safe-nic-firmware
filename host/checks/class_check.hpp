@@ -43,6 +43,7 @@ class ClassCheck final : public Check {
     };
 
     [[nodiscard]] bool judge_frame(const Ended& ended, const Timeline& before);
+    void follow_frame(const Observation& entry, const Timeline& before);
     void check_delivery(const Observation& entry, const Timeline& before);
 
     std::map<std::uint32_t, Open> open_;

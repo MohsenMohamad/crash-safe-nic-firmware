@@ -23,17 +23,25 @@ constexpr std::uint64_t kControlVlan = std::uint64_t{1} << 19U;
 }  // namespace
 
 void ClassCheck::observe(const Observation& entry, const Timeline& before) {
-    std::erase_if(ended_, [&](const Ended& ended) { return judge_frame(ended, before); });
-    if (before.part >= 1) {
+    if (!ended_.empty()) {
+        std::erase_if(ended_, [&](const Ended& ended) { return judge_frame(ended, before); });
+    }
+    if (before.part >= 1 && entry.kind != Observed::read) {
         check_delivery(entry, before);
     }
+    if (entry.kind == Observed::classify_begin || entry.kind == Observed::classify_end) {
+        follow_frame(entry, before);
+    }
+}
+
+void ClassCheck::follow_frame(const Observation& entry, const Timeline& before) {
     if (entry.kind == Observed::classify_begin) {
         const auto link = before.device.value(spec::reg(REG_LINK_STATE), entry.time_ns);
         open_[entry.address] = {
             .generation = entry.value,
             .conditions = {.link_up = (link.value_or(0) & 1U) != 0,
                            .vlan_filter = (before.device.features() & kControlVlan) != 0}};
-    } else if (entry.kind == Observed::classify_end) {
+    } else {
         const auto open = open_.find(entry.address);
         const auto frame = before.host.frames().find(entry.address);
         if (open == open_.end() || frame == before.host.frames().end()) {
