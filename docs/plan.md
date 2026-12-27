@@ -302,7 +302,7 @@ part that the target contains completely. Missing means 0. With part 3 each of t
 | Rings of the device | All of RNG-01 to RNG-16. Steps 1 to 8 of a [chain](spec/device-interface.md#chains-and-dma), all queues | | Coalescing | |
 | Queue commands | START | STOP, ABORT, RESUME, RELEASE, FORCE | | |
 | Queue states | DISABLED, RUN, ERROR | The other three | | |
-| Notifications | For every returned chain, whatever the coalescing settings say | | COA-01 to COA-05 | |
+| Notifications | For every returned chain, whatever the coalescing settings say | COA-05 | COA-01 to COA-04 | |
 | Registers | RESET_DONE, all queue registers, counters | | | 4: EVT_HEAD, event ring. 6: MB_DONE, mailbox |
 | Module `queue` | DISABLED to RUN, with the rates of QRC-04. No other command | The whole [table](spec/firmware.md#queue-reconciler), deadlines, recovery | | 4: reports. 6: rates of the allocator |
 | Module `dev` | Feature check of HIF-03, reset step | | | 4: FEATURES event |
@@ -323,9 +323,14 @@ stage.
 
 **Connection.** `adapter/nic_device <socket> <record>` replaces the fixed-answer device in
 the guest tests. It writes its [record](automation.md#record-of-the-device-process) and
-answers ARP and ping as 10.0.0.2 at the far end of the wire. After the connection has
-closed in part 1, it records this and does nothing more until SIGTERM. `fixed_device` stays for the self-tests
-of the test package.
+answers ARP and ping as 10.0.0.2 at the far end of the wire. Until stage 5 the end of the
+connection only switches every queue off and is recorded. No second connection is served, and
+SIGTERM ends the process. `fixed_device` stays for the self-tests of the test package.
+
+**Notifications in part 2.** The coalescing settings still count as 0. So each chain that is
+returned in RUN or ERROR is due for a notification at once. Chains that are returned in
+STOPPING wait, and HALTED sends one notification for all of them, unless a reset is
+requested. Two chains that end after STOP give one notification, not two.
 
 **Slot.** `post_command` stays, as an injection for a control queue that is not in RUN.
 Nothing empties the slot of such a command at a reset, because no queue is aborted. So a

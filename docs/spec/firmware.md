@@ -209,10 +209,26 @@ step, and a ring stop would need 74 ms.
 | Pass with nine queues | Accesses at most |
 | --- | ---: |
 | QUEUE: nine START, with the rates of four TX queues | 71 |
-| HOST: nine RELEASE and the whole reset step | 81 |
-| TIMER: sweep, nine FORCE, nine RELEASE and the whole reset step | 171 |
+| QUEUE: nine RELEASE and the whole reset step | 80 |
+| HOST: nine RELEASE and the whole reset step | 82 |
+| QUEUE: nine FORCE, nine RELEASE and the whole reset step | 134 |
+| HOST: nine FORCE, nine RELEASE and the whole reset step | 136 |
+| TIMER: sweep, nine FORCE, nine RELEASE and the whole reset step | 164 |
 
-The last one leaves 8,290 instructions for a sweep, 18 calls and 19 trace records.
+A QUEUE or HOST pass writes FORCE too, if it runs when the deadline is over and the TIMER
+pass has not come yet. The sums use these parts:
+
+| Part | Accesses |
+| --- | ---: |
+| QUEUE, without calls: EV_PENDING, QUEUE_PENDING read and written, TIME_US, HOST_STATE, WDOG_FEED | 6 |
+| HOST, without calls: EV_PENDING read and written, TIME_US, trace record 2, HOST_STATE, WDOG_FEED | 8 |
+| TIMER, without calls: EV_PENDING read and written, TIME_US, sweep with 27 levels and the two pending registers, HOST_STATE, TIMER_CMP, TIMER_ON, WDOG_FEED | 36 |
+| A call with a command: Q_STATE, Q_HOST, Q_CMD, trace record 3 | 6 |
+| START or RESUME as well: both words of FEAT_DRIVER and LINK_RATE once in a pass, and Q_RATE and Q_BURST for each TX queue | 3, and 2 each |
+| Reset step: 9 Q_STATE, TBL_OLDEST and TBL_GEN, three writes of TBL_CTL, TBL_OLDEST and TBL_GEN again, RESET_DONE, trace record 6 | 20 |
+
+A trace record takes 3. No sweep reads Q_AGE_US while a reset is requested. The TIMER pass
+leaves 10,000 − 1,640 = 8,360 instructions for a sweep, 18 calls and 19 trace records.
 
 ## Host reset
 

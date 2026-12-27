@@ -50,9 +50,10 @@ part are merged before you hand over yours.
 
 Every pass stays within LOP-04 without a split. A [table](../spec/firmware.md#deadlines-in-numbers)
 gives the largest number of accesses, as a claim to check. The longest is a TIMER pass with
-171: sweep, nine FORCE, nine RELEASE and the reset step. It leaves 10,000 − 1,710 = 8,290
-instructions. The sweep of stage 2 takes 646, so about 400 are left for each of 18 calls
-with its trace record. If a pass does not fit, stop and report: a split would break QRC-03.
+164: sweep, nine FORCE, nine RELEASE and the reset step. It leaves 10,000 − 1,640 = 8,360
+instructions. The TIMER pass of part 1 takes 790, so about 420 are left for each of 18 calls
+with its trace record, and for the reset step. If a pass does not fit, stop and report: a
+split would break QRC-03.
 
 Free choices: the order of reads within a call, whether queues are served in ascending
 order, where a pass reads FEAT_DRIVER and LINK_RATE, the order of the trace record and its
