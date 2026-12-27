@@ -62,3 +62,39 @@ class NicProcess:
         self._group.stop()
         if self._group.exit_code != 0:
             self.check_alive()
+
+
+# All ten features of HIF-01.
+OFFERED_FEATURES = 0x1020000100CF0020
+VIRTQUEUES = 9
+
+
+def smoke_problems(nic: NicProcess, pings: int) -> list[str]:
+    """What the device has recorded otherwise than W-GST-07 expects it. The process must
+    have ended, because it writes the totals of the queues at its end."""
+    problems = []
+    accepted = [record["value"] for record in nic.records("features")]
+    if accepted[-1:] != [OFFERED_FEATURES]:
+        problems.append(f"features: {accepted}")
+    requests = nic.records("echo_request")
+    if [record["sequence"] for record in requests] != list(range(pings)):
+        problems.append(f"echo requests: {[record['sequence'] for record in requests]}")
+    if not all(record["delivered"] for record in requests):
+        problems.append("an echo request without an answer")
+    commands = nic.records("control")
+    if not commands:
+        problems.append("no control command")
+    problems += [
+        f"control command {record['class']} {record['command']}: status {record.get('status')}"
+        for record in commands
+        if record.get("status") != 0
+    ]
+    queues = nic.records("queue")
+    if [record["queue"] for record in queues] != list(range(VIRTQUEUES)):
+        problems.append(f"totals of queues {[record['queue'] for record in queues]}")
+    problems += [
+        f"queue {record['queue']}: {record['fetched']} fetched, {record['returned']} returned"
+        for record in queues
+        if record["fetched"] != record["returned"]
+    ]
+    return problems
