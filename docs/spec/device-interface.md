@@ -198,16 +198,16 @@ with the rate at its beginning.
 - **QUE-03** After entering RUN a queue reads the available index before its first fetch. A TX or control queue does so at once. A doorbell in any other state needs no memory, and an RX queue never needs one.
 - **QUE-04** After FORCE, a late DMA completion writes no guest memory and changes no counter.
 - **QUE-05** RESET_DONE is accepted only if RESET_REQ is set and every queue is DISABLED. It clears RESET_REQ.
-- **QUE-06** While RESET_REQ is set no queue fetches, whatever its state.
+- **QUE-06** While RESET_REQ is set no queue looks at its ring, whatever its state. So none fetches, and none enters ERROR.
 - **QUE-07** ABORT or FORCE of the control queue empties the command slot and sets the next fetch back to the discarded chain, so RESUME fetches it again. Discarded RX and TX chains are not fetched again.
 - **QUE-08** Discarding a chain cancels its packet and releases the settings generation that the packet held.
 - **QUE-09** ABORT discards at once every chain without an unfinished DMA operation whose frame is not on the wire. The other chains are discarded one by one, each when its last operation has ended or its frame has left.
 
 In ABORTING an operation that ends has its effect, except **element** and **index**. So
 the bytes of a frame or a status byte can still reach guest memory. A command whose read
-ends then does not fill the slot. An operation **data** that ends starts nothing new. If
-the element of a chain is visible already but its index is not, the chain counts as
-discarded.
+ends then does not fill the slot. No operation starts in ABORTING, whatever ends: **data**,
+**status** or a frame on the wire. If the element of a chain is visible already but its
+index is not, the chain counts as discarded.
 
 A frame that has begun to leave always leaves completely. If its chain is discarded, it
 counts as TX_DISCARD and not as sent. FORCE does not wait for it.
@@ -320,7 +320,7 @@ outcome. Events at the same time come in the order of
 
 | # | Overlap | If this comes first | If the other comes first |
 | --- | --- | --- | --- |
-| R1 | Host reset while DMA is in flight | The operation ends before ABORT: the queue goes on as in RUN, but fetches nothing. The chain is returned and may be notified | ABORT before the end: the bytes of the operation may still reach guest memory, the chain is discarded. Either way RELEASE of every queue follows, then the defaults, then RESET_DONE |
+| R1 | Host reset while DMA is in flight | The operation ends before ABORT: the queue goes on as in RUN, but fetches nothing. The chain is returned and notified, as COA-01 and COA-02 say for RUN | ABORT before the end: the bytes of the operation may still reach guest memory, the chain is discarded. Either way RELEASE of every queue follows, then the defaults, then RESET_DONE |
 | R2 | FORCE at the [deadline](firmware.md#queue-reconciler) and the end of a slow DMA operation | The operation ends: the queue is HALTED without FORCE. If the end falls between the read of Q_STATE and FORCE, it is R13 | FORCE: HALTED at once. The late end changes nothing |
 | R3 | A new chain with its doorbell, and STOP | The chain is fetched before STOP: it is finished and returned. If no place or no tokens were left for it, it counts as not fetched | STOP: the chain is served after RESUME, by QUE-03 and without a new doorbell |
 | R4 | The end of a fenced operation and a new START of the same ring | The end: it changes nothing | START: the late end still changes no byte, no index, no counter, no age and no state of the new use |
@@ -330,9 +330,9 @@ outcome. Events at the same time come in the order of
 | R8 | CPU restart and COMMIT | COMMIT: R9 | The restart: DEV-03 discards the transaction, and the active settings are unchanged |
 | R9 | CPU restart between COMMIT and CC_DONE | The command runs again and commits equal settings. One status byte | |
 | R10 | Host reset while a queue is STOPPING | The queue becomes HALTED before ABORT: RELEASE. If this falls between read and command, it is R13 | ABORT: ABORTING, whose deadline starts when the firmware first reads it. A queue that is ABORTING already gets no second ABORT and keeps its deadline. HALTED gets RELEASE |
-| R11 | Host reset, and START or RESUME | The command: accepted. The queue fetches nothing by QUE-06 and gets ABORT | The reset: the command is illegal, because DRIVER_OK is clear |
+| R11 | Host reset, and START or RESUME | The command: accepted. A TX or control queue looks at its ring at once, by QUE-03, and fetches what waits there. From the reset on it fetches nothing, by QUE-06, and gets ABORT | The reset: the command is illegal, because DRIVER_OK is clear |
 | R12 | A change of a level, and the clear of its bit with the read behind it | The change comes before the clear: one pass | Between clear and read: the pass acts on the new level, the bit is set again, and one extra pass finds nothing to do. After the read: the next pass acts on it |
-| R13 | A change of the queue state or its host-enable, and a command | The command: it applies to the state that was read | The change: a command that is illegal in the new state has no effect, and the next pass reads the new state. A command that is still legal, such as STOP after RUN has become ERROR, applies |
+| R13 | A change of the queue state or its host-enable, and a command | The command: it applies to the state that was read | The change: a command that is illegal in the new state has no effect, and the next pass reads the new state. A command that is still legal, such as STOP after RUN has become ERROR, applies. After a refused FORCE the same pass already reads HALTED, by QRC-06 |
 | R14 | The host enables a queue again while it is STOPPING or ABORTING, and HALTED | The enable: no command until the queue is HALTED, then RESUME. The deadlines go on | HALTED: RESUME after the enable |
 | R15 | The end of the classification of a frame, and the queue leaving RUN or RESET_REQ | The end: the frame fetches its chain and has a delivery in flight | The change: QUEUE counts, and no chain is fetched |
 | R16 | A doorbell, and START or RESUME | The doorbell: it reads nothing, and the start finds the chain by QUE-03 | The start: the doorbell finds the chain. Either way it is fetched once |

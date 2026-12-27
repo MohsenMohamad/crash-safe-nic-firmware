@@ -58,7 +58,9 @@ enum class DmaStep : std::uint8_t {
     index,    ///< The used index.
 };
 
-/// Added to the value of `dma_end` if the operation changed nothing (DEV-12, QUE-04).
+/// Added to the value of `dma_end` if the operation had no effect: an element or an index
+/// that ends in ABORTING, and every operation that ends after FORCE (QUE-04). The end of
+/// data or status in ABORTING has its effect, so it goes without, also if data was read.
 inline constexpr std::uint32_t NO_EFFECT = 0x100;
 
 /// A `classify_end` with a value of DROP_BASE + k is a drop. k is the number of its

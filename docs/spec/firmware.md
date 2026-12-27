@@ -186,7 +186,7 @@ reconciler.
 - **QRC-03** A ring stop reaches HALTED within 60 ms, even if DMA never finishes.
 - **QRC-04** Before START or RESUME of a TX queue, firmware writes Q_RATE = min(f, x) of the [allocator](qos.md) and Q_BURST = 3,036.
 - **QRC-05** A queue *under recovery* counts as wanted stopped until a call reads HALTED. Then recovery ends, and this call already uses the new wanted state. Recovery may start again at once if DMA sticks again.
-- **QRC-06** After FORCE the same pass calls the reconciler of this queue once more. It reads HALTED, so the queue is released or resumed without another wait.
+- **QRC-06** After a write of FORCE, also a refused one, the same pass calls the reconciler of this queue once more. It reads HALTED in both cases, so the queue is released or resumed without another wait.
 
 ### Deadlines in numbers
 
