@@ -139,6 +139,9 @@ a chain that ends sets nothing else: no register of the queue raises its bit exc
 | W-RNG-34, L2 | Queue 0, Z(64, 0) and Z(64, 1) at one time with classification 0. Element of the first 200,000 | Bytes at 1,000. Used index 1 and 2 at 201,000, nothing in the used ring before. Q_INFLIGHT 2, then 0 | 1,000 for all: both at 2,000 |
 | W-RNG-35 | Queue 1, 9 chains Z(60, `i`), slot 8 holds 256, one doorbell | 8 `fetch` at 0. ERROR and Q_ERR 2 at 2,048, the used index of the first. Used index 8 at 2,048 + 7 · 48 = 2,384 | 7 good ones: ERROR at 0, used index 7 |
 
+W-RNG-23 has 3 chains in the small profile, because 9 do not fit in a ring of 8. Two are in
+flight, and the third is fetched at the first used index.
+
 Descriptor split of W-CTL-24:
 
 | Form | Readable descriptors | Sum |
@@ -197,7 +200,7 @@ W-GST-07 boots the guest of [stage 0](stage-1.md) with `nic_device` in place of
 | Seen at | Expected |
 | --- | --- |
 | Guest | Driver `virtio_net`, MAC address `02:4e:49:43:00:01`, 100 of 100 answers to `ping -c 100 -i 0.02 -s 1400`, a kernel without a warning |
-| Record | Features `0x1020000100CF0020`, 100 echo requests in order, every control command with status 0, each fetched chain returned once |
+| Record | Features `0x1020000100CF0020`, 100 echo requests in order, every `control` with status 0, and for each virtqueue at the end `returned` equal to `fetched` ([record](../automation.md#record-of-the-device-process)) |
 
 Such a ping is a frame of 14 + 20 + 8 + 1,400 = 1,442 bytes.
 
