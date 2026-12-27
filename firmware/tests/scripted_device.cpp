@@ -20,6 +20,26 @@ bool clears_on_one(std::uint32_t address) {
            address == address_of(REG_ERR_STICKY);
 }
 
+// The offset of a register within its queue, or nothing.
+std::optional<std::uint32_t> queue_offset(std::uint32_t address) {
+    constexpr std::uint32_t begin = address_of(REG_QUEUE_BASE);
+    if (address < begin || address >= begin + (9 * REG_QUEUE_STRIDE)) {
+        return std::nullopt;
+    }
+    return (address - begin) % REG_QUEUE_STRIDE;
+}
+
+// "Reset" in docs/spec/host-interface.md. The words without a meaning become 0 too.
+Bank defaults_of(const Bank& bank) {
+    Bank defaults = bank;
+    for (auto& [offset, word] : defaults) {
+        if (offset != SET_MAC_LOW && offset != SET_MAC_HIGH) {
+            word = offset == SET_PAIRS ? 1 : 0;
+        }
+    }
+    return defaults;
+}
+
 }  // namespace
 
 bool scripted_read(void* device, uint32_t address, uint32_t* value) {
@@ -65,6 +85,65 @@ void ScriptedDevice::raise_queue(std::uint32_t queue) {
     raise(EVENT_QUEUE);
 }
 
+void ScriptedDevice::negotiate(std::uint64_t features) {
+    reg(REG_FEAT_DRIVER_LOW) = static_cast<std::uint32_t>(features);
+    reg(REG_FEAT_DRIVER_HIGH) = static_cast<std::uint32_t>(features >> 32U);
+}
+
+void ScriptedDevice::enable_queue(std::uint32_t queue, bool enabled) {
+    queue_reg(queue, REG_Q_HOST) = enabled ? 1 : 0;
+    raise_queue(queue);
+}
+
+void ScriptedDevice::set_driver_ok() {
+    reg(REG_HOST_STATE) |= 2U;
+    raise(EVENT_HOST);
+}
+
+void ScriptedDevice::request_reset() {
+    reg(REG_HOST_STATE) = 1;
+    raise(EVENT_HOST);
+}
+
+void ScriptedDevice::set_queue_state(std::uint32_t queue, std::uint32_t state) {
+    queue_reg(queue, REG_Q_STATE) = state;
+    raise_queue(queue);
+}
+
+void ScriptedDevice::misuse(std::uint32_t bit) {
+    reg(REG_ERR_STICKY) |= 1U << bit;
+    raise(EVENT_FATAL);
+}
+
+// QUE-02 for an illegal START. The other commands belong to a later part.
+void ScriptedDevice::command_queue(const Access& access) {
+    const std::uint32_t queue = (access.address - address_of(REG_QUEUE_BASE)) / REG_QUEUE_STRIDE;
+    if (access.value != 1) {
+        faults_.push_back(access);
+    } else if (queue_reg(queue, REG_Q_STATE) == 0 && queue_reg(queue, REG_Q_HOST) == 1 &&
+               (reg(REG_HOST_STATE) & 2U) != 0) {
+        queue_reg(queue, REG_Q_ERR) = 0;
+        set_queue_state(queue, 1);
+    } else {
+        misuse(0);
+    }
+}
+
+// QUE-05.
+void ScriptedDevice::finish_reset(std::uint32_t value) {
+    bool is_legal = value == 1 && (reg(REG_HOST_STATE) & 1U) != 0;
+    for (std::uint32_t queue = 0; queue < queues(); queue++) {
+        is_legal = is_legal && queue_reg(queue, REG_Q_STATE) == 0;
+    }
+    if (!is_legal) {
+        misuse(2);
+        return;
+    }
+    resets_++;
+    reg(REG_HOST_STATE) &= ~1U;
+    raise(EVENT_HOST);
+}
+
 void ScriptedDevice::post(std::span<const std::uint8_t> command, bool truncated) {
     std::ranges::fill(window_, std::uint8_t{0xEE});
     std::ranges::copy(command, window_.begin());
@@ -90,7 +169,7 @@ void ScriptedDevice::access_settings(Access& access) {
     } else if (shadow_) {
         word->second = access.value;
     } else {
-        reg(REG_ERR_STICKY) |= 1U << 1U;
+        misuse(1);
     }
 }
 
@@ -117,15 +196,17 @@ void ScriptedDevice::control_table(std::uint32_t value) {
         } else {
             reg(REG_TBL_OLDEST) = reg(REG_TBL_GEN);
         }
+    } else if (value == 3 && shadow_) {
+        shadow_ = defaults_of(*shadow_);
     } else {
-        reg(REG_ERR_STICKY) |= 1U << 1U;
+        misuse(1);
     }
 }
 
 void ScriptedDevice::complete(std::uint32_t value) {
     const bool is_full = (reg(REG_CC_STATE) & 1U) != 0;
     if (!is_full || (value & 0xFFFFU) != (reg(REG_CC_SEQ) & 0xFFFFU)) {
-        reg(REG_ERR_STICKY) |= 1U << 3U;
+        misuse(3);
         return;
     }
     statuses_.push_back(value >> 16U);
@@ -134,12 +215,11 @@ void ScriptedDevice::complete(std::uint32_t value) {
 }
 
 bool ScriptedDevice::start(std::uint8_t pattern) {
-    const std::uint32_t queues = (2 * (reg(REG_HW_CAPS) & 0xFFU)) + 1;
     reg(REG_TIMER_ON) = 0;
     reg(REG_FW_STATE) = 0;
     shadow_.reset();
     reg(REG_EV_PENDING) = all_events & ~(1U << EVENT_TIMER);
-    reg(REG_QUEUE_PENDING) = (1U << queues) - 1;
+    reg(REG_QUEUE_PENDING) = (1U << queues()) - 1;
     const firmware_memory memory = firmware_state();
     std::memset(memory.data, pattern, memory.size);
     return seam_start(this);
@@ -178,6 +258,10 @@ bool ScriptedDevice::access(Access& access) {
         control_table(access.value);
     } else if (access == writes(REG_CC_DONE, access.value)) {
         complete(access.value);
+    } else if (access == writes(REG_RESET_DONE, access.value)) {
+        finish_reset(access.value);
+    } else if (access.kind == 'W' && queue_offset(access.address) == REG_Q_CMD) {
+        command_queue(access);
     } else if (access.kind == 'R') {
         access.value = word;
     } else if (clears_on_one(access.address)) {
@@ -210,6 +294,10 @@ Access writes(std::uint32_t offset, std::uint32_t value) {
 
 Access reads_queue(std::uint32_t queue, std::uint32_t offset, std::uint32_t value) {
     return reads(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + offset, value);
+}
+
+Access writes_queue(std::uint32_t queue, std::uint32_t offset, std::uint32_t value) {
+    return writes(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + offset, value);
 }
 
 Access writes_settings(std::uint32_t offset, std::uint32_t value) {

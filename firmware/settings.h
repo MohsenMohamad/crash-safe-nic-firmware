@@ -69,4 +69,6 @@ void settings_replace_filters(const struct settings_sizes* sizes, const uint8_t*
 
 /* BEGIN and COMMIT. TBL-04: both, and the edit between them, belong to one pass. */
 void settings_begin(void);
+/* An edit too: the reset values for everything but the MAC address. */
+void settings_fill_defaults(void);
 void settings_commit(void);

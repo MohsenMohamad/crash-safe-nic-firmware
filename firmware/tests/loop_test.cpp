@@ -90,12 +90,17 @@ TEST_F(Loop, FatalWithoutAnErrorDoesNotSweep) {
     EXPECT_EQ(device.pass(), false);
 }
 
-TEST_F(Loop, HostReadsItsLevel) {
-    device.reg(REG_HOST_STATE) = 2;
+// Without DRIVER_OK, neither the features nor the link rate matter.
+TEST_F(Loop, HostReadsItsLevelAndEveryQueue) {
+    device.queue_reg(3, REG_Q_HOST) = 1;
     device.raise(EVENT_HOST);
     std::vector<Access> expected = {writes(REG_EV_PENDING, 1U << EVENT_HOST)};
     expected.append_range(record(4, EVENT_HOST));
-    expected.push_back(reads(REG_HOST_STATE, 2));
+    expected.push_back(reads(REG_HOST_STATE, 0));
+    for (std::uint32_t queue = 0; queue < 9; queue++) {
+        expected.push_back(reads_queue(queue, REG_Q_STATE, 0));
+        expected.push_back(reads_queue(queue, REG_Q_HOST, queue == 3 ? 1 : 0));
+    }
     EXPECT_EQ(serve(EVENT_HOST), expected);
 }
 
@@ -106,8 +111,9 @@ TEST_F(Loop, QueueServesThePendingQueuesOnly) {
     device.raise_queue(8);
     const std::vector<Access> expected = {
         reads(REG_QUEUE_PENDING, 0x108), writes(REG_QUEUE_PENDING, 0x108),
-        reads_queue(3, REG_Q_STATE, 0),  reads_queue(3, REG_Q_HOST, 1),
-        reads_queue(8, REG_Q_STATE, 4),  reads_queue(8, REG_Q_HOST, 0),
+        reads(REG_HOST_STATE, 0),        reads_queue(3, REG_Q_STATE, 0),
+        reads_queue(3, REG_Q_HOST, 1),   reads_queue(8, REG_Q_STATE, 4),
+        reads_queue(8, REG_Q_HOST, 0),
     };
     EXPECT_EQ(serve(EVENT_QUEUE), expected);
 }

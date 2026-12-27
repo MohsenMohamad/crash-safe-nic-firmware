@@ -1,9 +1,9 @@
 #pragma once
 
 // A device that answers from a table of words. It knows the bits that a write of 1
-// clears, what a CPU start changes, the settings bank with its transactions, and the
-// slot of the control commands. Everything else, such as time and the levels of the
-// other events, changes only when a test says so.
+// clears, what a CPU start changes, the settings bank with its transactions, the slot of
+// the control commands, the start of a queue and the end of a host reset. Everything
+// else, such as time and the levels of the other events, changes only when a test says so.
 
 #include <cstddef>
 #include <cstdint>
@@ -52,6 +52,16 @@ class ScriptedDevice {
     void raise(std::uint32_t event) { reg(REG_EV_PENDING) |= 1U << event; }
     void raise_queue(std::uint32_t queue);
 
+    // What the host does. Each of these sets the event of the level that it changes.
+    void negotiate(std::uint64_t features);
+    void enable_queue(std::uint32_t queue, bool enabled = true);
+    void set_driver_ok();
+    void request_reset();  // DEV-02: clears DRIVER_OK.
+    void set_queue_state(std::uint32_t queue, std::uint32_t state);
+    [[nodiscard]] std::uint32_t queues() { return (2 * (reg(REG_HW_CAPS) & 0xFFU)) + 1; }
+    // How often RESET_DONE was accepted.
+    [[nodiscard]] int resets() const { return resets_; }
+
     // Every listed word of the active bank. The constructor fills them with values that
     // differ, so that a missing or an extra write shows.
     [[nodiscard]] Bank& settings() { return active_; }
@@ -67,7 +77,7 @@ class ScriptedDevice {
     void release();
 
     // Accesses that no test may see: unlisted or unaligned settings and command words,
-    // and writes to the command window.
+    // writes to the command window, and queue commands other than START.
     [[nodiscard]] const std::vector<Access>& faults() const { return faults_; }
 
     // A CPU start (DEV-03, DEV-06) with the state structure full of `pattern`, up
@@ -96,6 +106,9 @@ class ScriptedDevice {
     void access_command(Access& access);
     void control_table(std::uint32_t value);
     void complete(std::uint32_t value);
+    void command_queue(const Access& access);
+    void finish_reset(std::uint32_t value);
+    void misuse(std::uint32_t bit);
 
     std::map<std::uint32_t, std::uint32_t> words_;
     Bank active_;
@@ -103,6 +116,7 @@ class ScriptedDevice {
     bool held_ = false;
     std::vector<std::uint8_t> window_ = std::vector<std::uint8_t>(COMMAND_SIZE, 0xEE);
     std::vector<std::uint32_t> statuses_;
+    int resets_ = 0;
     std::vector<Access> faults_;
     std::vector<Access> accesses_;
     std::optional<std::size_t> left_;
@@ -113,6 +127,7 @@ class ScriptedDevice {
 Access reads(std::uint32_t offset, std::uint32_t value);
 Access writes(std::uint32_t offset, std::uint32_t value);
 Access reads_queue(std::uint32_t queue, std::uint32_t offset, std::uint32_t value);
+Access writes_queue(std::uint32_t queue, std::uint32_t offset, std::uint32_t value);
 Access writes_settings(std::uint32_t offset, std::uint32_t value);
 Access reads_retained(std::uint32_t offset, std::uint32_t value);
 Access writes_retained(std::uint32_t offset, std::uint32_t value);

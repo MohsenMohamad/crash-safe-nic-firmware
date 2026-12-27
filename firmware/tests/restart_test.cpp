@@ -119,8 +119,8 @@ TEST_P(RestartInHandler, AfterEachAccess) {
 
 INSTANTIATE_TEST_SUITE_P(Restart, RestartInHandler,
                          testing::Values(Handler{.event = EVENT_FATAL, .accesses = 9},
-                                         Handler{.event = EVENT_HOST, .accesses = 8},
-                                         Handler{.event = EVENT_QUEUE, .accesses = 23},
+                                         Handler{.event = EVENT_HOST, .accesses = 28},
+                                         Handler{.event = EVENT_QUEUE, .accesses = 26},
                                          Handler{.event = EVENT_CTRL, .accesses = 16},
                                          Handler{.event = EVENT_TABLE, .accesses = 6},
                                          Handler{.event = EVENT_TIMER, .accesses = 35},

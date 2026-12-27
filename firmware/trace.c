@@ -29,14 +29,21 @@ void trace_start(struct trace_state* trace) {
 
 /* The count comes last. If the CPU stops before it, the header does not include
  * the unfinished record, and the next record takes its place. */
-void trace_record(struct trace_state* trace, uint32_t time, enum trace_code code,
-                  uint16_t argument) {
+static void append(struct trace_state* trace, uint32_t time, uint32_t code_queue_argument) {
     /* The count wraps at 2^32, which is a multiple of the number of records. */
     const uint32_t record = RECORDS + ((trace->count % RECORD_COUNT) * RECORD_SIZE);
-    const uint32_t code_queue_argument =
-        (uint32_t)code | (NO_QUEUE << 8U) | ((uint32_t)argument << 16U);
     hal_write_retained(record, time);
     hal_write_retained(record + 4U, code_queue_argument);
     trace->count++;
     hal_write_retained(HEADER_COUNT, trace->count);
+}
+
+void trace_record(struct trace_state* trace, uint32_t time, enum trace_code code,
+                  uint16_t argument) {
+    append(trace, time, (uint32_t)code | (NO_QUEUE << 8U) | ((uint32_t)argument << 16U));
+}
+
+void trace_queue_command(struct trace_state* trace, uint32_t time, uint32_t queue,
+                         uint32_t command) {
+    append(trace, time, (uint32_t)TRACE_QUEUE | (queue << 8U) | (command << 16U));
 }

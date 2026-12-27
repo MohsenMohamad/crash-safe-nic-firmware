@@ -348,8 +348,7 @@ static void complete(struct ctrl_state* ctrl, uint32_t status, struct trace_stat
     forget(&ctrl->execution);
 }
 
-/* The level of TABLE: no received packet holds an older generation. */
-static uint32_t read_settled(void) {
+uint32_t ctrl_read_settled(void) {
     const uint32_t oldest = hal_read(REG_TBL_OLDEST);
     const uint32_t generation = hal_read(REG_TBL_GEN);
     return (oldest == generation) ? 1U : 0U;
@@ -368,7 +367,7 @@ static uint32_t edit_and_complete(struct ctrl_state* ctrl, const struct settings
         settings_edit(execution->command, execution->length, sizes->pairs);
     }
     settings_commit();
-    const uint32_t settled = read_settled();
+    const uint32_t settled = ctrl_read_settled();
     if (settled != 0U) {
         complete(ctrl, STATUS_OK, trace, now);
     } else {
@@ -400,7 +399,7 @@ void ctrl_serve_command(struct ctrl_state* ctrl, const struct settings_sizes* si
         complete(ctrl, status, trace, now); /* CTL-01: nothing was written. */
         return;
     }
-    if (read_settled() == 0U) {
+    if (ctrl_read_settled() == 0U) {
         execution->waits = CTRL_WAITS_TO_EDIT; /* TBL-03 */
         return;
     }
@@ -411,7 +410,7 @@ void ctrl_serve_command(struct ctrl_state* ctrl, const struct settings_sizes* si
 void ctrl_serve_table(struct ctrl_state* ctrl, const struct settings_sizes* sizes,
                       struct trace_state* trace, uint32_t now) {
     struct ctrl_execution* execution = &ctrl->execution;
-    ctrl->settled = read_settled();
+    ctrl->settled = ctrl_read_settled();
     if ((ctrl->settled == 0U) || (execution->waits == CTRL_IDLE)) {
         return;
     }
@@ -430,13 +429,16 @@ void ctrl_serve_table(struct ctrl_state* ctrl, const struct settings_sizes* size
     ctrl->settled = edit_and_complete(ctrl, sizes, trace, now);
 }
 
-uint32_t ctrl_changed_events(const struct ctrl_state* ctrl) {
+uint32_t ctrl_changed_events(const struct ctrl_state* ctrl, uint32_t reset_waits) {
     const uint32_t slot = hal_read(REG_CC_STATE);
     const uint32_t number = hal_read(REG_CC_SEQ);
-    const uint32_t settled = read_settled();
-    /* A command waits for the moment at which the two generations are equal. If they
-     * are, its event was lost, whatever the last service of TABLE read. */
-    const uint32_t expected = (ctrl->execution.waits != CTRL_IDLE) ? 0U : ctrl->settled;
+    const uint32_t settled = ctrl_read_settled();
+    /* A command or a reset waits for the moment at which the two generations are equal.
+     * If they are, its event was lost, whatever the last service of TABLE read. */
+    uint32_t expected = ctrl->settled;
+    if ((ctrl->execution.waits != CTRL_IDLE) || (reset_waits != 0U)) {
+        expected = 0;
+    }
     uint32_t changed = 0;
     if ((slot != ctrl->slot) || (number != ctrl->number)) {
         changed |= 1U << EVENT_CTRL;

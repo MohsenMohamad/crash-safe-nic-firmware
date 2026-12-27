@@ -7,5 +7,5 @@ target_compile_options(firmware PRIVATE
     -Wsign-conversion -Wundef -Wvla -Wmissing-prototypes -Wswitch-enum -Wcast-align
     -Wimplicit-fallthrough)
 target_link_libraries(firmware PRIVATE project_flags)
-# The stage of docs/plan.md that this firmware implements.
-set_target_properties(firmware PROPERTIES NIC_STAGE 2)
+# The stage of docs/plan.md that this firmware implements, and the part of the next one.
+set_target_properties(firmware PROPERTIES NIC_STAGE 2 NIC_PART 1)

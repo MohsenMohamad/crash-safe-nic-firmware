@@ -75,7 +75,7 @@ void firmware_start(void) {
 static void sweep(void) {
     uint32_t changed = health_changed_events();
     changed |= dev_changed_events(&state.dev);
-    changed |= ctrl_changed_events(&state.ctrl);
+    changed |= ctrl_changed_events(&state.ctrl, state.dev.reset_waits);
     changed |= mgmt_changed_events(&state.mgmt);
     const uint32_t changed_queues = queue_changed(&state.queue);
 
@@ -89,6 +89,39 @@ static void sweep(void) {
         lost |= 1U << EVENT_QUEUE;
     }
     pending_raise(&state.pending, lost);
+}
+
+/* The end of every pass that reconciles queues. `host` is its HOST_STATE. */
+static void continue_reset(uint32_t host, uint32_t now) {
+    if (dev_is_reset_requested(host)) {
+        /* What it reads belongs to no service of TABLE. */
+        (void)dev_continue_reset(&state.dev, &state.queue, ctrl_read_settled(), &state.trace, now);
+    }
+}
+
+static void serve_host(uint32_t now) {
+    const uint32_t host = dev_serve_host(&state.dev);
+    const struct queue_permit permit = dev_read_permit(host);
+    queue_reconcile_all(&state.queue, &permit, &state.trace, now);
+    continue_reset(host, now);
+}
+
+static void serve_queue(bool software_pending, uint32_t now) {
+    const uint32_t selected = queue_clear(&state.queue, software_pending);
+    const uint32_t host = dev_read_host();
+    const struct queue_permit permit = dev_read_permit(host);
+    queue_serve(&state.queue, selected, &permit, &state.trace, now);
+    continue_reset(host, now);
+}
+
+/* A waiting command goes first. The reset takes over the level that the command read, so
+ * that it never gets past a command that found the old generation still in use. */
+static void serve_table(uint32_t now) {
+    ctrl_serve_table(&state.ctrl, &state.sizes, &state.trace, now);
+    if (state.dev.reset_waits != 0U) {
+        state.ctrl.settled =
+            dev_continue_reset(&state.dev, &state.queue, state.ctrl.settled, &state.trace, now);
+    }
 }
 
 static void serve_timer(uint32_t now) {
@@ -124,16 +157,16 @@ static void serve(uint32_t event, uint32_t now) {
             health_serve_fatal(&state.pending);
             break;
         case EVENT_HOST:
-            dev_serve_host(&state.dev);
+            serve_host(now);
             break;
         case EVENT_QUEUE:
-            queue_serve(&state.queue, software_pending);
+            serve_queue(software_pending, now);
             break;
         case EVENT_CTRL:
             ctrl_serve_command(&state.ctrl, &state.sizes, &state.trace, now);
             break;
         case EVENT_TABLE:
-            ctrl_serve_table(&state.ctrl, &state.sizes, &state.trace, now);
+            serve_table(now);
             break;
         case EVENT_TIMER:
             serve_timer(now);
