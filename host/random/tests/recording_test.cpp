@@ -3,15 +3,19 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <source_location>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "interface/observation.hpp"
 
@@ -48,6 +52,28 @@ Observation entry(std::uint64_t number, Observed kind, std::uint32_t address = 0
             .kind = kind};
 }
 
+/// The name of a kind in its declaration, or nothing for a number that is no kind. GCC and
+/// Clang write a kind as `nic::Observed::read` into the name of this function, and any other
+/// number as `(nic::Observed)200`.
+template <Observed kKind>
+constexpr std::string_view declared_name() {
+    constexpr std::string_view kBefore = "kKind = nic::Observed::";
+    std::string_view text = std::source_location::current().function_name();
+    const std::size_t place = text.find(kBefore);
+    if (place == std::string_view::npos) {
+        return {};
+    }
+    text.remove_prefix(place + kBefore.size());
+    return text.substr(0, text.find_first_of(";]"));
+}
+static_assert(declared_name<Observed::cpu_start>() == "cpu_start");
+static_assert(declared_name<Observed{255}>().empty());
+
+/// One for each number that fits the type, so a new kind is here without a change.
+constexpr auto kDeclaredNames = []<std::size_t... kNumbers>(std::index_sequence<kNumbers...>) {
+    return std::array{declared_name<Observed{kNumbers}>()...};
+}(std::make_index_sequence<256>{});
+
 /// The example record of docs/spec/firmware.md is the first one of the trace.
 TEST_F(RecordingTest, WritesEachEntryAndTheRetainedRamAtOnce) {
     Recording recording{directory()};
@@ -75,6 +101,24 @@ TEST_F(RecordingTest, WritesEachEntryAndTheRetainedRamAtOnce) {
     retained.replace(0x1000, 8, "\xa8\x61\x00\x00\x03\x01\x01\x00"sv);
     EXPECT_EQ(read(directory() / kRetainedFile), retained);
     EXPECT_NO_THROW(recording.finish());
+}
+
+/// `nict trace` refuses a file with a kind that it does not know.
+TEST_F(RecordingTest, NamesEveryKind) {
+    Recording recording{directory()};
+    std::string expected;
+    std::uint64_t number = 0;
+    for (std::size_t kind = 0; kind < kDeclaredNames.size(); ++kind) {
+        if (kDeclaredNames.at(kind).empty()) {
+            continue;
+        }
+        recording.observe(entry(number, static_cast<Observed>(kind)));
+        expected += std::format(
+            "{{\"number\":{},\"time_ns\":{},\"kind\":\"{}\",\"address\":0,\"value\":0}}\n", number,
+            number * 100, kDeclaredNames.at(kind));
+        ++number;
+    }
+    EXPECT_EQ(read(directory() / kRegistersFile), expected);
 }
 
 TEST_F(RecordingTest, TakesThePlaceOfAnOlderOne) {
