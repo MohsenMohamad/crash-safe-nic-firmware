@@ -38,8 +38,9 @@ class Hardware {
     /// Applies what is due now, except arrivals: they come after an access or a pass
     /// at this time.
     void settle();
-    /// Lets the frames that are due now arrive.
-    void start_frames();
+    /// Lets the next frame that is due now arrive, with everything that this ends at once.
+    /// False if there is none.
+    bool start_next_frame();
 
     /// One access of the CPU, in the order that Scheduler documents. False if a
     /// CPU restart came before it, so that it did not happen.

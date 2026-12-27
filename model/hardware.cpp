@@ -152,7 +152,8 @@ void Hardware::advance_to(std::uint64_t time_ns) {
     for (std::uint64_t due = next_due_ns(); due < time_ns; due = next_due_ns()) {
         state_.now_ns = due;
         settle();
-        start_frames();
+        while (start_next_frame()) {
+        }
     }
     state_.now_ns = time_ns;
 }
@@ -512,26 +513,28 @@ void Hardware::finish_command(std::uint32_t value) {
 
 // --- Received frames
 
-void Hardware::start_frames() {
-    while (!state_.arrivals.empty() && state_.arrivals.begin()->first.time_ns <= state_.now_ns) {
-        auto frame = state_.arrivals.extract(state_.arrivals.begin());
-        const std::uint64_t number = frame.key().frame;
-        // RXC-02: this moment decides everything about the frame.
-        const std::uint32_t result =
-            classify(frame.mapped().bytes, state_.banks.at(state_.active_bank), fixed_.sizes,
-                     {.link_up = state_.link_state == kLinkUp,
-                      .vlan_negotiated = (state_.features_negotiated[0] & kCtrlVlan) != 0});
-        state_.classifications.emplace(
-            Due{.time_ns = state_.now_ns + frame.mapped().classify_ns, .frame = number},
-            Classification{.bank = state_.active_bank,
-                           .result = result,
-                           .bytes = std::move(frame.mapped().bytes)});
-        ++state_.holders.at(state_.active_bank);
-        count(Counter::rx_received);
-        record(Observed::classify_begin, static_cast<std::uint32_t>(number), state_.tbl_gen);
-        // BEH-01: an end at this time comes before the next arrival.
-        complete();
+bool Hardware::start_next_frame() {
+    if (state_.arrivals.empty() || state_.arrivals.begin()->first.time_ns > state_.now_ns) {
+        return false;
     }
+    auto frame = state_.arrivals.extract(state_.arrivals.begin());
+    const std::uint64_t number = frame.key().frame;
+    // RXC-02: this moment decides everything about the frame.
+    const std::uint32_t result =
+        classify(frame.mapped().bytes, state_.banks.at(state_.active_bank), fixed_.sizes,
+                 {.link_up = state_.link_state == kLinkUp,
+                  .vlan_negotiated = (state_.features_negotiated[0] & kCtrlVlan) != 0});
+    state_.classifications.emplace(
+        Due{.time_ns = state_.now_ns + frame.mapped().classify_ns, .frame = number},
+        Classification{.bank = state_.active_bank,
+                       .result = result,
+                       .bytes = std::move(frame.mapped().bytes)});
+    ++state_.holders.at(state_.active_bank);
+    count(Counter::rx_received);
+    record(Observed::classify_begin, static_cast<std::uint32_t>(number), state_.tbl_gen);
+    // BEH-01: an end at this time comes before the next arrival.
+    complete();
+    return true;
 }
 
 void Hardware::end_classifications() {
