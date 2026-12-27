@@ -229,7 +229,7 @@ that this pass has released counts already. Both of its steps belong to one pass
 nothing holds an old generation. Otherwise the TABLE event or the sweep continues it.
 *Once per request* ends with RESET_DONE, which is followed by trace record 6.
 
-- **HRS-01** RESET_DONE is written only after steps 1 to 3 in this order. A pending command can therefore not commit after the defaults.
+- **HRS-01** RESET_DONE is written only after steps 1 to 3 in this order. A pending command can therefore not commit after the defaults: a command is in the slot only while the control queue is in RUN, STOPPING or ERROR, and step 1 empties the slot.
 - **HRS-02** The result is the same when the procedure restarts from any intermediate point.
 
 ## Control command execution

@@ -108,7 +108,8 @@ class Stimulus {
     virtual void set_driver_ok(std::uint64_t negotiated_features) = 0;
     virtual void request_reset() = 0;
     /// Fills the control command slot, which must be empty: class, command, data.
-    /// At least 2 bytes, because the queue rejects a shorter chain (RNG-16).
+    /// At least 2 bytes, because the queue rejects a shorter chain (RNG-16). A test keeps
+    /// such a command and a requested reset apart: no abort would empty the slot.
     virtual void post_command(std::span<const std::uint8_t> bytes) = 0;
     /// Fills the mailbox request slot, which must be empty. 20 to 256 bytes.
     virtual void post_request(std::span<const std::uint8_t> bytes) = 0;

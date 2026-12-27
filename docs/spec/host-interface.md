@@ -78,7 +78,11 @@ fetched before it are finished and returned.
 
 The device checks RNG-10, then the head, then each descriptor in chain order.
 The first bad descriptor decides, with its lowest cause code. RNG-16 is checked
-last. A zero-length descriptor is legal, its address is not checked, and it
+last. With NEXT set, a bad `next` is a fault of the descriptor that holds it: with a bad
+buffer in the same descriptor the cause is 2. RNG-12 is a fault of the descriptor after
+the last allowed one, so a fault in that last one decides before it.
+
+A zero-length descriptor is legal, its address is not checked, and it
 counts toward the chain limit (D). Validation happens at each fetch, so an RX
 ring is checked only when a frame selects it.
 

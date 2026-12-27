@@ -93,7 +93,7 @@ EVENTS = {
 _PLACES = {
     name.removeprefix("REG_"): value
     for name, value in CONSTANTS.items()
-    if name.startswith("REG_") and not name.startswith("REG_QUEUE_")
+    if name.startswith("REG_") and not name.startswith(("REG_QUEUE_", "REG_COUNTER_"))
 }
 QUEUE_REGISTERS = {value: name for name, value in _PLACES.items() if name.startswith("Q_")}
 GLOBAL_REGISTERS = {value: name for name, value in _PLACES.items() if not name.startswith("Q_")}

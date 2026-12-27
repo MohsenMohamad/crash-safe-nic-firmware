@@ -5,7 +5,7 @@ rules](README.md) first. The frozen expectations of a part are merged before you
 
 ## Scope
 
-- [What exists in stage 3](../plan.md#what-exists-in-stage-3), for both profiles. Anything of a later part or stage stays a recorded fault.
+- [What exists in stage 3](../plan.md#what-exists-in-stage-3), for both profiles. Anything of a later part or stage stays a recorded fault. In part 1 this includes a STOP or ABORT in RUN or ERROR. Every illegal command is refused, as QUE-02 says.
 - Part 1: RNG-01 to 06, RNG-10 to 16, DEV-07 to 12, QUE-01 to 03, 05 and 06, BEH-01 to 06, RST-02, VHU-01 to 07, 09 and 10, the START command.
 - Part 2: the other queue commands and states, QUE-04, 07, 08 and 09, SYS-05 and 06, HIF-04, COA-05 as far as every chain is notified at once.
 - Part 3: COA-01 to 05, TBL-02, `save` and `restore`, the packet capture.
@@ -16,9 +16,9 @@ rules](README.md) first. The frozen expectations of a part are merged before you
 | Part | Pull request | Content |
 | ---: | --- | --- |
 | 1 | a | Guest memory, rings and their validation in the device model, with `set_memory`, `set_ring`, `ring_doorbell`, `next_fetch` and `peek`. The device model uses the ring code of `adapter/`, so there is one copy of it. What its headers declare today keeps its name and meaning, because tests use it |
-| 1 | b | DMA operations, return of a chain, delivery of received frames, limiter, wire, counters, START, RESET_DONE, `DmaTiming`, `Wire`, `finish_dma` |
+| 1 | b | DMA operations, return of a chain, delivery of received frames, limiter, wire, counters, START, RESET_DONE, illegal queue commands with `refused` and the race that explains them, `DmaTiming`, `Wire`, `finish_dma` |
 | 1 | c | `make_guest_clock`, `next_due_ns` and the process `adapter/nic_device` |
-| 2 | a | STOP, ABORT, FORCE, RESUME, RELEASE, the refused commands with their explanation |
+| 2 | a | STOP, ABORT, FORCE, RESUME, RELEASE |
 | 3 | a | Coalescing with `expire_coalescing` |
 | 3 | b | `save`, `restore` and `make_capture` with the option `--capture` |
 

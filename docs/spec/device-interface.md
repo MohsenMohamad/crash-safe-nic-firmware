@@ -292,7 +292,9 @@ and the window of an empty slot can be read and have no defined value.
 
 ## Counters
 
-Read-only, modulo 2^32, at `0x500 + 4·k`.
+| Offset | Name | Access | Meaning |
+| --- | --- | --- | --- |
+| `0x500` | COUNTER_BASE | R | Counter 0. Counter `k` is at `0x500 + 4·k`. All count modulo 2^32 |
 
 | k | Counter | k | Counter |
 | ---: | --- | ---: | --- |
