@@ -27,21 +27,27 @@ class GuestRam {
     static constexpr std::size_t SIZE = 0x40000;
 
     explicit GuestRam(std::uint64_t base = BASE, std::size_t size = SIZE)
-        : base_{base}, bytes_(size) {}
+        : base_{base}, own_(size), bytes_{own_} {}
+    /// Memory of someone else, who keeps it.
+    GuestRam(std::uint64_t base, std::span<std::byte> bytes) : base_{base}, bytes_{bytes} {}
+    GuestRam(const GuestRam&) = delete;
+    GuestRam& operator=(const GuestRam&) = delete;
+    GuestRam(GuestRam&&) = delete;
+    GuestRam& operator=(GuestRam&&) = delete;
+    ~GuestRam() = default;
 
     [[nodiscard]] GuestRegion region() { return {.address = base_, .bytes = bytes_}; }
     [[nodiscard]] std::span<std::byte> at(std::uint64_t address, std::size_t size) {
-        return std::span{bytes_}.subspan(address - base_, size);
+        return bytes_.subspan(address - base_, size);
     }
     template <typename T>
     void store(std::uint64_t address, const T& value) {
-        std::ranges::copy(std::as_bytes(std::span{&value, 1}), at(address, sizeof(T)).begin());
+        std::memcpy(at(address, sizeof(T)).data(), &value, sizeof(T));
     }
     template <typename T>
     [[nodiscard]] T load(std::uint64_t address) {
         T value{};
-        std::ranges::copy(at(address, sizeof(T)),
-                          std::as_writable_bytes(std::span{&value, 1}).begin());
+        std::memcpy(&value, at(address, sizeof(T)).data(), sizeof(T));
         return value;
     }
     [[nodiscard]] std::vector<std::uint8_t> read(std::uint64_t address, std::size_t size) {
@@ -55,7 +61,8 @@ class GuestRam {
 
   private:
     std::uint64_t base_;
-    std::vector<std::byte> bytes_;
+    std::vector<std::byte> own_;
+    std::span<std::byte> bytes_;
 };
 
 /// The driver side of one ring.

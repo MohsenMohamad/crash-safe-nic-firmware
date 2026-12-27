@@ -39,6 +39,11 @@ class NativeMachine final : public Stimulated<Machine> {
         }
     }
 
+    [[nodiscard]] std::uint64_t next_due_ns() const override {
+        const bool pass_due = hardware().cpu() != Cpu::waiting || hardware().event_pending();
+        return pass_due ? now_ns() : hardware().next_due_ns();
+    }
+
     [[nodiscard]] native_answer access(Access access) noexcept {
         const bool happened = hardware().access(access, *scheduler_, *this);
         return {.value = happened ? access.value : 0,
