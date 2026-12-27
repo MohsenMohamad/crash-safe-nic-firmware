@@ -12,7 +12,7 @@ from nict.results import InfrastructureError, State, exit_code
 
 PARTS = ["tidy-1", "tidy-2", "tidy-3"]
 # Enough names for each part to get one of both languages.
-SOURCES = [f"file{number}.{kind}" for number in range(6) for kind in ("c", "cpp")]
+SOURCES = [f"source{number}.{kind}" for number in range(6) for kind in ("c", "cpp")]
 CLEAN = "return value;"
 # A body without braces.
 FAULT = "if (value > 0) return 1; return 0;"

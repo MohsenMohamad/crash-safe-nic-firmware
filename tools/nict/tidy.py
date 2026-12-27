@@ -19,6 +19,9 @@ from nict.results import InfrastructureError, Result, State
 PRESET = "tidy"
 BUILD = Path("build") / PRESET
 PART = re.compile(r"tidy-\d+")
+# Any number deals the files. With this one, six parts took about equally long when all
+# files were timed on 2026-12-27. Another number deals every file again.
+DEAL = {"tidy": 522}
 # Without the first two, a removed NOLINT comment is not noticed.
 CTCACHE = {
     "CTCACHE_KEEP_COMMENTS": "1",
@@ -40,7 +43,13 @@ def compiled_objects(build: Path) -> list[str]:
 def part_of(name: str, parts: Sequence[str]) -> str:
     """The one part that checks this object. It depends on the names alone, so a new
     file moves no other one, and a new part takes files but moves none between others."""
-    return max(parts, key=lambda part: hashlib.sha256(f"{part} {name}".encode()).digest())
+
+    def rank(part: str) -> bytes:
+        deal = DEAL.get(part.rpartition("-")[0])
+        key = f"{part} {name}" if deal is None else f"{deal} {part} {name}"
+        return hashlib.sha256(key.encode()).digest()
+
+    return max(parts, key=rank)
 
 
 def share(objects: Sequence[str], part: str, jobs: Sequence[str]) -> list[str]:
