@@ -6,7 +6,9 @@ include(GoogleTest)
 add_library(rehearsal STATIC card.cpp engine.cpp machine.cpp program.cpp)
 target_link_libraries(rehearsal PUBLIC checks)
 
-add_executable(rehearsal_tests ../directed/traffic.cpp coverage_test.cpp freedom_test.cpp play.cpp)
+add_executable(rehearsal_tests
+    ../directed/rings.cpp ../directed/traffic.cpp coverage_test.cpp freedom_test.cpp play.cpp
+    ring_freedom_test.cpp ring_play.cpp ring_sample_test.cpp)
 target_link_libraries(rehearsal_tests PRIVATE rehearsal GTest::gtest_main)
 gtest_discover_tests(rehearsal_tests)
 
