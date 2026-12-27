@@ -344,6 +344,29 @@ A full trace writes the next record over the oldest one. If the CPU stops in bet
 oldest record is a mixture. Its time then usually shows it, and the record is *in doubt*.
 Only the device record can tell for certain.
 
+## Record of the device process
+
+`adapter/nic_device` writes one JSON object for each line, with the events of
+`adapter/fixed_device` and their fields. These differ or are new:
+
+| Event | When | Fields |
+| --- | --- | --- |
+| `control` | A status byte has become visible to the guest | Those of `fixed_device`, then `status`, the byte |
+| `clock_cut` | The guest clock was [cut](spec/behavior.md#time-and-order) | `ns` |
+| `queue` | At SIGTERM, one line for each virtqueue in ascending order, after all other lines | `queue`, `fetched`, `returned`, `discarded` |
+
+```text
+{"event":"control","class":1,"command":1,"length":6,"data":"525400123456","status":0}
+{"event":"queue","queue":0,"fetched":104,"returned":104,"discarded":0}
+```
+
+The three numbers count chains since the start of the process, over every connection and
+reset, and do not wrap. A chain is *fetched* in step 4 of its [life](spec/device-interface.md#chains-and-dma).
+It is *returned* when its used index is visible, and *discarded* as QUE-09 says. The process
+does not wait for chains at SIGTERM, so a chain in flight is missing in both. Without one,
+`fetched` = `returned` + `discarded`. A chain that is fetched again after a stop counts
+again.
+
 ## Packet capture
 
 `--capture <file>` makes `adapter/nic_device` and `random_host replay` write every frame at
