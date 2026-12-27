@@ -82,6 +82,8 @@ class Model {
     const Execution& post(Bytes command, std::uint64_t features);
     /// The status is visible to the host.
     void complete();
+    /// RESET_DONE. A pending command is dropped, and the address stays (RST-03, RST-04).
+    void reset();
 
     [[nodiscard]] const std::optional<Execution>& pending() const { return pending_; }
     [[nodiscard]] const Settings& settings() const { return settings_; }

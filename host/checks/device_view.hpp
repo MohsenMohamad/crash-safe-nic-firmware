@@ -10,6 +10,7 @@
 #include "host/checks/spec.hpp"
 #include "host/reference/settings.hpp"
 #include "interface/observation.hpp"
+#include "interface/registers.h"
 #include "interface/testbench.hpp"
 
 namespace nic::checks {
@@ -18,9 +19,11 @@ namespace nic::checks {
 /// docs/spec/device-interface.md.
 class DeviceView {
   public:
-    /// The settings, the command slot and frames belong to stage 2. Before it a write
-    /// to them only makes the level unknown.
-    DeviceView(Profile profile, const PowerOn& options, std::uint32_t stage = 1);
+    /// The settings, the command slot and frames belong to stage 2, and `part` 1 of stage 3
+    /// adds the queues and the end of a reset. Before that a write to them only makes the
+    /// level unknown.
+    DeviceView(Profile profile, const PowerOn& options, std::uint32_t stage = 1,
+               std::uint32_t part = 0);
 
     void apply(const Observation& entry);
 
@@ -61,6 +64,23 @@ class DeviceView {
     /// The event bits that the hardware sets because this write changes a level.
     [[nodiscard]] std::uint32_t events_caused_by(const Observation& entry) const;
 
+    // From part 1 of stage 3 on.
+    [[nodiscard]] std::uint32_t part() const { return part_; }
+    [[nodiscard]] std::uint32_t queue_state(std::uint32_t queue) const {
+        return now(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_STATE);
+    }
+    [[nodiscard]] bool host_enabled(std::uint32_t queue) const {
+        return (now(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_HOST) & 1U) != 0;
+    }
+    [[nodiscard]] bool driver_ok() const { return now(REG_HOST_STATE) == spec::kDriverOk; }
+    [[nodiscard]] bool reset_requested() const {
+        return (now(REG_HOST_STATE) & spec::kResetRequest) != 0;
+    }
+    /// The queue that this write of START takes to RUN.
+    [[nodiscard]] std::optional<std::uint32_t> queue_started_by(const Observation& entry) const;
+    /// A RESET_DONE that the hardware takes (QUE-05).
+    [[nodiscard]] bool completes_reset(const Observation& entry) const;
+
   private:
     /// A register that the checks follow. It has no value while only a read can tell.
     struct Cell {
@@ -75,6 +95,7 @@ class DeviceView {
     void write(const Observation& entry);
     void write_register(std::uint32_t offset, const Observation& entry);
     void write_stage_2(std::uint32_t offset, const Observation& entry);
+    void write_queue(const Observation& entry);
     void arm(std::uint64_t time_ns);
     /// The value of a register that is always known from stage 2 on.
     [[nodiscard]] std::uint32_t now(std::uint32_t offset) const;
@@ -84,6 +105,7 @@ class DeviceView {
     std::uint32_t first_time_us_;
     reference::Limits limits_;
     std::uint32_t stage_;
+    std::uint32_t part_;
     bool identity_matches_;
     std::vector<Cell> registers_;
     std::vector<Cell> retained_;

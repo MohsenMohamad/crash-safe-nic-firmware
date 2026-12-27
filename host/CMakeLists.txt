@@ -10,7 +10,7 @@ add_library(checks STATIC
     checks/bank.cpp checks/check.cpp checks/class_check.cpp checks/command_check.cpp
     checks/command_view.cpp checks/coverage.cpp checks/device_view.cpp checks/host_check.cpp checks/host_view.cpp
     checks/journal.cpp checks/judged.cpp checks/limits.cpp checks/loop_check.cpp checks/pass_view.cpp
-    checks/record_check.cpp checks/register_check.cpp checks/restart_check.cpp
+    checks/record_check.cpp checks/register_check.cpp checks/restart_check.cpp checks/ring_view.cpp
     checks/settings_view.cpp checks/suite.cpp checks/sweep.cpp checks/time_check.cpp
     checks/trace_check.cpp checks/wait_meter.cpp)
 target_include_directories(checks PUBLIC ${CMAKE_SOURCE_DIR})

@@ -61,7 +61,9 @@ constexpr std::uint32_t kCommit = 2;
 constexpr std::uint32_t kDefaults = 3;
 
 // ERR_STICKY
+constexpr std::uint32_t kCommandMisuse = 1U << 0U;
 constexpr std::uint32_t kTransactionMisuse = 1U << 1U;
+constexpr std::uint32_t kResetMisuse = 1U << 2U;
 constexpr std::uint32_t kCompletionMisuse = 1U << 3U;
 
 bool in_settings(std::uint32_t address) {
@@ -70,11 +72,13 @@ bool in_settings(std::uint32_t address) {
 
 }  // namespace
 
-DeviceView::DeviceView(Profile profile, const PowerOn& options, std::uint32_t stage)
+DeviceView::DeviceView(Profile profile, const PowerOn& options, std::uint32_t stage,
+                       std::uint32_t part)
     : numbers_{spec::numbers(profile)},
       first_time_us_{options.time_us},
       limits_{bank_limits(shown_capabilities(numbers_, options))},
       stage_{stage},
+      part_{part},
       identity_matches_{matches(options, shown_capabilities(numbers_, options))},
       registers_(kRegisterBytes / kWord),
       retained_(RETAINED_SIZE / kWord, Cell{.followed = true, .value = {}}),
@@ -95,6 +99,11 @@ DeviceView::DeviceView(Profile profile, const PowerOn& options, std::uint32_t st
     for (std::uint32_t queue = 0; queue < numbers_.queues(); ++queue) {
         set(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_STATE, 0);
         set(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_HOST, 0);
+        if (part >= 1) {
+            set(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_ERR, 0);
+            set(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_RATE, 0);
+            set(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_BURST, spec::kStartBurst);
+        }
     }
 }
 
@@ -180,6 +189,12 @@ void DeviceView::apply(const Observation& entry) {
             held_[entry.address] = entry.value;
             break;
         case Observed::classify_end:
+            // From part 1 on a frame that has a queue holds it until its chain has ended.
+            if (part_ == 0 || entry.value >= DROP_BASE) {
+                held_.erase(entry.address);
+            }
+            break;
+        case Observed::frame_end:
             held_.erase(entry.address);
             break;
         default:
@@ -264,9 +279,12 @@ void DeviceView::write_register(std::uint32_t offset, const Observation& entry) 
             set(REG_MB_STATE, std::nullopt);
             break;
         case REG_RESET_DONE:
-            set(REG_HOST_STATE, std::nullopt);
+            set(REG_HOST_STATE, part_ >= 1 ? std::optional{0U} : std::nullopt);
             break;
         default:
+            if (part_ >= 1) {
+                write_queue(entry);
+            }
             break;
     }
 }
@@ -298,6 +316,43 @@ void DeviceView::write_stage_2(std::uint32_t offset, const Observation& entry) {
     }
 }
 
+void DeviceView::write_queue(const Observation& entry) {
+    const auto written = spec::queue_register(entry.address, numbers_.queues());
+    if (!written) {
+        return;
+    }
+    const std::uint32_t base = REG_QUEUE_BASE + (written->queue * REG_QUEUE_STRIDE);
+    if (queue_started_by(entry)) {
+        set(base + REG_Q_STATE, spec::kRun);
+        set(base + REG_Q_ERR, 0);
+    } else if (written->offset == REG_Q_RATE || written->offset == REG_Q_BURST) {
+        set(base + written->offset, entry.value);
+    }
+}
+
+std::optional<std::uint32_t> DeviceView::queue_started_by(const Observation& entry) const {
+    const auto written = spec::queue_register(entry.address, numbers_.queues());
+    if (part_ == 0 || entry.kind != Observed::write || !written || written->offset != REG_Q_CMD ||
+        entry.value != spec::kStartQueue || queue_state(written->queue) != spec::kDisabled ||
+        !host_enabled(written->queue) || !driver_ok()) {
+        return std::nullopt;
+    }
+    return written->queue;
+}
+
+bool DeviceView::completes_reset(const Observation& entry) const {
+    if (part_ == 0 || entry.kind != Observed::write || entry.address != spec::reg(REG_RESET_DONE) ||
+        entry.value != 1 || !reset_requested()) {
+        return false;
+    }
+    for (std::uint32_t queue = 0; queue < numbers_.queues(); ++queue) {
+        if (queue_state(queue) != spec::kDisabled) {
+            return false;
+        }
+    }
+    return true;
+}
+
 std::uint32_t DeviceView::now(std::uint32_t offset) const {
     return registers_[offset / kWord].value.value_or(0);
 }
@@ -327,6 +382,13 @@ std::uint32_t DeviceView::misuse_of(const Observation& entry) const {
     if (entry.address == spec::reg(REG_CC_DONE)) {
         return completes_command(entry) ? 0 : kCompletionMisuse;
     }
+    if (part_ >= 1 && entry.address == spec::reg(REG_RESET_DONE)) {
+        return completes_reset(entry) ? 0 : kResetMisuse;
+    }
+    if (const auto written = spec::queue_register(entry.address, numbers_.queues());
+        part_ >= 1 && written && written->offset == REG_Q_CMD) {
+        return queue_started_by(entry) ? 0 : kCommandMisuse;
+    }
     bool refused = in_settings(entry.address) && settings_.listed(entry.address - SETTINGS_BASE) &&
                    !settings_.open();
     if (entry.address == spec::reg(REG_TBL_CTL)) {
@@ -348,6 +410,9 @@ std::uint32_t DeviceView::events_caused_by(const Observation& entry) const {
     }
     if (completes_command(entry)) {
         return spec::bit(EVENT_CTRL);
+    }
+    if (completes_reset(entry)) {
+        return spec::bit(EVENT_HOST);
     }
     if (commits(entry)) {
         const std::uint32_t next = generation() + 1;

@@ -166,6 +166,10 @@ SweepResult PassView::sweep(const DeviceView& device) const {
     if (command_waits_) {
         expected.table_idle = 0;
     }
+    if (device.part() >= 1 && device.reset_requested()) {
+        // The reset step may wait for the table, or not have come to it.
+        expected.table_idle.reset();
+    }
     return judge_sweep(after_clear(), expected, device.numbers().queues());
 }
 

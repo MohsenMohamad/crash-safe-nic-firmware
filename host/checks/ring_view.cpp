@@ -1,0 +1,738 @@
+#include "host/checks/ring_view.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "host/checks/device_view.hpp"
+#include "host/checks/host_view.hpp"
+#include "host/checks/spec.hpp"
+#include "host/reference/ring.hpp"
+#include "interface/observation.hpp"
+#include "interface/registers.h"
+#include "interface/testbench.hpp"
+
+namespace nic::checks {
+namespace {
+
+using reference::Counter;
+using reference::Direction;
+using reference::End;
+
+/// DEV-07
+constexpr std::size_t kTransmitPlaces = 8;
+constexpr std::size_t kSmallTransmitPlaces = 2;
+constexpr std::size_t kControlPlaces = 1;
+
+std::uint64_t after(std::uint64_t begin_ns, std::uint64_t latency_ns) {
+    return latency_ns == DmaTiming::STUCK ? latency_ns : begin_ns + latency_ns;
+}
+
+std::uint32_t age_us(const RingView::Queue& queue, std::uint64_t time_ns) {
+    std::uint64_t oldest = time_ns;
+    for (const RingView::Chain& chain : queue.chains) {
+        for (const auto& operation : chain.operations) {
+            if (operation && !operation->end_ns) {
+                oldest = std::min(oldest, operation->begin_ns);
+            }
+        }
+    }
+    return static_cast<std::uint32_t>((time_ns - oldest) / spec::kNsPerUs);
+}
+
+/// Counts the frame that has found no chain.
+Counter counter_of(RingView::Finding finding) {
+    switch (finding) {
+        case RingView::Finding::no_buffer:
+            return Counter::rx_no_buffer;
+        case RingView::Finding::ring_error:
+            return Counter::rx_ring_error;
+        default:
+            return Counter::rx_queue;
+    }
+}
+
+}  // namespace
+
+std::uint64_t RingView::Chain::frame_bytes() const {
+    if (frame) {
+        return frame->bytes.size();
+    }
+    return end == End::completed ? 0 : reference::transmit_length(content);
+}
+
+std::uint32_t RingView::Chain::outcome() const {
+    return end == End::delivered ? queue : DROP_BASE + std::to_underlying(Counter::rx_buffer_size);
+}
+
+std::uint32_t RingView::Chain::used_length() const {
+    return end ? reference::used_length(*end, frame_bytes()) : 0;
+}
+
+RingView::RingView(const spec::Numbers& numbers, bool followed)
+    : numbers_{numbers},
+      followed_{followed},
+      memory_{std::make_shared<const reference::Memory>(std::vector<reference::Region>{})},
+      queues_(numbers.queues()),
+      counters_{numbers.queues()} {
+    for (std::uint32_t queue = 0; queue < numbers.queues(); ++queue) {
+        queues_[queue].direction = reference::direction_of(queue, numbers.pairs);
+    }
+}
+
+// What the test tells
+
+void RingView::set_memory(std::span<const GuestRegion> regions) {
+    std::vector<reference::Region> shown;
+    for (const GuestRegion& region : regions) {
+        shown.push_back({.address = region.address, .bytes = region.bytes});
+    }
+    memory_ = std::make_shared<const reference::Memory>(std::move(shown));
+}
+
+void RingView::ring_doorbell(std::uint32_t queue, const DeviceView& device) {
+    Queue& rung = queues_.at(queue);
+    if (rung.direction != Direction::receive && device.queue_state(queue) == spec::kRun) {
+        rung.announced = memory_->load16(rung.rings.available + 2);
+    }
+    ++changes_;
+}
+
+void RingView::latency(std::uint64_t chain, DmaStep step, std::uint64_t latency_ns) {
+    for (Queue& queue : queues_) {
+        for (Chain& open : queue.chains) {
+            if (auto& operation = open.operations.at(std::to_underlying(step));
+                open.number == chain && operation) {
+                operation->own_end_ns = after(operation->begin_ns, latency_ns);
+                return;
+            }
+        }
+    }
+    latencies_[{chain, step}] = latency_ns;
+}
+
+void RingView::finish_dma(std::uint64_t chain, DmaStep step) {
+    for (Queue& queue : queues_) {
+        for (Chain& open : queue.chains) {
+            if (auto& operation = open.operations.at(std::to_underlying(step));
+                open.number == chain && operation) {
+                operation->own_end_ns = now_ns_;
+            }
+        }
+    }
+}
+
+// What follows
+
+const RingView::Chain* RingView::chain(std::uint32_t queue, std::uint64_t number) const {
+    if (queue >= queues_.size()) {
+        return nullptr;
+    }
+    const auto& chains = queues_[queue].chains;
+    const auto found = std::ranges::find(chains, number, &Chain::number);
+    return found == chains.end() ? nullptr : &*found;
+}
+
+RingView::Chain* RingView::chain(std::uint32_t queue, std::uint64_t number) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): the object is not const here
+    return const_cast<Chain*>(std::as_const(*this).chain(queue, number));
+}
+
+reference::Look RingView::look(std::uint32_t queue) const {
+    const Queue& at = queues_.at(queue);
+    if (at.rings.size == 0) {
+        return {};
+    }
+    // The chains of frames that wait for their fetch at this moment come first.
+    const auto taken = std::ranges::count(at.frames, Finding::chain, &Frame::finding);
+    return look_at(*memory_, at.rings, at.direction, static_cast<std::uint16_t>(at.next + taken));
+}
+
+std::size_t RingView::places(std::uint32_t queue) const {
+    if (queues_.at(queue).direction == Direction::control) {
+        return kControlPlaces;
+    }
+    return numbers_.pairs == spec::numbers(Profile::small).pairs ? kSmallTransmitPlaces
+                                                                 : kTransmitPlaces;
+}
+
+bool RingView::fetches(std::uint32_t queue, const DeviceView& device) {
+    return device.queue_state(queue) == spec::kRun && !device.reset_requested();
+}
+
+bool RingView::must_look(std::uint32_t queue, const DeviceView& device) const {
+    const Queue& at = queues_.at(queue);
+    return at.direction != Direction::receive && fetches(queue, device) &&
+           at.chains.size() < places(queue) && at.announced && at.announced != at.next;
+}
+
+std::optional<std::uint64_t> RingView::passes_at(std::uint32_t queue,
+                                                 const reference::Chain& chain) const {
+    const Queue& at = queues_.at(queue);
+    if (at.direction != Direction::transmit || end_of_transmit(chain, true) == End::tx_length) {
+        return now_ns_;
+    }
+    return at.bucket.passes_at(now_ns_, transmit_length(chain));
+}
+
+bool RingView::held(std::uint32_t queue, const DeviceView& device) const {
+    if (!must_look(queue, device)) {
+        return false;
+    }
+    const auto found = look(queue);
+    return found.chain && passes_at(queue, *found.chain) != now_ns_;
+}
+
+std::optional<std::uint64_t> RingView::visible_ns(const Chain& chain, DmaStep step) const {
+    const auto& own = chain.operation(step);
+    if (!own) {
+        return std::nullopt;
+    }
+    if (step == DmaStep::data || step == DmaStep::status) {
+        return own->own_end_ns;
+    }
+    const Queue& queue = queues_.at(chain.queue);
+    std::uint64_t visible = queue.last_used_ns;
+    for (const Chain& each : queue.chains) {
+        for (const DmaStep part : {DmaStep::element, DmaStep::index}) {
+            const auto& operation = each.operation(part);
+            if (!operation || !operation->own_end_ns) {
+                return std::nullopt;
+            }
+            visible = std::max(visible, operation->end_ns.value_or(*operation->own_end_ns));
+            if (each.number == chain.number && part == step) {
+                return visible;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<RingView::Bytes> RingView::arriving_command() const {
+    const auto& chains = queues_.back().chains;
+    if (chains.empty()) {
+        return std::nullopt;
+    }
+    const auto& data = chains.front().operation(DmaStep::data);
+    if (!data || data->end_ns) {
+        return std::nullopt;
+    }
+    const reference::Chain& content = chains.front().content;
+    return gather(*chains.front().memory, content, 0, content.readable_bytes());
+}
+
+std::optional<RingView::Sending> RingView::sending(const DeviceView& device) const {
+    if (sending_) {
+        return sending_;
+    }
+    std::uint32_t ready = 0;
+    for (std::uint32_t queue = 0; queue < queues_.size(); ++queue) {
+        ready |= std::ranges::any_of(queues_[queue].chains, &Chain::ready) ? 1U << queue : 0U;
+    }
+    if (ready == 0) {
+        return std::nullopt;
+    }
+    const std::uint32_t queue = reference::next_on_the_wire(ready, last_served_);
+    const auto next = std::ranges::find_if(queues_[queue].chains, &Chain::ready);
+    const std::uint32_t rate =
+        device.value(spec::reg(REG_LINK_RATE), now_ns_).value_or(numbers_.link_rate_kbit);
+    return Sending{.queue = queue,
+                   .chain = next->number,
+                   .end_ns = now_ns_ + reference::wire_ns(next->frame_bytes(), rate)};
+}
+
+std::optional<std::uint32_t> RingView::value(std::uint32_t address, std::uint64_t time_ns,
+                                             const DeviceView& device) const {
+    if (!followed_) {
+        return std::nullopt;
+    }
+    if (const std::uint32_t first = spec::reg(spec::kCounters);
+        address >= first && address < first + (4 * reference::kCounters)) {
+        return counters_.value(static_cast<Counter>((address - first) / 4));
+    }
+    const auto queue = spec::queue_register(address, numbers_.queues());
+    return queue ? queue_value(*queue, time_ns, device) : std::nullopt;
+}
+
+std::optional<std::uint32_t> RingView::queue_value(const spec::QueueRegister& address,
+                                                   std::uint64_t time_ns,
+                                                   const DeviceView& device) const {
+    const Queue& queue = queues_.at(address.queue);
+    switch (address.offset) {
+        case REG_Q_INFLIGHT:
+            return static_cast<std::uint32_t>(queue.chains.size());
+        case REG_Q_BYTES:
+            return counters_.bytes(address.queue);
+        case REG_Q_AGE_US:
+            return age_us(queue, time_ns);
+        case REG_Q_THROTTLED: {
+            if (queue.direction != Direction::transmit) {
+                return std::nullopt;
+            }
+            if (queue.throttled || held(address.queue, device)) {
+                return 1;
+            }
+            // A chain without a doorbell may be seen already (DEV-11).
+            const bool open = fetches(address.queue, device) && !must_look(address.queue, device) &&
+                              look(address.queue).chain;
+            return open ? std::nullopt : std::optional{0U};
+        }
+        default:
+            return std::nullopt;
+    }
+}
+
+// The entries
+
+void RingView::settle(const DeviceView& device) {
+    sending_ = sending(device);
+    for (std::uint32_t queue = 0; queue < queues_.size(); ++queue) {
+        queues_[queue].throttled |=
+            queues_[queue].direction == Direction::transmit && held(queue, device);
+    }
+}
+
+void RingView::advance(std::uint64_t now_ns, const DeviceView& device) {
+    if (now_ns > now_ns_) {
+        settle(device);
+        now_ns_ = now_ns;
+    }
+}
+
+void RingView::apply(const Observation& entry, const DeviceView& device, const HostView& host) {
+    if (!followed_) {
+        return;
+    }
+    advance(entry.time_ns, device);
+    switch (entry.kind) {
+        case Observed::read:
+            settle(device);
+            break;
+        case Observed::write:
+            settle(device);
+            write(entry, device);
+            break;
+        case Observed::level:
+            settle(device);
+            level(entry);
+            break;
+        case Observed::classify_begin:
+            counters_.add(Counter::rx_received);
+            ++changes_;
+            break;
+        case Observed::classify_end:
+            select(entry, device, host);
+            break;
+        case Observed::available_index:
+            if (entry.address < queues_.size()) {
+                queues_[entry.address].seen = static_cast<std::uint16_t>(entry.value);
+            }
+            break;
+        case Observed::fetch:
+            fetch(entry, device);
+            break;
+        case Observed::dma_begin:
+            begin(entry);
+            break;
+        case Observed::dma_end:
+            end(entry, device);
+            break;
+        case Observed::guest_write:
+        case Observed::used_element:
+        case Observed::available_flags:
+        case Observed::notify:
+            report(entry);
+            break;
+        case Observed::used_index:
+            end_chain(entry);
+            break;
+        case Observed::frame_sent:
+            if (Chain* sent = chain(entry.address, entry.guest); sent != nullptr) {
+                sent->ready = false;
+                sent->left = true;
+                sent->worked = true;
+                choose_frames(entry.address, device);
+            }
+            last_served_ = entry.address;
+            sending_.reset();
+            break;
+        case Observed::frame_end:
+            end_frame(entry);
+            break;
+        default:
+            break;
+    }
+}
+
+void RingView::write(const Observation& entry, const DeviceView& device) {
+    ++changes_;
+    if (const auto started = device.queue_started_by(entry)) {
+        start(*started);
+        return;
+    }
+    if (device.completes_command(entry)) {
+        complete_command(entry);
+        return;
+    }
+    const auto written = spec::queue_register(entry.address, numbers_.queues());
+    if (!written) {
+        return;
+    }
+    Queue& queue = queues_[written->queue];
+    if (written->offset == REG_Q_RATE) {
+        queue.bucket.set_rate(entry.time_ns, entry.value);
+    } else if (written->offset == REG_Q_BURST) {
+        queue.bucket.set_depth(entry.time_ns, entry.value);
+    } else if (written->offset == REG_Q_THROTTLED && (entry.value & 1U) != 0) {
+        queue.throttled = false;
+    }
+}
+
+void RingView::level(const Observation& entry) {
+    ++changes_;
+    const auto told = spec::queue_register(entry.address, numbers_.queues());
+    if (!told) {
+        return;
+    }
+    auto& error = queues_[told->queue].told_error;
+    if (told->offset == REG_Q_ERR) {
+        error = {entry.time_ns, entry.value};
+    } else if (told->offset == REG_Q_STATE && (!error || error->first != entry.time_ns)) {
+        error = {entry.time_ns, 0};
+    }
+}
+
+void RingView::start(std::uint32_t queue) {
+    Queue& started = queues_[queue];
+    const RingSetup setup = started.setup.value_or(RingSetup{});
+    started.rings = {.descriptors = setup.descriptors,
+                     .available = setup.available,
+                     .used = setup.used,
+                     .size = setup.size};
+    started.next = setup.base;
+    started.used = memory_->load16(setup.used + 2);
+    started.seen.reset();
+    started.announced.reset();
+    if (started.direction != Direction::receive) {
+        started.announced = memory_->load16(setup.available + 2);
+    }
+    started.chains.clear();
+    started.frames.clear();
+    started.bucket.fill(now_ns_);
+    started.throttled = false;
+    started.found_error.reset();
+    started.told_error.reset();
+    remember_used_ring(queue);
+}
+
+void RingView::remember_used_ring(std::uint32_t queue) {
+    // A ring in an old memory table is of interest as long as a chain writes to it.
+    std::erase_if(used_rings_, [&](const UsedRing& ring) {
+        return ring.queue == queue &&
+               std::ranges::none_of(queues_[queue].chains,
+                                    [&](const Chain& open) { return open.memory == ring.memory; });
+    });
+    if (std::ranges::any_of(used_rings_, [&](const UsedRing& ring) {
+            return ring.queue == queue && ring.memory == memory_;
+        })) {
+        return;
+    }
+    const reference::Rings& rings = queues_[queue].rings;
+    UsedRing ring{.queue = queue, .memory = memory_, .address = rings.used, .bytes = {}};
+    if (const auto bytes = memory_->find(rings.used, rings.used_bytes())) {
+        ring.bytes.resize(bytes->size());
+        std::ranges::copy(*bytes, std::as_writable_bytes(std::span{ring.bytes}).begin());
+    }
+    used_rings_.push_back(std::move(ring));
+}
+
+/// The end of a classification that names a queue pair.
+void RingView::select(const Observation& entry, const DeviceView& device, const HostView& host) {
+    ++changes_;
+    if (entry.value >= DROP_BASE) {
+        if (const std::uint32_t reason = entry.value - DROP_BASE; reason < reference::kCounters) {
+            counters_.add(static_cast<Counter>(reason));
+        }
+        return;
+    }
+    const std::uint32_t queue = 2 * entry.value;
+    if (queue >= queues_.size()) {
+        return;
+    }
+    Frame frame{.number = entry.address, .queue = queue, .generation = 0, .bytes = {}};
+    if (const auto told = host.frames().find(entry.address); told != host.frames().end()) {
+        frame.bytes = told->second.bytes;
+        frame.generation = told->second.generation.value_or(0);
+    }
+    Queue& selected = queues_[queue];
+    const bool failed = selected.found_error && selected.found_error->first == entry.time_ns;
+    // The device may tell the state of this moment first.
+    const bool told = selected.told_error && selected.told_error->first == entry.time_ns &&
+                      !device.reset_requested();
+    if ((!fetches(queue, device) && !told) || failed) {
+        frame.finding = Finding::not_running;
+    } else if (const auto found = look(queue); found.cause != reference::Cause::none) {
+        frame.finding = Finding::ring_error;
+        frame.cause = found.cause;
+        selected.found_error = {entry.time_ns, found.cause};
+    } else if (!found.chain) {
+        frame.finding = Finding::no_buffer;
+    }
+    selected.frames.push_back(std::move(frame));
+}
+
+void RingView::fetch(const Observation& entry, const DeviceView& device) {
+    ++changes_;
+    next_chain_ = entry.guest + 1;
+    if (entry.address >= queues_.size()) {
+        return;
+    }
+    Queue& queue = queues_[entry.address];
+    Chain chain;
+    chain.number = entry.guest;
+    chain.queue = entry.address;
+    chain.memory = memory_;
+    const auto waiting = std::ranges::find(queue.frames, Finding::chain, &Frame::finding);
+    if (waiting != queue.frames.end()) {
+        chain.frame = std::move(*waiting);
+        queue.frames.erase(waiting);
+    }
+    if (auto found = look_at(*memory_, queue.rings, queue.direction, queue.next); found.chain) {
+        chain.content = std::move(*found.chain);
+    }
+    chain.used = static_cast<std::uint16_t>(queue.used + queue.chains.size());
+    switch (queue.direction) {
+        case Direction::receive:
+            chain.end = end_of_receive(chain.content, chain.frame_bytes());
+            break;
+        case Direction::transmit:
+            counters_.add(Counter::tx_fetched);
+            if (end_of_transmit(chain.content, true) == End::tx_length) {
+                chain.end = End::tx_length;
+            } else {
+                queue.bucket.take(entry.time_ns, chain.frame_bytes());
+            }
+            break;
+        case Direction::control:
+            chain.end = End::completed;
+            break;
+    }
+    chain.worked = !chain.has_data();
+    add_pieces(chain);
+    if (queue.announced == queue.next) {
+        ++*queue.announced;
+    }
+    ++queue.next;
+    queue.chains.push_back(std::move(chain));
+    remember_used_ring(entry.address);
+    choose_frames(entry.address, device);
+}
+
+void RingView::add_pieces(Chain& chain) {
+    const Bytes written =
+        chain.frame && chain.has_data() ? reference::received_bytes(chain.frame->bytes) : Bytes{};
+    std::span<const std::uint8_t> left{written};
+    const auto add = [&](const reference::Buffer& buffer, bool writable) {
+        const auto bytes = chain.memory->find(buffer.address, buffer.length);
+        if (buffer.length == 0 || !bytes) {
+            return;
+        }
+        Piece piece{.address = buffer.address, .after = Bytes(bytes->size())};
+        std::ranges::copy(*bytes, std::as_writable_bytes(std::span{piece.after}).begin());
+        if (writable) {
+            const auto part = left.first(std::min<std::size_t>(left.size(), buffer.length));
+            std::ranges::copy(part, piece.after.begin());
+            piece.touched = part.size();
+            left = left.subspan(part.size());
+        }
+        chain.pieces.push_back(std::move(piece));
+    };
+    // The writable ones come first, so the status byte is the first of the first piece.
+    for (const reference::Buffer& buffer : chain.content.writable) {
+        add(buffer, true);
+    }
+    for (const reference::Buffer& buffer : chain.content.readable) {
+        add(buffer, false);
+    }
+}
+
+void RingView::complete_command(const Observation& entry) {
+    auto& chains = queues_.back().chains;
+    if (!chains.empty() && !chains.front().pieces.empty()) {
+        Piece& status = chains.front().pieces.front();
+        status.after.front() = static_cast<std::uint8_t>(entry.value >> 16U);
+        status.touched = 1;
+    }
+}
+
+void RingView::begin(const Observation& entry) {
+    ++changes_;
+    Chain* begun = chain(entry.address, entry.guest);
+    if (begun == nullptr || entry.value > std::to_underlying(DmaStep::index)) {
+        return;
+    }
+    Operation operation;
+    operation.begin_ns = entry.time_ns;
+    if (const auto told = latencies_.find({entry.guest, static_cast<DmaStep>(entry.value)});
+        told != latencies_.end()) {
+        operation.own_end_ns = after(entry.time_ns, told->second);
+        latencies_.erase(told);
+    }
+    begun->operations.at(entry.value) = operation;
+}
+
+void RingView::end(const Observation& entry, const DeviceView& device) {
+    ++changes_;
+    if (entry.address < queues_.size()) {
+        std::erase(queues_[entry.address].ending, entry.guest);
+    }
+    Chain* ended = chain(entry.address, entry.guest);
+    if (ended == nullptr || entry.value > std::to_underlying(DmaStep::index)) {
+        return;
+    }
+    auto& operation = ended->operations.at(entry.value);
+    if (!operation) {
+        return;
+    }
+    operation->end_ns = entry.time_ns;
+    const Direction direction = queues_[entry.address].direction;
+    if (static_cast<DmaStep>(entry.value) == DmaStep::status) {
+        ended->worked = true;
+    } else if (static_cast<DmaStep>(entry.value) == DmaStep::data) {
+        if (direction == Direction::receive) {
+            ended->worked = true;
+        } else if (direction == Direction::transmit) {
+            ended->bytes = gather(*ended->memory, ended->content, reference::kHeaderBytes,
+                                  reference::kLongestFrame);
+            choose_frames(entry.address, device);
+        }
+    }
+}
+
+/// Decides about the frames whose turn it is, by the link state of this moment (BEH-04).
+void RingView::choose_frames(std::uint32_t queue, const DeviceView& device) {
+    const bool link_up = (device.value(spec::reg(REG_LINK_STATE), now_ns_).value_or(0) & 1U) != 0;
+    if (queues_[queue].direction != Direction::transmit) {
+        return;
+    }
+    for (Chain& chain : queues_[queue].chains) {
+        if (chain.worked) {
+            continue;
+        }
+        const auto& data = chain.operation(DmaStep::data);
+        if (chain.ready || !data || !data->end_ns) {
+            return;
+        }
+        chain.end = end_of_transmit(chain.content, link_up);
+        chain.ready = chain.end == End::sent;
+        chain.worked = !chain.ready;
+    }
+}
+
+void RingView::write_used(std::uint32_t queue, const Chain& chain, std::size_t offset,
+                          std::uint64_t value, std::size_t size) {
+    for (UsedRing& ring : used_rings_) {
+        if (ring.queue == queue && ring.memory == chain.memory &&
+            offset + size <= ring.bytes.size()) {
+            for (std::size_t i = 0; i < size; ++i) {
+                ring.bytes[offset + i] = static_cast<std::uint8_t>(value >> (8 * i));
+            }
+        }
+    }
+}
+
+void RingView::report(const Observation& entry) {
+    if (entry.address >= queues_.size()) {
+        return;
+    }
+    Queue& queue = queues_[entry.address];
+    if (entry.kind == Observed::used_element) {
+        if (Chain* returned = chain(entry.address, entry.guest); returned != nullptr) {
+            returned->returned = true;
+            write_used(entry.address, *returned,
+                       4 + (std::size_t{8} * queue.rings.slot(returned->used)),
+                       returned->content.head | (std::uint64_t{returned->used_length()} << 32U), 8);
+        }
+        return;
+    }
+    if (entry.kind == Observed::guest_write) {
+        for (Chain& open : queue.chains) {
+            for (const DmaStep step : {DmaStep::data, DmaStep::status}) {
+                auto& operation = open.operations.at(std::to_underlying(step));
+                const bool now =
+                    operation && operation->end_ns.value_or(entry.time_ns) == entry.time_ns;
+                if (now && std::ranges::any_of(open.pieces, [&](const Piece& piece) {
+                        return entry.guest >= piece.address &&
+                               entry.guest - piece.address < piece.touched;
+                    })) {
+                    operation->written += entry.value;
+                    return;
+                }
+            }
+        }
+        return;
+    }
+    if (queue.report.time_ns != entry.time_ns) {
+        queue.report = {.time_ns = entry.time_ns};
+    }
+    if (entry.kind == Observed::available_flags) {
+        ++queue.report.flag_reads;
+        queue.report.allowed += (entry.value & 1U) == 0 ? 1U : 0U;
+    } else {
+        ++queue.report.notified;
+    }
+}
+
+void RingView::end_chain(const Observation& entry) {
+    ++changes_;
+    if (entry.address >= queues_.size() || queues_[entry.address].chains.empty()) {
+        return;
+    }
+    Queue& queue = queues_[entry.address];
+    const Chain& returned = queue.chains.front();
+    write_used(entry.address, returned, 2, static_cast<std::uint16_t>(returned.used + 1), 2);
+    if (returned.end) {
+        counters_.end(entry.address, *returned.end, returned.frame_bytes());
+    }
+    if (returned.frame && !returned.frame_ended) {
+        outcomes_.push_back({.frame = returned.frame->number,
+                             .value = returned.outcome(),
+                             .time_ns = entry.time_ns});
+    }
+    queue.used = static_cast<std::uint16_t>(returned.used + 1);
+    queue.last_used_ns = entry.time_ns;
+    if (queue.report.time_ns != entry.time_ns) {
+        queue.report = {.time_ns = entry.time_ns};
+    }
+    ++queue.report.used;
+    if (const auto& index = returned.operation(DmaStep::index); index && !index->end_ns) {
+        queue.ending.push_back(returned.number);
+    }
+    queue.chains.pop_front();
+}
+
+void RingView::end_frame(const Observation& entry) {
+    ++changes_;
+    std::erase_if(outcomes_,
+                  [&](const Outcome& outcome) { return outcome.frame == entry.address; });
+    for (Queue& queue : queues_) {
+        const auto found = std::ranges::find(queue.frames, entry.address, &Frame::number);
+        if (found != queue.frames.end()) {
+            if (found->finding != Finding::chain) {
+                counters_.add(counter_of(found->finding));
+            }
+            queue.frames.erase(found);
+            return;
+        }
+        for (Chain& chain : queue.chains) {
+            chain.frame_ended |= chain.frame && chain.frame->number == entry.address;
+        }
+    }
+}
+
+}  // namespace nic::checks

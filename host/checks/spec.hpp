@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 #include "interface/registers.h"
@@ -46,6 +47,18 @@ inline constexpr std::uint32_t kCausePanic = 3;
 inline constexpr std::uint32_t kReady = 1;
 inline constexpr std::uint32_t kFailed = 2;
 
+// HOST_STATE
+inline constexpr std::uint32_t kResetRequest = 1;
+inline constexpr std::uint32_t kDriverOk = 2;
+
+// Q_STATE, Q_CMD
+inline constexpr std::uint32_t kDisabled = 0;
+inline constexpr std::uint32_t kRun = 1;
+inline constexpr std::uint32_t kError = 5;
+inline constexpr std::uint32_t kStartQueue = 1;
+/// Q_BURST at power-on and before each START (QRC-04).
+inline constexpr std::uint32_t kStartBurst = 3'036;
+
 // Time
 inline constexpr std::uint64_t kAccessNs = 100;
 inline constexpr std::uint64_t kNsPerUs = 1'000;
@@ -54,6 +67,8 @@ inline constexpr std::uint64_t kWatchdogNs = 100'000'000;
 inline constexpr std::uint64_t kStartLimitNs = 10'000'000;
 inline constexpr std::uint64_t kLostEventLimitNs = 15'000'000;
 inline constexpr std::uint64_t kCommandLimitNs = 10'000'000;
+/// BEH-05
+inline constexpr std::uint64_t kLongestStepNs = 1'000'000;
 inline constexpr std::uint64_t kWaitLimitNs = 3'300'000;
 inline constexpr std::uint32_t kSweepPeriodUs = 10'000;
 inline constexpr std::uint32_t kSweepAgeLimitUs = 50'000;
@@ -67,6 +82,9 @@ inline constexpr std::uint32_t kClearableEvents = 0xFB;
 /// DEV-06: a CPU start sets every event bit except TIMER.
 inline constexpr std::uint32_t kEventsAfterStart = 0xDF;
 
+/// Offset of the first counter.
+inline constexpr std::uint32_t kCounters = 0x500;
+
 // Trace
 inline constexpr std::uint32_t kTraceMagicAddress = 0x40030FF8;
 inline constexpr std::uint32_t kTraceCountAddress = 0x40030FFC;
@@ -76,11 +94,14 @@ inline constexpr std::uint32_t kTraceRecordSize = 8;
 inline constexpr std::uint32_t kTraceMagic = 0x54524143;
 inline constexpr std::uint32_t kTraceStart = 1;
 inline constexpr std::uint32_t kTraceEventServed = 2;
+inline constexpr std::uint32_t kTraceQueueCommand = 3;
+inline constexpr std::uint32_t kTraceResetDone = 6;
 inline constexpr std::uint32_t kTraceLastCode = 10;
 inline constexpr std::uint32_t kNoQueue = 0xFF;
 
-[[nodiscard]] constexpr std::uint32_t trace_word(std::uint32_t code, std::uint32_t argument) {
-    return code | (kNoQueue << 8U) | (argument << 16U);
+[[nodiscard]] constexpr std::uint32_t trace_word(std::uint32_t code, std::uint32_t argument,
+                                                 std::uint32_t queue = kNoQueue) {
+    return code | (queue << 8U) | (argument << 16U);
 }
 
 inline constexpr std::array<std::string_view, EVENT_COUNT> kEventNames = {
@@ -94,6 +115,21 @@ inline constexpr std::array<std::string_view, EVENT_COUNT> kEventNames = {
 
 [[nodiscard]] constexpr std::uint32_t queue_reg(std::uint32_t queue, std::uint32_t offset) {
     return reg(REG_QUEUE_BASE) + (queue * REG_QUEUE_STRIDE) + offset;
+}
+
+/// The queue register at an address, as an offset from the base of its queue.
+struct QueueRegister {
+    std::uint32_t queue = 0;
+    std::uint32_t offset = 0;
+};
+[[nodiscard]] constexpr std::optional<QueueRegister> queue_register(std::uint32_t address,
+                                                                    std::uint32_t queues) {
+    const std::uint32_t base = queue_reg(0, 0);
+    if (address < base || address >= queue_reg(queues, 0)) {
+        return std::nullopt;
+    }
+    return QueueRegister{.queue = (address - base) / REG_QUEUE_STRIDE,
+                         .offset = (address - base) % REG_QUEUE_STRIDE};
 }
 
 /// The comparison of DEV-01.

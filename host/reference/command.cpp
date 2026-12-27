@@ -414,6 +414,11 @@ void Model::complete() {
     }
 }
 
+void Model::reset() {
+    settings_ = reset_settings(limits_, settings_.mac);
+    pending_.reset();
+}
+
 std::vector<Settings> Model::legal() const {
     std::vector<Settings> sets = {settings_};
     if (pending_ && pending_->after != settings_) {

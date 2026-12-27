@@ -53,6 +53,9 @@ void HostView::apply(const Observation& entry, const DeviceView& device) {
             if (device.completes_command(entry)) {
                 model_.complete();
                 command_.reset();
+            } else if (device.completes_reset(entry)) {
+                model_.reset();
+                command_.reset();
             }
             break;
         case Observed::classify_begin:
