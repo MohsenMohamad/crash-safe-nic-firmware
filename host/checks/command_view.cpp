@@ -25,7 +25,7 @@ void CommandView::apply(const Observation& entry, const DeviceView& device, cons
             }
             break;
         case Observed::write:
-            if (device.completes_command(entry)) {
+            if (device.completes_command(entry) || device.completes_reset(entry)) {
                 started_ = false;
                 commits_ = 0;
             } else if (device.commits(entry)) {

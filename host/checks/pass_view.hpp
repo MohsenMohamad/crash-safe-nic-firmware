@@ -4,11 +4,13 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "host/checks/command_view.hpp"
 #include "host/checks/device_view.hpp"
 #include "host/checks/host_view.hpp"
+#include "host/checks/ring_view.hpp"
 #include "host/checks/sweep.hpp"
 #include "interface/observation.hpp"
 
@@ -102,20 +104,43 @@ class PassView {
     bool sweep_requested_ = false;
 };
 
-/// The state that every check sees before an entry is applied. `stage` is that of the
-/// firmware and the device model: some rules begin with the stage that has the parts.
+/// The state that every check sees before an entry is applied. `stage` and `part` are those
+/// of the firmware and the device model: some rules begin with the stage that has the parts.
 struct Timeline {
     std::uint32_t stage;
+    std::uint32_t part;
     DeviceView device;
     PassView cpu;
     CommandView command;
     HostView host;
+    RingView rings;
 
-    Timeline(Profile profile, const PowerOn& options, std::uint32_t for_stage)
-        : stage{for_stage}, device{profile, options, for_stage}, host{device.limits()} {}
+    Timeline(Profile profile, const PowerOn& options, std::uint32_t for_stage,
+             std::uint32_t for_part)
+        : stage{for_stage},
+          part{for_part},
+          device{profile, options, for_stage, for_part},
+          host{device.limits()},
+          rings{device.numbers(), for_part >= 1} {}
+
+    /// The control queue has filled the slot with this entry. Call it before the checks.
+    void take_command(const Observation& entry) {
+        const bool fills =
+            entry.kind == Observed::level &&
+            (entry.address == spec::reg(REG_CC_STATE) || entry.address == spec::reg(REG_CC_SEQ));
+        const bool read = entry.kind == Observed::dma_end &&
+                          entry.address == device.numbers().queues() - 1 &&
+                          entry.value == std::to_underlying(DmaStep::data);
+        if (part >= 1 && (fills || read) && !host.command()) {
+            if (const auto bytes = rings.arriving_command()) {
+                host.post(*bytes, device.features(), entry.time_ns);
+            }
+        }
+    }
 
     void apply(const Observation& entry) {
         const PassView& before = cpu;
+        rings.apply(entry, device, host);
         if (stage >= 2) {
             command.apply(entry, device, before);
             host.apply(entry, device);

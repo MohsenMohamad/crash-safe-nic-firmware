@@ -19,7 +19,7 @@
 namespace nic::checks {
 
 Suite::Suite(Profile profile, const PowerOn& options, Cpu cpu, std::uint32_t stage)
-    : timeline_{profile, options, stage},
+    : timeline_{profile, options, stage, 0},
       record_{cpu},
       registers_{cpu},
       bank_{ack_},
