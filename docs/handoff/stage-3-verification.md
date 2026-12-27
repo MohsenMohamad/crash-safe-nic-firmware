@@ -66,7 +66,7 @@ self-test that counts them, the plan and the README follow. The defects keep the
 6. In part 3 the interface for the explorer: how it asks for INV-1 to INV-3.
 7. `docs/debugging.md` with its commands in `selftest`, and the shrunk failure of the plan, once random host and qualification have one.
 8. In part 2 the timeline tool: the field `guest` of an entry, and a sentence for each new kind instead of its name. A record without the field stays readable. The random host writes the field in part 2, after the tool can read it.
-9. In parts 1 and 2 recordings for the job `rv32` that reach the longest passes of the [table](../spec/firmware.md#deadlines-in-numbers): nine START in one QUEUE pass, nine RELEASE with the reset step in one HOST pass, and a sweep with nine FORCE and nine RELEASE in one TIMER pass. CHK-COST judges only what is recorded. `NIC_PART` of the firmware and the device model decides which of them run.
+9. In parts 1 and 2 recordings for the job `rv32` that reach the longest passes of the [table](../spec/firmware.md#deadlines-in-numbers): nine START in one QUEUE pass, and nine FORCE and nine RELEASE with the reset step in one QUEUE, one HOST and one TIMER pass, the last one with a sweep. CHK-COST judges only what is recorded. `NIC_PART` of the firmware and the device model decides which of them run.
 
 ## Rules for the checks
 
