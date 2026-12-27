@@ -18,6 +18,7 @@
 namespace nic::random {
 namespace {
 
+/// The compiler asks for no name of a kind that is marked `maybe_unused`. A test does.
 std::string_view name(Observed kind) {
     switch (kind) {
         case Observed::cpu_start:
@@ -50,6 +51,34 @@ std::string_view name(Observed kind) {
             return "classify_end";
         case Observed::config_read:
             return "config_read";
+        case Observed::available_index:
+            return "available_index";
+        case Observed::fetch:
+            return "fetch";
+        case Observed::dma_begin:
+            return "dma_begin";
+        case Observed::dma_end:
+            return "dma_end";
+        case Observed::guest_write:
+            return "guest_write";
+        case Observed::used_element:
+            return "used_element";
+        case Observed::used_index:
+            return "used_index";
+        case Observed::available_flags:
+            return "available_flags";
+        case Observed::notify:
+            return "notify";
+        case Observed::config_notify:
+            return "config_notify";
+        case Observed::frame_sent:
+            return "frame_sent";
+        case Observed::frame_end:
+            return "frame_end";
+        case Observed::discard:
+            return "discard";
+        case Observed::refused:
+            return "refused";
     }
     return "unknown";
 }
