@@ -96,9 +96,10 @@ Stage 3 comes in parts, and `NIC_PART` gives the last part that `firmware`, `mod
 `machine` and `adapter` have. A row of a later part than the lowest one is `NOT_RUN`.
 The rows that need the device process with the firmware are in `tests/process`. They run
 with `directed` too, which then builds the guest image. The jobs `gcc`, `clang` and
-`sanitize` run the witnesses of every closed stage, core and extended, and a row that is
-missing there is an ERROR. So `directed` is never in `ci/jobs.txt`. The qualification of
-a stage adds its rows to the three.
+`sanitize` run the witnesses of every closed stage and of the qualified parts of stage 3,
+core and extended, and a row that is missing there is an ERROR. `guest-smoke` runs the rows
+of `tests/process`. So `directed` is never in `ci/jobs.txt`. The qualification of a stage or
+part adds its rows to these jobs.
 
 `ci/run.sh defects` applies each patch of `tests/defects` to a copy of the source.
 It passes if the intended check fails first and the neighbor passes. A patch that is
@@ -185,7 +186,7 @@ Of the jobs of T2, `random` and `fuzz` exist so far. They are a part of the dail
 | `cbmc-<n>` | L6: bounded checks on the firmware of closed stages and on samples, each job its share |
 | `static` | L0, cppcheck, `-fanalyzer` |
 | `rv32` | Build, [size and stack limits](plan.md#limits-of-the-rv32-image). From the [follow-up of stage 2](plan.md#stage-2-follow-up-time-and-tools) on, it runs the image, compares it with the native build and checks the [computing time](#computing-time) |
-| `guest-smoke` | Linux boots with `nic_device`, pings and sets a new MAC address. The driver reload and a second guest run with `fixed_device` until the card can stop a queue and serve a second connection |
+| `guest-smoke` | Linux boots with `nic_device`, pings and sets a new MAC address, and the rows of `tests/process`. The driver reload and a second guest run with `fixed_device` until the card can stop a queue and serve a second connection |
 | `trace` | Every rule has one row in `trace.csv`. In a closed stage its tests exist. `check_ids` contains the detector of every listed defect |
 | `gate` | Result of all jobs above |
 
