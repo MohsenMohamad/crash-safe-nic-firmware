@@ -10,16 +10,16 @@ confirmed to the operating system must still be true afterwards.
 
 The firmware is written in C. The card is a simulation in C++, so a test can crash the
 firmware at one exact point and look at what is left. The computer that uses the card
-will be an ordinary Linux system with the driver it already has.
+is an ordinary Linux system with the driver it already has.
 
 ```mermaid
 flowchart LR
-    L["Linux<br/>with its own driver"] <-. "not connected yet" .-> C["Simulated network card<br/>C++"]
+    L["Linux<br/>with its own driver"] <-- "packets and commands" --> C["Simulated network card<br/>C++"]
     C <-- "registers and events" --> F["Firmware<br/>C"]
 ```
 
-**This is work in progress.** Linux and the firmware each run, but not together yet, and
-surviving a crash under traffic is designed but not proven.
+**This is work in progress.** Linux boots with the card and its firmware, and its pings
+are answered. Surviving a crash under traffic is designed but not proven.
 
 ## How it survives a crash
 
@@ -41,16 +41,16 @@ with the same settings. The [specification](docs/spec/behavior.md) has the exact
 
 - The firmware runs on the simulated card and carries out all ten settings commands. They
   cover MAC addresses, VLANs, the number of queues, how packets are spread over them, and
-  how often the card interrupts. For now the commands come from tests.
-- An unmodified Ubuntu kernel uses the simulated device with its normal driver, and its
-  pings are answered. Behind that device is a small stand-in with fixed answers, not the
-  firmware.
+  how often the card interrupts.
+- An unmodified Ubuntu kernel uses the simulated card with its normal driver. The firmware
+  starts the packet queues and carries out the commands that the driver sends, and pings
+  are answered. The driver cannot be stopped and started again yet.
 - The firmware also compiles for a 32-bit RISC-V processor. That version runs in an
   emulator, where it must talk to the card exactly as the normal one does.
 
-Packet queues are the next big part. With them, Linux talks to the real firmware for the
-first time. Then comes the test the project is named after: crash the firmware at every
-single access to the card, and compare the result with a run that never crashed. The
+Next, the packet queues learn to stop and to go on, and to interrupt Linux less often.
+Then comes the test the project is named after: crash the firmware at every single access
+to the card, and compare the result with a run that never crashed. The
 [plan](docs/plan.md) has all the steps.
 
 ## Try it
@@ -62,7 +62,7 @@ all the tools, which takes a few minutes and about 3 GB of disk space.
 git clone https://github.com/MohsenMohamad/crash-safe-nic-firmware
 cd crash-safe-nic-firmware
 
-# Boot Linux in a virtual machine and let it ping the stand-in device
+# Boot Linux in a virtual machine and let it ping through the card
 ci/run.sh guest-smoke
 
 # Send the firmware long random runs of good and broken commands
@@ -70,7 +70,7 @@ ci/run.sh random change
 ```
 
 After that, each of them takes about a minute. The last line is the result, for example
-`guest-smoke: 10 PASS in 33 s, exit 0`.
+`guest-smoke: 10 PASS in 44 s, exit 0`.
 
 ## How it is tested
 

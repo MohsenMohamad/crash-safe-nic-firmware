@@ -46,6 +46,14 @@ SLOW_SECONDS = 8 * 60
 # A guest has two emulated CPUs, and a hosted runner has four.
 GUEST_WORKERS = ("-n", "3")
 
+# These need a queue that stops (part 2 of stage 3) and a second connection (stage 5).
+# Until nic_device has them, the tests run with fixed_device.
+GUEST_GATE = "tests/guest/test_stage0_gate.py"
+NOT_WITH_NIC_DEVICE = (
+    f"{GUEST_GATE}::test_traffic_after_a_driver_reload",
+    f"{GUEST_GATE}::test_a_new_guest_after_qemu_was_killed",
+)
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Job:
@@ -158,23 +166,44 @@ def run_process_rows(files: Sequence[str]) -> list[Result]:
     return run_guest_tests("process", files, preset=directed.PRESET, device="nic_device")
 
 
+def run_guest_smoke(selection: Sequence[str]) -> list[Result]:
+    """Linux with the device model and the firmware."""
+    built = build_for_guests("gcc", ("fixed_device", "nic_device"))
+    if built[-1].state is not State.PASS:
+        return built
+    card = "--device=build/gcc/adapter/nic_device"
+    if selection:
+        return built + run_in_guests("guest-smoke", [card, *selection])
+    left_out = [f"--deselect={test}" for test in NOT_WITH_NIC_DEVICE]
+    results = run_in_guests("guest-smoke", [card, *left_out, "tests/guest"])
+    return built + results + run_in_guests("guest-smoke-fixed-device", NOT_WITH_NIC_DEVICE)
+
+
 def run_guest_tests(
     name: str, arguments: Sequence[str], *, preset: str = "gcc", device: str = "fixed_device"
 ) -> list[Result]:
-    """Builds the device process and the guest image for tests that boot Linux."""
-    targets = sorted({"fixed_device", device})
-    results = run_steps(
+    """Builds what the tests that boot Linux need, then runs them."""
+    built = build_for_guests(preset, sorted({"fixed_device", device}))
+    if built[-1].state is not State.PASS:
+        return built
+    return built + run_in_guests(name, arguments)
+
+
+def build_for_guests(preset: str, devices: Sequence[str]) -> list[Result]:
+    """The device processes and the guest image."""
+    return run_steps(
         {
             "device: configure": ["cmake", "--preset", preset],
-            "device: build": ["cmake", "--build", "--preset", preset, "--target", *targets],
+            "device: build": ["cmake", "--build", "--preset", preset, "--target", *devices],
             "guest image: build": ["tools/guest/build.sh", "build/guest"],
         }
     )
-    if results[-1].state is not State.PASS:
-        return results
+
+
+def run_in_guests(name: str, arguments: Sequence[str]) -> list[Result]:
     # A failed test leaves its directory as evidence, a passed one leaves nothing.
     evidence = [f"--basetemp={REPORTS}/{name}", "-o", "tmp_path_retention_policy=failed"]
-    return results + run_pytest(name, [*GUEST_WORKERS, *evidence, *arguments])
+    return run_pytest(name, [*GUEST_WORKERS, *evidence, *arguments])
 
 
 def run_gate(_: Sequence[str]) -> list[Result]:
@@ -278,7 +307,7 @@ JOBS = {
         tools=("cmake", "ninja", "clang-21", "clang++-21"),
     ),
     "guest-smoke": Job(
-        run=lambda selection: run_guest_tests("guest-smoke", selection or ["tests/guest"]),
+        run=run_guest_smoke,
         tools=("cmake", "ninja", "gcc-15", "g++-15", "qemu-system-x86_64"),
     ),
     "gate": Job(run=run_gate, tools=()),
