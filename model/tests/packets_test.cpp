@@ -57,9 +57,17 @@ class Packets : public testing::TestWithParam<Profile> {
     [[nodiscard]] std::uint32_t peek(std::uint32_t offset) const {
         return device_->read(at(offset));
     }
+    /// Without the end of a frame that has a queue pair. No queue runs here, so every such
+    /// frame is dropped at once, as delivery_test.cpp shows.
+    [[nodiscard]] Entries take() {
+        Entries entries = recording_.take();
+        std::erase_if(entries,
+                      [](const Entry& entry) { return entry.kind == Observed::frame_end; });
+        return entries;
+    }
     /// Without the accesses of the test.
     [[nodiscard]] Entries events() {
-        Entries entries = recording_.take();
+        Entries entries = take();
         std::erase_if(entries, [](const Entry& entry) {
             return entry.kind == Observed::read || entry.kind == Observed::write;
         });
@@ -80,16 +88,16 @@ INSTANTIATE_TEST_SUITE_P(Device, Packets, testing::Values(Profile::primary, Prof
 TEST_P(Packets, BeginsAndEndsAtItsTimes) {
     power_on(9);
     EXPECT_EQ(device_->receive(to_address(kFactoryMac), kStart + 50, 1'000), 0);
-    EXPECT_EQ(recording_.take(), Entries{});
+    EXPECT_EQ(take(), Entries{});
     device_->run_until(kStart + 50);
-    EXPECT_EQ(recording_.take(), Entries{});  // Due exactly then, so not applied yet.
+    EXPECT_EQ(take(), Entries{});  // Due exactly then, so not applied yet.
     device_->run_until(kStart + 51);
-    EXPECT_EQ(recording_.take(), Entries{begin(kStart + 50, 0, 9)});
+    EXPECT_EQ(take(), Entries{begin(kStart + 50, 0, 9)});
     device_->run_until(kStart + 1'050);
-    EXPECT_EQ(recording_.take(), Entries{});
+    EXPECT_EQ(take(), Entries{});
     device_->run_until(kStart + 1'051);
-    EXPECT_EQ(recording_.take(), Entries{end(kStart + 1'050, 0, 0)});
-    EXPECT_EQ(peek(REG_EV_PENDING), 0);  // Nobody is told before stage 3.
+    EXPECT_EQ(take(), Entries{end(kStart + 1'050, 0, 0)});
+    EXPECT_EQ(peek(REG_EV_PENDING), 0);  // The firmware is not told.
 }
 
 TEST_P(Packets, NumbersFollowTheCalls) {
@@ -99,11 +107,10 @@ TEST_P(Packets, NumbersFollowTheCalls) {
     EXPECT_EQ(device_->receive(Frame(1), kStart + 30, 5), 2);
     EXPECT_EQ(device_->receive(Frame(1), kStart + 20, 110), 3);
     device_->run_until(kStart + 1'000);
-    EXPECT_EQ(recording_.take(),
-              (Entries{begin(kStart + 10, 1, 0), begin(kStart + 20, 3, 0), begin(kStart + 30, 0, 0),
-                       begin(kStart + 30, 2, 0), end(kStart + 35, 2, kLength),
-                       end(kStart + 110, 1, kLength), end(kStart + 130, 0, kLength),
-                       end(kStart + 130, 3, kLength)}));
+    EXPECT_EQ(take(), (Entries{begin(kStart + 10, 1, 0), begin(kStart + 20, 3, 0),
+                               begin(kStart + 30, 0, 0), begin(kStart + 30, 2, 0),
+                               end(kStart + 35, 2, kLength), end(kStart + 110, 1, kLength),
+                               end(kStart + 130, 0, kLength), end(kStart + 130, 3, kLength)}));
 }
 
 TEST_P(Packets, ImpossibleFramesAreFaults) {
@@ -112,13 +119,12 @@ TEST_P(Packets, ImpossibleFramesAreFaults) {
     static_cast<void>(device_->receive(Frame(60), kStart - 1, 0));
     static_cast<void>(device_->receive(Frame(65'536), kStart, 0));
     static_cast<void>(device_->receive(Frame(60), kStart, kLast - kStart + 1));
-    EXPECT_EQ(recording_.take(), (Entries{fault(kStart), fault(kStart), fault(kStart)}));
+    EXPECT_EQ(take(), (Entries{fault(kStart), fault(kStart), fault(kStart)}));
     // Their neighbors, and none of the calls above has taken a number.
     EXPECT_EQ(device_->receive(Frame(65'535), kStart, 0), 0);
     EXPECT_EQ(device_->receive(Frame(0), kStart, kLast - kStart), 1);
     device_->run_until(kStart + 1);
-    EXPECT_EQ(recording_.take(),
-              (Entries{begin(kStart, 0, 0), end(kStart, 0, kLength), begin(kStart, 1, 0)}));
+    EXPECT_EQ(take(), (Entries{begin(kStart, 0, 0), end(kStart, 0, kLength), begin(kStart, 1, 0)}));
 }
 
 // BEH-01: an end that is due comes before the next arrival, also at the same time.
@@ -127,8 +133,8 @@ TEST_P(Packets, FramesWithoutDurationFollowEachOther) {
     static_cast<void>(device_->receive(Frame(1), 15'000, 0));
     static_cast<void>(device_->receive(Frame(1), 15'000, 0));
     device_->run_until(20'000);
-    EXPECT_EQ(recording_.take(), (Entries{begin(15'000, 0, 0), end(15'000, 0, kLength),
-                                          begin(15'000, 1, 0), end(15'000, 1, kLength)}));
+    EXPECT_EQ(take(), (Entries{begin(15'000, 0, 0), end(15'000, 0, kLength), begin(15'000, 1, 0),
+                               end(15'000, 1, kLength)}));
 }
 
 // The frame that started earlier ends before the access, the other one after it,
@@ -139,9 +145,9 @@ TEST_P(Packets, EarlierStartEndsBeforeTheAccess) {
     static_cast<void>(device_->receive(Frame(1), 14'000, 1'000));
     device_->run_until(15'000);
     EXPECT_EQ(peek(REG_BOOT_COUNT), 1);
-    EXPECT_EQ(recording_.take(), (Entries{begin(14'000, 1, 0), end(15'000, 1, kLength),
-                                          read(15'000, at(REG_BOOT_COUNT), 1), begin(15'000, 0, 0),
-                                          end(15'000, 0, kLength)}));
+    EXPECT_EQ(take(), (Entries{begin(14'000, 1, 0), end(15'000, 1, kLength),
+                               read(15'000, at(REG_BOOT_COUNT), 1), begin(15'000, 0, 0),
+                               end(15'000, 0, kLength)}));
 }
 
 // All of BEH-01 at one time, for a device that is accessed then.
@@ -156,7 +162,7 @@ TEST_P(Packets, OrderAtOneTime) {
     static_cast<void>(recording_.take());
     device_->set_link(false, 0);
     EXPECT_EQ(peek(REG_BOOT_COUNT), 2);
-    EXPECT_EQ(recording_.take(),
+    EXPECT_EQ(take(),
               (Entries{level(100'000'000, at(REG_LINK_STATE), 0), event(100'000'000, EVENT_LINK),
                        end(100'000'000, 1, kLength), level(100'000'000, at(REG_TIMER_ON), 0),
                        event(100'000'000, EVENT_TIMER), cpu_start(100'000'000, 1),
@@ -170,13 +176,12 @@ TEST_P(Packets, EveryTimeWithinAnAccess) {
         static_cast<void>(device_->receive(Frame(1), kStart + offset, 100));
     }
     static_cast<void>(peek(REG_BOOT_COUNT));
-    EXPECT_EQ(recording_.take(), (Entries{read(kStart, at(REG_BOOT_COUNT), 1), begin(kStart, 0, 0),
-                                          begin(kStart + 1, 1, 0), begin(kStart + 99, 2, 0)}));
+    EXPECT_EQ(take(), (Entries{read(kStart, at(REG_BOOT_COUNT), 1), begin(kStart, 0, 0),
+                               begin(kStart + 1, 1, 0), begin(kStart + 99, 2, 0)}));
     static_cast<void>(peek(REG_BOOT_COUNT));
-    EXPECT_EQ(recording_.take(),
-              (Entries{end(kStart + 100, 0, kLength), read(kStart + 100, at(REG_BOOT_COUNT), 1),
-                       begin(kStart + 100, 3, 0), end(kStart + 101, 1, kLength),
-                       end(kStart + 199, 2, kLength)}));
+    EXPECT_EQ(take(), (Entries{end(kStart + 100, 0, kLength),
+                               read(kStart + 100, at(REG_BOOT_COUNT), 1), begin(kStart + 100, 3, 0),
+                               end(kStart + 101, 1, kLength), end(kStart + 199, 2, kLength)}));
 }
 
 // --- What a frame takes at its start
@@ -266,7 +271,7 @@ TEST_P(Packets, CommitWhileAFrameHoldsTheOldGeneration) {
     static_cast<void>(recording_.take());
     EXPECT_EQ(peek(REG_TBL_OLDEST), 7);
     EXPECT_EQ(
-        recording_.take(),
+        take(),
         (Entries{end(kStart + 2'000, 0, 0), level(kStart + 2'000, at(REG_TBL_OLDEST), 7),
                  event(kStart + 2'000, EVENT_TABLE), read(kStart + 2'000, at(REG_TBL_OLDEST), 7)}));
     control(kBegin);
@@ -283,7 +288,7 @@ TEST_P(Packets, OldestIsNotTheSmallestNumber) {
     EXPECT_EQ(peek(REG_TBL_OLDEST), 0xFFFFFFFF);
     static_cast<void>(recording_.take());
     device_->run_until(kStart + 2'001);
-    EXPECT_EQ(recording_.take(),
+    EXPECT_EQ(take(),
               (Entries{end(kStart + 2'000, 0, 0), level(kStart + 2'000, at(REG_TBL_OLDEST), 0),
                        event(kStart + 2'000, EVENT_TABLE)}));
 }
@@ -300,8 +305,8 @@ TEST_P(Packets, LastOldFrameEndsTheGeneration) {
     control(kCommit);
     static_cast<void>(recording_.take());
     device_->run_until(kStart + 4'999);
-    EXPECT_EQ(recording_.take(), (Entries{begin(kStart + 1'000, 2, 1), begin(kStart + 1'000, 3, 1),
-                                          end(kStart + 2'000, 2, 0), end(kStart + 3'000, 0, 0)}));
+    EXPECT_EQ(take(), (Entries{begin(kStart + 1'000, 2, 1), begin(kStart + 1'000, 3, 1),
+                               end(kStart + 2'000, 2, 0), end(kStart + 3'000, 0, 0)}));
     EXPECT_EQ(peek(REG_TBL_OLDEST), 0);  // The read starts just before the end.
     EXPECT_EQ(peek(REG_TBL_OLDEST), 1);
     device_->write(at(REG_EV_PENDING), kTableBit);
@@ -336,7 +341,7 @@ TEST_P(Packets, CpuStartKeepsFramesAndTheirGeneration) {
     device_->write(at(REG_EV_PENDING), 0xFF);
     static_cast<void>(recording_.take());
     device_->run_until(kStart + 5'001);
-    EXPECT_EQ(recording_.take(),
+    EXPECT_EQ(take(),
               (Entries{begin(kStart + 4'000, 1, 1), end(kStart + 4'010, 1, 0),
                        end(kStart + 5'000, 0, 0), level(kStart + 5'000, at(REG_TBL_OLDEST), 1),
                        event(kStart + 5'000, EVENT_TABLE)}));
@@ -351,18 +356,17 @@ TEST_P(Packets, InjectedOldGenerationBesideAFrame) {
     static_cast<void>(recording_.take());
     std::uint64_t now = device_->now_ns();
     device_->hold_old_generation(true);
-    EXPECT_EQ(recording_.take(), Entries{level(now, at(REG_TBL_OLDEST), 19)});
+    EXPECT_EQ(take(), Entries{level(now, at(REG_TBL_OLDEST), 19)});
     device_->hold_old_generation(false);
-    EXPECT_EQ(recording_.take(), Entries{level(now, at(REG_TBL_OLDEST), 20)});
+    EXPECT_EQ(take(), Entries{level(now, at(REG_TBL_OLDEST), 20)});
     device_->hold_old_generation(true);
     static_cast<void>(recording_.take());
     device_->run_until(kStart + 5'001);
-    EXPECT_EQ(recording_.take(),
+    EXPECT_EQ(take(),
               (Entries{end(kStart + 5'000, 0, 0), level(kStart + 5'000, at(REG_TBL_OLDEST), 20)}));
     now = device_->now_ns();
     device_->hold_old_generation(false);
-    EXPECT_EQ(recording_.take(),
-              (Entries{level(now, at(REG_TBL_OLDEST), 21), event(now, EVENT_TABLE)}));
+    EXPECT_EQ(take(), (Entries{level(now, at(REG_TBL_OLDEST), 21), event(now, EVENT_TABLE)}));
 }
 
 TEST_P(Packets, TableEventCanBeLostAtEitherEnd) {
@@ -406,7 +410,7 @@ TEST_P(Packets, ConfigurationSpace) {
         0x43494E02, 0x00000100, GetParam() == Profile::primary ? 4U : 2U,
         0xFFFFFFFF, 0x008028FF, 0x0000003F};
     device_->read_config();
-    EXPECT_EQ(recording_.take(), config(kStart, words));
+    EXPECT_EQ(take(), config(kStart, words));
     EXPECT_EQ(device_->now_ns(), kStart);
 
     device_->write(at(REG_HOST_STATUS), 1);
@@ -415,7 +419,7 @@ TEST_P(Packets, ConfigurationSpace) {
     words[1] = 0x00010100;
     static_cast<void>(recording_.take());
     device_->read_config();
-    EXPECT_EQ(recording_.take(), config(kStart + 100, words));
+    EXPECT_EQ(take(), config(kStart + 100, words));
 }
 
 // CTL-14 and TBL-01: all six bytes, at the COMMIT and not before.
@@ -430,20 +434,20 @@ TEST_P(Packets, MacAddressChangesAtTheCommit) {
     device_->write(setting(SET_MAC_HIGH), 0x0605);
     static_cast<void>(recording_.take());
     device_->read_config();
-    EXPECT_EQ(recording_.take(), config(device_->now_ns(), words));
+    EXPECT_EQ(take(), config(device_->now_ns(), words));
     EXPECT_EQ(device_->active_word(SET_MAC_LOW), 0x43494E02);
     control(kCommit);
     static_cast<void>(recording_.take());
     words[0] = 0x04030206;
     words[1] = 0x00010605;
     device_->read_config();
-    EXPECT_EQ(recording_.take(), config(device_->now_ns(), words));
+    EXPECT_EQ(take(), config(device_->now_ns(), words));
     // BEGIN and a write to the shadow change nothing here.
     control(kBegin);
     device_->write(setting(SET_MAC_LOW), 0);
     static_cast<void>(recording_.take());
     device_->read_config();
-    EXPECT_EQ(recording_.take(), config(device_->now_ns(), words));
+    EXPECT_EQ(take(), config(device_->now_ns(), words));
 }
 
 TEST_P(Packets, ActiveWordIsAViewOfTheTest) {
@@ -462,7 +466,7 @@ TEST_P(Packets, ActiveWordIsAViewOfTheTest) {
         EXPECT_EQ(device_->active_word(offset), 0) << offset;
     }
     EXPECT_EQ(device_->now_ns(), now);
-    EXPECT_EQ(recording_.take(), Entries{});
+    EXPECT_EQ(take(), Entries{});
 }
 
 }  // namespace

@@ -42,6 +42,7 @@ struct Entry {
     Observed kind = Observed::closed;
     std::uint32_t address = 0;
     std::uint32_t value = 0;
+    std::uint64_t guest = 0;
 
     bool operator==(const Entry&) const = default;
 };
@@ -78,13 +79,41 @@ inline std::string_view name(Observed kind) {
             return "classify_end";
         case Observed::config_read:
             return "config_read";
+        case Observed::available_index:
+            return "available_index";
+        case Observed::fetch:
+            return "fetch";
+        case Observed::dma_begin:
+            return "dma_begin";
+        case Observed::dma_end:
+            return "dma_end";
+        case Observed::guest_write:
+            return "guest_write";
+        case Observed::used_element:
+            return "used_element";
+        case Observed::used_index:
+            return "used_index";
+        case Observed::available_flags:
+            return "available_flags";
+        case Observed::notify:
+            return "notify";
+        case Observed::config_notify:
+            return "config_notify";
+        case Observed::frame_sent:
+            return "frame_sent";
+        case Observed::frame_end:
+            return "frame_end";
+        case Observed::discard:
+            return "discard";
+        case Observed::refused:
+            return "refused";
     }
     return "?";
 }
 
 inline void PrintTo(const Entry& entry, std::ostream* out) {
-    *out << std::format("\n  {} ns {} {:#010x} {:#x}", entry.time_ns, name(entry.kind),
-                        entry.address, entry.value);
+    *out << std::format("\n  {} ns {} {:#010x} {:#x} {:#x}", entry.time_ns, name(entry.kind),
+                        entry.address, entry.value, entry.guest);
 }
 
 using Entries = std::vector<Entry>;
@@ -138,7 +167,8 @@ class Recording final : public Observer {
         entries_.push_back({.time_ns = entry.time_ns,
                             .kind = entry.kind,
                             .address = entry.address,
-                            .value = entry.value});
+                            .value = entry.value,
+                            .guest = entry.guest});
     }
 
     /// The entries since the last call.

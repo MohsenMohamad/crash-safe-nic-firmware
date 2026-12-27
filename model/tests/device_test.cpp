@@ -45,6 +45,7 @@ constexpr std::array kGlobalRegisters = std::to_array<Register>({
     {.offset = 0x044, .readable = true, .writable = true, .primary = 0x1FF, .small = 0x1F},
     {.offset = 0x048, .readable = true, .writable = true},
     {.offset = 0x060, .readable = true},
+    {.offset = 0x064, .writable = true},
     {.offset = 0x068, .readable = true, .writable = true},
     {.offset = 0x06C, .readable = true, .writable = true},
     {.offset = 0x070, .readable = true},
@@ -61,6 +62,20 @@ constexpr std::array kGlobalRegisters = std::to_array<Register>({
     {.offset = 0x108, .readable = true},
 });
 
+// Offsets within a queue. The registers of coalescing are not there yet.
+constexpr std::array kQueueRegisters = std::to_array<Register>({
+    {.offset = 0x00, .readable = true},                    // Q_STATE
+    {.offset = 0x04, .writable = true},                    // Q_CMD
+    {.offset = 0x08, .readable = true},                    // Q_HOST
+    {.offset = 0x0C, .readable = true},                    // Q_INFLIGHT
+    {.offset = 0x10, .readable = true},                    // Q_ERR
+    {.offset = 0x14, .readable = true, .writable = true},  // Q_RATE
+    {.offset = 0x18, .readable = true, .writable = true, .primary = 3'036, .small = 3'036},
+    {.offset = 0x1C, .readable = true},                    // Q_BYTES
+    {.offset = 0x20, .readable = true, .writable = true},  // Q_THROTTLED
+    {.offset = 0x24, .readable = true},                    // Q_AGE_US
+});
+
 class EachProfile : public testing::TestWithParam<Profile> {
   public:
     [[nodiscard]] static bool primary() { return GetParam() == Profile::primary; }
@@ -69,8 +84,13 @@ class EachProfile : public testing::TestWithParam<Profile> {
     [[nodiscard]] static std::vector<Register> registers() {
         std::vector<Register> all{kGlobalRegisters.begin(), kGlobalRegisters.end()};
         for (std::uint32_t queue = 0; queue < queues(); ++queue) {
-            all.push_back({.offset = kQ0 + (0x40 * queue), .readable = true});         // Q_STATE
-            all.push_back({.offset = kQ0 + (0x40 * queue) + 0x08, .readable = true});  // Q_HOST
+            for (Register own : kQueueRegisters) {
+                own.offset += kQ0 + (0x40 * queue);
+                all.push_back(own);
+            }
+        }
+        for (std::uint32_t counter = 0; counter < 16; ++counter) {
+            all.push_back({.offset = 0x500 + (4 * counter), .readable = true});
         }
         return all;
     }
@@ -267,6 +287,9 @@ TEST_P(EachProfile, CpuStartChangesOnlyWhatIsListed) {
     device->post_command(std::vector<std::uint8_t>(9));
     device->post_request(std::vector<std::uint8_t>(20));
     device->hold_old_generation(true);
+    device->write(queue_at(1, REG_Q_RATE), 9'765);
+    device->write(queue_at(1, REG_Q_BURST), 1'518);
+    static_cast<void>(device->receive(std::vector<std::uint8_t>(13), device->now_ns(), 0));
     device->write(at(REG_EV_PENDING), 0xFFFFFFFF);
     device->write(at(REG_QUEUE_PENDING), 0xFFFFFFFF);
     device->raise_event(EVENT_TIMER);
@@ -289,6 +312,10 @@ TEST_P(EachProfile, CpuStartChangesOnlyWhatIsListed) {
     change(REG_LINK_STATE, 0);
     change(REG_LINK_RATE, 5'000'000);
     change(REG_QUEUE_BASE + ((queues() - 1) * 0x40) + REG_Q_HOST, 1);
+    change(REG_QUEUE_BASE + 0x40 + REG_Q_RATE, 9'765);
+    change(REG_QUEUE_BASE + 0x40 + REG_Q_BURST, 1'518);
+    change(0x500, 1);  // Received.
+    change(0x508, 1);  // Dropped for its length.
     change(REG_HOST_STATE, 2);
     change(REG_FEAT_DRIVER_LOW, 0x44);
     change(REG_FEAT_DRIVER_HIGH, 0x33);

@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -13,7 +14,9 @@
 #include "interface/settings.h"
 #include "interface/testbench.hpp"
 #include "model/tests/frames.hpp"
+#include "model/tests/guest.hpp"
 #include "model/tests/recording.hpp"
+#include "model/tests/traffic.hpp"
 
 namespace nic {
 namespace {
@@ -69,8 +72,40 @@ class Copy : public testing::Test {
         hardware.advance_to(20'000'050);
     }
 
+    /// Leaves chains of every queue in flight, one that waits for tokens, a frame on the wire
+    /// and one that is not yet classified.
+    void start_queues(Hardware& hardware) {
+        hardware.set_host_enable(3, false);
+        hardware.set_memory(std::array{ram_.region()});
+        const Frame bytes = joined(Frame(12), to_address(kFactoryMac, 1'518));
+        const auto length = static_cast<std::uint32_t>(bytes.size());
+        for (std::uint32_t queue = 0; queue < 5; ++queue) {
+            DriverRing ring{ram_, GuestRam::BASE + (queue * DriverRing::BYTES), 8};
+            const std::uint64_t place = GuestRam::BASE + 0x10000 + (std::uint64_t{queue} * 0x1000);
+            ram_.write(place, bytes);
+            const bool receives = queue == 0 || queue == 2;
+            ring.describe(0, {.address = place,
+                              .length = length,
+                              .flags = receives ? kWrite : kNext,
+                              .next = 1});
+            ring.describe(1, {.address = place + 0x800, .length = 1, .flags = kWrite});
+            for (int chain = 0; chain < 6; ++chain) {
+                ring.offer(0);
+            }
+            hardware.set_ring(queue, ring.setup());
+            hardware.set_host_enable(queue, true);
+            access(hardware, {.address = queue_at(queue, REG_Q_RATE), .value = 900, .write = true});
+            access(hardware, {.address = queue_at(queue, REG_Q_CMD), .value = 1, .write = true});
+        }
+        access(hardware, {.address = at(REG_CC_DONE), .value = 1, .write = true});
+        hardware.receive(to_address(kFactoryMac), hardware.now_ns(), 0);
+        hardware.receive(to_address(kFactoryMac), hardware.now_ns(), 500'000);
+        // Queue 1 has a frame on the wire, and queue 3 one that is ready.
+        hardware.advance_to(hardware.now_ns() + 900);
+    }
+
     void second_part(Hardware& hardware) {
-        for (std::uint32_t offset = 0; offset <= 0x340; offset += 4) {
+        for (std::uint32_t offset = 0; offset <= 0x53C; offset += 4) {
             access(hardware, {.address = at(offset)});
         }
         for (std::uint32_t offset = 0; offset < RETAINED_SIZE; offset += 4) {
@@ -96,6 +131,7 @@ class Copy : public testing::Test {
         hardware.close();
     }
 
+    GuestRam ram_;
     Recording recording_;
     Recording other_recording_;
     Nothing scheduler_;
@@ -118,6 +154,34 @@ TEST_F(Copy, ContinuesLikeTheOriginal) {
     recording_.restart(number, copy.now_ns());
     second_part(copy);
     EXPECT_EQ(recording_.take(), expected);
+}
+
+TEST_F(Copy, ContinuesWithChainsInFlight) {
+    PowerOn options = options_;
+    Latencies latencies;  // Never changes, so both can ask it.
+    options.timing = &latencies;
+    latencies.set(3, DmaStep::data, 50'000);
+    Hardware original{Profile::small, options, recording_};
+    first_part(original);
+    start_queues(original);
+    EXPECT_FALSE(has_fault(recording_.take()));
+    // The memory is the host's, so each run needs the same bytes.
+    const std::vector<std::uint8_t> memory = ram_.read(GuestRam::BASE, GuestRam::SIZE);
+    const std::uint64_t number = recording_.next_number();
+    Hardware copy = original;
+
+    second_part(original);
+    const Entries expected = recording_.take();
+    const std::vector<std::uint8_t> result = ram_.read(GuestRam::BASE, GuestRam::SIZE);
+    for (const Observed kind : {Observed::frame_sent, Observed::fetch, Observed::notify}) {
+        EXPECT_GT(std::ranges::count(expected, kind, &Entry::kind), 3) << name(kind);
+    }
+
+    ram_.write(GuestRam::BASE, memory);
+    recording_.restart(number, copy.now_ns());
+    second_part(copy);
+    EXPECT_EQ(recording_.take(), expected);
+    EXPECT_EQ(ram_.read(GuestRam::BASE, GuestRam::SIZE), result);
 }
 
 TEST_F(Copy, SameCallsGiveTheSameRecord) {
