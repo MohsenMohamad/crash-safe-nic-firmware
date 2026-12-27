@@ -209,5 +209,6 @@ subinterpreters, template strings, `compression.zstd`.
 | `-Wl,--build-id=sha1 -ffile-prefix-map` | RV32, native | Binary identity independent of the build path |
 | `-fsanitize=address,undefined -fno-sanitize-recover=all` | Sanitizer | The first report fails the test |
 | `-g1` | Sanitizer | A report still names function and line, and the build is shorter |
+| `-static-libasan -static-libubsan` | Sanitizer | The same checks. Each call of a function with locals enters the runtime, and as a shared library it needs up to twice the time for that |
 | `-fsanitize=fuzzer-no-link`, `-fsanitize=fuzzer` | Fuzz job, Clang | Coverage for libFuzzer in every object, its main function in `fuzz_commands` only |
 | `-D_GLIBCXX_ASSERTIONS` | All test builds | Checks `span` and `expected` access in optimized code |
