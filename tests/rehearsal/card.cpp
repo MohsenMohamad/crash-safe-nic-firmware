@@ -33,6 +33,15 @@ namespace {
 constexpr std::uint32_t kWord = 4;
 constexpr std::size_t kBankWords = 0x160;
 
+// The order of BEH-01 at one time
+constexpr std::uint32_t kEnd = 0;
+constexpr std::uint32_t kOperation = 1;
+constexpr std::uint32_t kWire = 2;
+constexpr std::uint32_t kLimiter = 3;
+constexpr std::uint32_t kTimer = 4;
+constexpr std::uint32_t kWatchdog = 5;
+constexpr std::uint32_t kArrival = 6;
+
 nic::reference::Limits limits_of(const spec::Numbers& numbers) {
     return {.pairs = numbers.pairs, .unicast = numbers.unicast, .multicast = numbers.multicast};
 }
@@ -128,7 +137,8 @@ Card::Card(nic::Profile profile, const nic::PowerOn& options, nic::Observer& obs
       rate_{numbers_.link_rate_kbit},
       retained_(RETAINED_SIZE / kWord),
       command_number_{options.cc_seq},
-      generation_{options.tbl_gen} {
+      generation_{options.tbl_gen},
+      engine_{numbers_, options, habits, *this} {
     std::ranges::generate(retained_, [&] { return static_cast<std::uint32_t>(random_()); });
     banks_[0] = encode(
         nic::reference::reset_settings(limits_of(numbers_), nic::reference::kFactoryAddress));
@@ -140,12 +150,13 @@ void Card::watch(nic::Scheduler& scheduler, nic::Stimulus& stimulus) {
     stimulus_ = &stimulus;
 }
 
-void Card::record(Observed kind, std::uint32_t address, std::uint32_t value) {
+void Card::record(Observed kind, std::uint32_t address, std::uint32_t value, std::uint64_t guest) {
     observer_->observe({.number = entries_++,
                         .time_ns = now_ns_,
                         .address = address,
                         .value = value,
-                        .kind = kind});
+                        .kind = kind,
+                        .guest = guest});
 }
 
 // Levels and events
@@ -227,6 +238,7 @@ void Card::set_driver_ok(std::uint64_t features) {
 void Card::request_reset() {
     if (host_state_ != 1) {
         host_state_ = 1;
+        reset_unseen_ = true;
         changed(EVENT_HOST, {{.offset = REG_HOST_STATE, .value = host_state_}});
     }
 }
@@ -338,6 +350,13 @@ bool Card::take_restart() { return std::exchange(restarted_, false); }
 // Frames
 
 std::uint32_t Card::oldest() const {
+    if (has("M-07") && !holds_) {
+        std::uint32_t smallest = generation_;
+        for (const Frame& frame : frames_) {
+            smallest = frame.begun ? std::min(smallest, frame.generation) : smallest;
+        }
+        return smallest;
+    }
     std::uint32_t age = 0;
     for (const Frame& frame : frames_) {
         if (frame.begun) {
@@ -369,6 +388,7 @@ void Card::begin_frame(Frame& frame) {
     frame.conditions = {.link_up = link_ == 1, .vlan_filter = ((features_ >> 19U) & 1U) != 0};
     frame.bank = banks_.at(active_);
     record(Observed::classify_begin, frame.number, frame.generation);
+    engine_.count_arrival();
 }
 
 /// The answer of the reference model, unless a defect is planted.
@@ -443,9 +463,19 @@ std::uint32_t Card::outcome_of(const Frame& frame) const {
 void Card::end_frame(std::uint32_t number) {
     const auto frame = std::ranges::find(frames_, number, &Frame::number);
     const std::uint32_t outcome = outcome_of(*frame);
-    const std::uint32_t before = oldest();
-    frames_.erase(frame);
+    frame->ended = true;
     record(Observed::classify_end, number, outcome);
+    if (habits_.part >= 1) {
+        engine_.deliver(number, outcome, frame->bytes);
+    } else {
+        release(number);
+    }
+}
+
+/// Nothing needs the settings of this frame any longer.
+void Card::release(std::uint32_t frame) {
+    const std::uint32_t before = oldest();
+    std::erase_if(frames_, [&](const Frame& each) { return each.number == frame; });
     if (oldest() == before) {
         return;
     }
@@ -468,30 +498,47 @@ Card::Due Card::next_due(bool arrivals) const {
         }
     };
     for (const Frame& frame : frames_) {
+        if (frame.ended) {
+            continue;
+        }
         if (frame.begun) {
             // An end comes first. So a frame without duration ends before the next one starts.
-            consider({.time_ns = frame.end_ns, .order = 0, .frame = frame.number});
+            consider({.time_ns = frame.end_ns, .order = kEnd, .frame = frame.number});
         } else if (arrivals) {
-            consider({.time_ns = frame.arrival_ns, .order = 3, .frame = frame.number});
+            consider({.time_ns = frame.arrival_ns, .order = kArrival, .frame = frame.number});
         }
     }
-    consider({.time_ns = timer_ns_, .order = 1, .frame = 0});
-    consider({.time_ns = watchdog_ns_, .order = 2, .frame = 0});
+    if (const Engine::Due due = engine_.next_due(); due.time_ns != kNever) {
+        std::uint32_t order = kOperation;
+        if (due.kind == Engine::Kind::wire) {
+            order = kWire;
+        } else if (due.kind == Engine::Kind::limiter) {
+            order = kLimiter;
+        }
+        consider({.time_ns = due.time_ns, .order = order, .of_queues = due});
+    }
+    consider({.time_ns = timer_ns_, .order = kTimer});
+    consider({.time_ns = watchdog_ns_, .order = kWatchdog});
     return next;
 }
 
 void Card::apply(const Due& due) {
     now_ns_ = std::max(now_ns_, due.time_ns);
     switch (due.order) {
-        case 1:
+        case kOperation:
+        case kWire:
+        case kLimiter:
+            engine_.apply(due.of_queues);
+            break;
+        case kTimer:
             timer_ns_ = kNever;
             changed(EVENT_TIMER, {{.offset = REG_TIMER_ON, .value = 0}});
             break;
-        case 2:
+        case kWatchdog:
             start_cpu(1);
             restarted_ = true;
             break;
-        case 3:
+        case kArrival:
             begin_frame(*std::ranges::find(frames_, due.frame, &Frame::number));
             break;
         default:
@@ -561,6 +608,7 @@ void Card::access(const nic::Access& access, const std::function<std::uint32_t()
 std::uint32_t Card::read(std::uint32_t address) {
     std::uint32_t result = 0;
     access({.address = address, .value = 0, .write = false}, [&] {
+        reset_unseen_ = reset_unseen_ && address != spec::reg(REG_HOST_STATE);
         const auto value = value_of(address);
         result = value.value_or(0);
         record(Observed::read, address, result);
@@ -584,22 +632,9 @@ void Card::write(std::uint32_t address, std::uint32_t value) {
 
 std::optional<std::uint32_t> Card::queue_value(std::uint32_t offset) const {
     const std::uint32_t queue = offset / REG_QUEUE_STRIDE;
-    switch (offset % REG_QUEUE_STRIDE) {
-        case REG_Q_HOST:
-            return enabled_.at(queue);
-        case REG_Q_STATE:
-        case REG_Q_INFLIGHT:
-        case REG_Q_ERR:
-        case REG_Q_RATE:
-        case REG_Q_BYTES:
-        case REG_Q_THROTTLED:
-        case REG_Q_AGE_US:
-            return 0;
-        case REG_Q_BURST:
-            return 3036;
-        default:
-            return std::nullopt;
-    }
+    return offset % REG_QUEUE_STRIDE == REG_Q_HOST
+               ? std::optional{enabled_.at(queue)}
+               : engine_.register_value(queue, offset % REG_QUEUE_STRIDE);
 }
 
 std::optional<std::uint32_t> Card::value_of(std::uint32_t address) const {
@@ -626,6 +661,10 @@ std::optional<std::uint32_t> Card::value_of(std::uint32_t address) const {
     if (offset >= REG_QUEUE_BASE &&
         offset < REG_QUEUE_BASE + (numbers_.queues() * REG_QUEUE_STRIDE)) {
         return queue_value(offset - REG_QUEUE_BASE);
+    }
+    if (offset >= spec::kCounters &&
+        offset < spec::kCounters + (kWord * nic::reference::kCounters)) {
+        return engine_.counter((offset - spec::kCounters) / kWord);
     }
     switch (offset) {
         case REG_HW_ID:
@@ -698,19 +737,56 @@ bool Card::store_settings(std::uint32_t offset, std::uint32_t value) {
 }
 
 bool Card::store_queue(std::uint32_t offset, std::uint32_t value) {
+    const std::uint32_t queue = offset / REG_QUEUE_STRIDE;
     switch (offset % REG_QUEUE_STRIDE) {
         case REG_Q_CMD:
-            if (value != 0) {
-                misuse(0);
-            }
+            command_queue(queue, value);
             return true;
         case REG_Q_RATE:
+            engine_.set_rate(queue, value);
+            return true;
         case REG_Q_BURST:
+            engine_.set_burst(queue, value);
+            return true;
         case REG_Q_THROTTLED:
+            if ((value & 1U) != 0) {
+                engine_.clear_throttled(queue);
+            }
             return true;
         default:
             return false;
     }
+}
+
+/// START is the only command of part 1. The caller works out why another one is illegal.
+void Card::command_queue(std::uint32_t queue, std::uint32_t value) {
+    const bool legal = habits_.part >= 1 && value == spec::kStartQueue &&
+                       engine_.register_value(queue, REG_Q_STATE) == spec::kDisabled &&
+                       enabled_.at(queue) == 1 && host_state_ == spec::kDriverOk;
+    if (legal) {
+        set_bit(EVENT_QUEUE, queue);
+        engine_.start(queue);
+        return;
+    }
+    if (habits_.part >= 1) {
+        constexpr std::uint32_t kReset = 11;
+        constexpr std::uint32_t kChanged = 13;
+        record(Observed::refused, spec::queue_reg(queue, REG_Q_CMD),
+               reset_unseen_ ? kReset : kChanged);
+    }
+    if (habits_.part >= 1 || value != 0) {
+        misuse(0);
+    }
+}
+
+/// QUE-05.
+void Card::complete_reset() {
+    if (!reset_requested() || !engine_.all_disabled()) {
+        misuse(2);
+        return;
+    }
+    host_state_ = 0;
+    set_bit(EVENT_HOST);
 }
 
 bool Card::store(std::uint32_t address, std::uint32_t value) {
@@ -781,6 +857,10 @@ bool Card::store(std::uint32_t address, std::uint32_t value) {
             event_head_ = value;
             return true;
         case REG_RESET_DONE:
+            if (habits_.part >= 1) {
+                complete_reset();
+            }
+            return true;
         case REG_MB_DONE:
             return true;
         default:
@@ -793,7 +873,7 @@ void Card::arm() {
     const bool due = now_us - compare_ < 0x80000000U;
     timer_ns_ = due ? now_ns_ : ((now_ns_ / 1000) + (compare_ - now_us)) * 1000;
     if (timer_ns_ == now_ns_) {
-        apply({.time_ns = timer_ns_, .order = 1, .frame = 0});
+        apply({.time_ns = timer_ns_, .order = kTimer});
     }
 }
 
@@ -819,6 +899,7 @@ void Card::complete(std::uint32_t value) {
     }
     slot_ = 0;
     set_bit(EVENT_CTRL);
+    engine_.complete_command(static_cast<std::uint8_t>(value >> 16U));
 }
 
 void Card::control_table(std::uint32_t value) {

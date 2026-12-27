@@ -1,0 +1,661 @@
+#include "engine.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "host/checks/spec.hpp"
+#include "host/reference/ring.hpp"
+#include "interface/observation.hpp"
+#include "interface/registers.h"
+#include "interface/testbench.hpp"
+
+namespace rehearsal {
+
+namespace spec = nic::checks::spec;
+using nic::DmaStep;
+using nic::Observed;
+using nic::reference::Cause;
+using nic::reference::Counter;
+using nic::reference::Direction;
+using nic::reference::End;
+using nic::reference::Look;
+
+namespace {
+
+constexpr std::array kSteps = {DmaStep::data, DmaStep::status, DmaStep::element, DmaStep::index};
+
+nic::reference::Rings rings_of(const nic::RingSetup& ring) {
+    return {.descriptors = ring.descriptors,
+            .available = ring.available,
+            .used = ring.used,
+            .size = ring.size};
+}
+
+std::array<std::uint8_t, 8> little_endian(std::uint64_t value) {
+    std::array<std::uint8_t, 8> bytes{};
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+        bytes.at(i) = static_cast<std::uint8_t>(value >> (8 * i));
+    }
+    return bytes;
+}
+
+}  // namespace
+
+std::uint64_t Engine::Chain::frame_bytes() const {
+    if (frame) {
+        return bytes.size();
+    }
+    return end == End::completed ? 0 : transmit_length(content);
+}
+
+std::uint32_t Engine::Chain::used_length() const {
+    return nic::reference::used_length(end, frame_bytes());
+}
+
+Engine::Engine(const spec::Numbers& numbers, const nic::PowerOn& options, const Habits& habits,
+               Surroundings& card)
+    : numbers_{numbers},
+      timing_{options.timing},
+      wire_{options.wire},
+      habits_{habits},
+      random_{habits.seed},
+      card_{&card},
+      memory_{std::make_shared<const std::vector<nic::GuestRegion>>()},
+      queues_(numbers.queues()),
+      counters_{numbers.queues()} {
+    for (std::uint32_t queue = 0; queue < numbers.queues(); ++queue) {
+        queues_[queue].direction = nic::reference::direction_of(queue, numbers.pairs);
+    }
+}
+
+// Calls of the test bench
+
+void Engine::set_memory(std::span<const nic::GuestRegion> regions) {
+    memory_ = std::make_shared<const std::vector<nic::GuestRegion>>(regions.begin(), regions.end());
+}
+
+void Engine::set_ring(std::uint32_t queue, const nic::RingSetup& ring) {
+    queues_.at(queue).ring = ring;
+    queues_.at(queue).next = ring.base;
+}
+
+void Engine::ring_doorbell(std::uint32_t queue) {
+    const Queue& rung = queues_.at(queue);
+    if (has("deaf to doorbells")) {
+        return;
+    }
+    if (rung.direction != Direction::receive) {
+        look(queue);
+    } else if (has("M-60") && rung.state == spec::kRun) {
+        if (const Look found = examine(rung); found.cause != Cause::none) {
+            fail(queue, found.cause);
+        }
+    }
+}
+
+std::uint16_t Engine::next_fetch(std::uint32_t queue) const {
+    return static_cast<std::uint16_t>(queues_.at(queue).next + (has("wrong next index") ? 1 : 0));
+}
+
+void Engine::finish_dma(std::uint64_t chain, DmaStep step) {
+    for (Queue& queue : queues_) {
+        for (Chain& open : queue.chains) {
+            if (auto& operation = open.operations.at(std::to_underlying(step));
+                open.number == chain && operation && !operation->over) {
+                operation->end_ns = card_->now_ns();
+                return;
+            }
+        }
+    }
+    card_->record(Observed::fault, 0, 0, 0);
+}
+
+// What the rest of the card tells
+
+void Engine::start(std::uint32_t queue) {
+    Queue& started = queues_.at(queue);
+    started.state = spec::kRun;
+    started.error = 0;
+    started.next = started.ring.base;
+    started.used = view(*memory_).load16(started.ring.used + 2);
+    started.bucket.fill(card_->now_ns());
+    started.throttled = false;
+    if (started.direction != Direction::receive) {
+        look(queue);
+    } else if (has("M-45")) {
+        if (auto found = examine(started); found.chain) {
+            card_->record(Observed::available_index, queue,
+                          view(*memory_).load16(started.ring.available + 2), 0);
+            fetch(queue, std::move(*found.chain));
+        }
+    }
+}
+
+void Engine::set_rate(std::uint32_t queue, std::uint32_t kbit) {
+    Queue& set = queues_.at(queue);
+    set.rate = kbit;
+    set.bucket.set_rate(card_->now_ns(), kbit);
+}
+
+void Engine::set_burst(std::uint32_t queue, std::uint32_t bytes) {
+    Queue& set = queues_.at(queue);
+    set.burst = bytes;
+    if (!has("M-58")) {
+        set.bucket.set_depth(card_->now_ns(), bytes);
+    }
+}
+
+void Engine::clear_throttled(std::uint32_t queue) { queues_.at(queue).throttled = false; }
+
+void Engine::deliver(std::uint32_t frame, std::uint32_t outcome, std::vector<std::uint8_t> bytes) {
+    if (outcome >= nic::DROP_BASE) {
+        counters_.add(static_cast<Counter>(outcome - nic::DROP_BASE));
+        card_->release(frame);
+        return;
+    }
+    const std::uint32_t queue = 2 * outcome;
+    const Queue& selected = queues_.at(queue);
+    const auto drop = [&](Counter counter) {
+        counters_.add(counter);
+        card_->record(Observed::frame_end, frame, nic::DROP_BASE + std::to_underlying(counter), 0);
+        card_->release(frame);
+    };
+    if (selected.state != spec::kRun || card_->reset_requested()) {
+        drop(Counter::rx_queue);
+        return;
+    }
+    Look found = examine(selected);
+    card_->record(Observed::available_index, queue,
+                  view(*memory_).load16(selected.ring.available + 2), 0);
+    if (found.cause != Cause::none) {
+        fail(queue, found.cause);
+        drop(Counter::rx_ring_error);
+        return;
+    }
+    if (!found.chain) {
+        drop(Counter::rx_no_buffer);
+        return;
+    }
+    Chain& chain = fetch(queue, std::move(*found.chain));
+    chain.frame = frame;
+    chain.bytes = std::move(bytes);
+    chain.end = end_of_receive(chain.content, chain.bytes.size());
+    if (chain.end == End::delivered) {
+        begin(queue, chain, DmaStep::data);
+    } else {
+        chain.worked = true;
+        return_chains(queue);
+    }
+}
+
+void Engine::complete_command(std::uint8_t status) {
+    auto& chains = queues_.back().chains;
+    if (!chains.empty()) {
+        chains.front().status = status;
+        begin(numbers_.queues() - 1, chains.front(), DmaStep::status);
+    }
+}
+
+bool Engine::all_disabled() const {
+    return std::ranges::all_of(queues_,
+                               [](const Queue& queue) { return queue.state == spec::kDisabled; });
+}
+
+bool Engine::holds(std::uint32_t frame) const {
+    return std::ranges::any_of(queues_, [&](const Queue& queue) {
+        return std::ranges::contains(queue.chains, std::optional{frame}, &Chain::frame);
+    });
+}
+
+std::uint32_t Engine::age_us(const Queue& queue) const {
+    std::uint64_t oldest = card_->now_ns();
+    for (const Chain& chain : queue.chains) {
+        for (const auto& operation : chain.operations) {
+            if (operation && !operation->over) {
+                oldest = std::min(oldest, operation->begin_ns);
+            }
+        }
+    }
+    return static_cast<std::uint32_t>((card_->now_ns() - oldest) / spec::kNsPerUs);
+}
+
+std::optional<std::uint32_t> Engine::register_value(std::uint32_t queue,
+                                                    std::uint32_t offset) const {
+    const Queue& at = queues_.at(queue);
+    switch (offset) {
+        case REG_Q_STATE:
+            return at.state;
+        case REG_Q_INFLIGHT:
+            return static_cast<std::uint32_t>(at.chains.size());
+        case REG_Q_ERR:
+            return at.error;
+        case REG_Q_RATE:
+            return at.rate;
+        case REG_Q_BURST:
+            return at.burst;
+        case REG_Q_BYTES:
+            return counters_.bytes(queue);
+        case REG_Q_THROTTLED:
+            return at.throttled || at.held_bytes ? 1 : 0;
+        case REG_Q_AGE_US:
+            return age_us(at);
+        default:
+            return std::nullopt;
+    }
+}
+
+// Rings
+
+nic::reference::Memory Engine::view(const std::vector<nic::GuestRegion>& regions) {
+    std::vector<nic::reference::Region> shown;
+    shown.reserve(regions.size());
+    for (const nic::GuestRegion& region : regions) {
+        shown.push_back({.address = region.address, .bytes = region.bytes});
+    }
+    return nic::reference::Memory{std::move(shown)};
+}
+
+/// The answer of the reference, unless a defect is planted.
+Look Engine::examine(const Queue& queue) const {
+    const auto memory = view(*memory_);
+    const auto rings = rings_of(queue.ring);
+    if (has("M-05") && memory.load16(rings.available + 2) < queue.next) {
+        // The difference without a wrap is far above the size.
+        return {.cause = Cause::pending_count, .chain = {}};
+    }
+    Look found = look_at(memory, rings, queue.direction, queue.next);
+    if (has("M-21") && found.chain &&
+        found.chain->readable.size() + found.chain->writable.size() == rings.size) {
+        return {.cause = Cause::chain_length, .chain = {}};
+    }
+    return found;
+}
+
+void Engine::look(std::uint32_t queue) {
+    Queue& at = queues_.at(queue);
+    std::size_t places = 1;
+    if (at.direction == Direction::transmit) {
+        places = numbers_.pairs == 2 ? 2 : 8;
+    }
+    places += has("one place more") ? 1 : 0;
+    at.held_bytes.reset();
+    bool read = false;
+    const bool stopped = card_->reset_requested() && !has("fetch behind a reset");
+    while (at.state == spec::kRun && !stopped && at.chains.size() < places) {
+        if (!read || maybe()) {
+            card_->record(Observed::available_index, queue,
+                          view(*memory_).load16(at.ring.available + 2), 0);
+            read = true;
+        }
+        Look found = examine(at);
+        if (found.cause != Cause::none) {
+            fail(queue, found.cause);
+            return;
+        }
+        if (!found.chain) {
+            return;
+        }
+        at.link_at_limiter = at.link_at_limiter.value_or(card_->link_up());
+        const bool wrong_length = at.direction == Direction::transmit &&
+                                  end_of_transmit(*found.chain, true) == End::tx_length;
+        if (at.direction == Direction::transmit && (!wrong_length || has("M-46")) &&
+            !passes_limiter(at, transmit_length(*found.chain))) {
+            return;
+        }
+        Chain& chain = fetch(queue, std::move(*found.chain));
+        if (wrong_length) {
+            chain.end = End::tx_length;
+            chain.worked = true;
+            return_chains(queue);
+        } else {
+            begin(queue, chain, DmaStep::data);
+        }
+    }
+}
+
+/// A frame that has to wait stays in the ring, and the queue remembers its length.
+bool Engine::passes_limiter(Queue& queue, std::uint64_t bytes) {
+    if (has("no limiter")) {
+        return true;
+    }
+    if (!queue.bucket.passes(card_->now_ns(), bytes)) {
+        queue.throttled = true;
+        queue.held_bytes = bytes;
+        return false;
+    }
+    queue.bucket.take(card_->now_ns(), bytes);
+    return true;
+}
+
+void Engine::fail(std::uint32_t queue, Cause cause) {
+    Queue& failed = queues_.at(queue);
+    failed.state = spec::kError;
+    failed.error = std::to_underlying(cause);
+    const std::uint32_t base = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE);
+    std::vector<Surroundings::Level> levels = {{.offset = base + REG_Q_STATE, .value = 5},
+                                               {.offset = base + REG_Q_ERR, .value = failed.error}};
+    if (maybe()) {
+        std::swap(levels.front(), levels.back());
+    }
+    card_->queue_changed(queue, levels);
+}
+
+Engine::Chain& Engine::fetch(std::uint32_t queue, nic::reference::Chain content) {
+    Queue& at = queues_.at(queue);
+    Chain chain;
+    chain.number = next_chain_++;
+    chain.content = std::move(content);
+    chain.memory = memory_;
+    chain.link_at_limiter = at.link_at_limiter.value_or(card_->link_up());
+    at.link_at_limiter.reset();
+    if (at.direction == Direction::transmit) {
+        chain.end = End::sent;
+        counters_.add(Counter::tx_fetched);
+    }
+    ++at.next;
+    card_->record(Observed::fetch, queue, chain.content.head, chain.number);
+    return at.chains.emplace_back(std::move(chain));
+}
+
+// DMA
+
+void Engine::begin(std::uint32_t queue, Chain& chain, DmaStep step) {
+    const std::uint64_t latency = timing_ != nullptr
+                                      ? timing_->latency_ns(queue, chain.number, step)
+                                      : nic::DmaTiming::DEFAULT_NS;
+    const std::uint64_t now_ns = card_->now_ns();
+    chain.operations.at(std::to_underlying(step)) = {
+        .begin_ns = now_ns,
+        .end_ns = latency == nic::DmaTiming::STUCK
+                      ? kNever
+                      : now_ns + latency - (has("early end") ? 100 : 0),
+        .over = false};
+    card_->record(Observed::dma_begin, queue, std::to_underlying(step), chain.number);
+}
+
+void Engine::write(std::uint32_t queue, const Chain& chain, std::uint64_t to,
+                   std::span<const std::uint8_t> bytes) {
+    for (const nic::GuestRegion& region : *chain.memory) {
+        if (to >= region.address && to - region.address < region.bytes.size()) {
+            const auto place = region.bytes.subspan(to - region.address, bytes.size());
+            std::ranges::copy(std::as_bytes(bytes), place.begin());
+            break;
+        }
+    }
+    card_->record(Observed::guest_write, queue, static_cast<std::uint32_t>(bytes.size()), to);
+}
+
+/// One entry for each buffer, or for buffers that follow each other.
+void Engine::write_buffers(std::uint32_t queue, const Chain& chain,
+                           std::span<const std::uint8_t> bytes) {
+    std::vector<nic::reference::Buffer> places;
+    std::size_t left = bytes.size();
+    const bool merges = maybe();
+    for (const nic::reference::Buffer& buffer : chain.content.writable) {
+        const auto size = static_cast<std::uint32_t>(std::min<std::size_t>(left, buffer.length));
+        left -= size;
+        if (size == 0) {
+            continue;
+        }
+        if (merges && !places.empty() &&
+            places.back().address + places.back().length == buffer.address) {
+            places.back().length += size;
+        } else {
+            places.push_back({.address = buffer.address, .length = size});
+        }
+    }
+    for (const nic::reference::Buffer& place : places) {
+        write(queue, chain, place.address, bytes.first(place.length));
+        bytes = bytes.subspan(place.length);
+    }
+}
+
+void Engine::end_operation(std::uint32_t queue, Chain& chain, DmaStep step) {
+    Queue& at = queues_.at(queue);
+    if (auto& operation = chain.operations.at(std::to_underlying(step)); operation) {
+        operation->over = true;
+    }
+    const bool mark_first = maybe();
+    const auto mark = [&](bool first) {
+        if (first == mark_first) {
+            card_->record(Observed::dma_end, queue, std::to_underlying(step), chain.number);
+        }
+    };
+    mark(true);
+    switch (step) {
+        case DmaStep::data:
+            if (at.direction == Direction::receive) {
+                Bytes bytes = nic::reference::received_bytes(chain.bytes);
+                if (has("M-19")) {
+                    bytes[10] = 0;
+                }
+                write_buffers(queue, chain, bytes);
+                chain.worked = true;
+                mark(false);
+                return_chains(queue);
+            } else if (at.direction == Direction::transmit) {
+                chain.bytes = gather(view(*chain.memory), chain.content,
+                                     nic::reference::kHeaderBytes, nic::reference::kLongestFrame);
+                mark(false);
+                choose_frames(queue);
+            } else {
+                mark(false);
+                card_->fill_slot(
+                    gather(view(*chain.memory), chain.content, 0, chain.content.readable_bytes()));
+            }
+            break;
+        case DmaStep::status:
+            write_buffers(queue, chain, std::span{&chain.status, 1});
+            chain.worked = true;
+            mark(false);
+            return_chains(queue);
+            break;
+        case DmaStep::element: {
+            const auto rings = rings_of(at.ring);
+            const auto bytes =
+                little_endian(chain.content.head | (std::uint64_t{chain.used_length()} << 32U));
+            write(queue, chain, rings.used_element(at.used), bytes);
+            card_->record(Observed::used_element, queue, rings.slot(at.used), chain.number);
+            mark(false);
+            break;
+        }
+        case DmaStep::index: {
+            const std::uint16_t flags = view(*memory_).load16(at.ring.available);
+            const auto bytes = little_endian(static_cast<std::uint16_t>(at.used + 1));
+            write(queue, chain, at.ring.used + 2, std::span{bytes}.first(2));
+            ++at.used;
+            card_->record(Observed::used_index, queue, at.used, chain.number);
+            mark(false);
+            report(queue, flags);
+            end_chain(queue);
+            break;
+        }
+    }
+}
+
+/// Every chain is due for a notification as long as coalescing is off.
+void Engine::report(std::uint32_t queue, std::uint16_t flags_before) {
+    if (has("M-66")) {
+        card_->record(Observed::notify, queue, 0, 0);
+        return;
+    }
+    const std::uint16_t flags =
+        has("M-17") ? flags_before : view(*memory_).load16(queues_.at(queue).ring.available);
+    card_->record(Observed::available_flags, queue, flags, 0);
+    if ((flags & 1U) == 0) {
+        card_->record(Observed::notify, queue, 0, 0);
+    }
+}
+
+/// The used index is visible.
+void Engine::end_chain(std::uint32_t queue) {
+    Queue& at = queues_.at(queue);
+    const Chain ended = std::move(at.chains.front());
+    at.chains.pop_front();
+    counters_.end(queue, ended.end, ended.frame_bytes());
+    if (ended.frame) {
+        if (has("M-14") && ended.end == End::buffer_size) {
+            counters_.add(Counter::rx_delivered);
+        }
+        const std::uint32_t outcome =
+            ended.end == End::delivered
+                ? queue
+                : nic::DROP_BASE + std::to_underlying(Counter::rx_buffer_size);
+        card_->record(Observed::frame_end, *ended.frame, outcome, 0);
+        card_->release(*ended.frame);
+    }
+    if (at.direction != Direction::receive) {
+        look(queue);
+    }
+}
+
+/// Element and index begin behind steps 5 and 6, in the order of the chains.
+void Engine::return_chains(std::uint32_t queue) {
+    for (Chain& chain : queues_.at(queue).chains) {
+        if (chain.operation(DmaStep::index)) {
+            continue;
+        }
+        if (!chain.worked) {
+            return;
+        }
+        begin(queue, chain, DmaStep::element);
+        begin(queue, chain, DmaStep::index);
+    }
+}
+
+// Wire
+
+/// Decides about the frames whose turn has come, by the link state of this moment.
+void Engine::choose_frames(std::uint32_t queue) {
+    for (Chain& chain : queues_.at(queue).chains) {
+        if (chain.worked) {
+            continue;
+        }
+        const auto& data = chain.operation(DmaStep::data);
+        if (chain.ready || !data || !data->over) {
+            break;
+        }
+        if (has("M-62") ? chain.link_at_limiter : card_->link_up()) {
+            chain.ready = true;
+            break;
+        }
+        chain.end = End::tx_link;
+        chain.worked = true;
+    }
+    return_chains(queue);
+}
+
+void Engine::start_wire() {
+    std::uint32_t ready = 0;
+    for (std::uint32_t queue = 0; queue < numbers_.queues(); ++queue) {
+        ready |= std::ranges::any_of(queues_[queue].chains, &Chain::ready) ? 1U << queue : 0U;
+    }
+    const std::uint32_t queue =
+        nic::reference::next_on_the_wire(ready, has("M-47") ? std::nullopt : last_served_);
+    const Chain& chain = *std::ranges::find_if(queues_.at(queue).chains, &Chain::ready);
+    const std::uint64_t time = nic::reference::wire_ns(chain.frame_bytes(), card_->link_rate()) +
+                               (has("slow wire") ? 1 : 0);
+    sending_ = {.queue = queue, .chain = chain.number, .end_ns = card_->now_ns() + time};
+    last_served_ = queue;
+}
+
+void Engine::frame_left() {
+    if (!sending_) {
+        return;
+    }
+    const Sending left = *sending_;
+    sending_.reset();
+    Chain& chain = *std::ranges::find(queues_.at(left.queue).chains, left.chain, &Chain::number);
+    chain.ready = false;
+    chain.worked = true;
+    if (wire_ != nullptr) {
+        wire_->sent(card_->now_ns(), std::as_bytes(std::span{chain.bytes}));
+    }
+    card_->record(Observed::frame_sent, left.queue, static_cast<std::uint32_t>(chain.frame_bytes()),
+                  chain.number);
+    choose_frames(left.queue);
+}
+
+// Time
+
+Engine::Due Engine::next_due() const {
+    Due next;
+    const auto consider = [&](const Due& due) {
+        if (std::tie(due.time_ns, due.kind) < std::tie(next.time_ns, next.kind)) {
+            next = due;
+        }
+    };
+    bool ready = false;
+    for (std::uint32_t queue = 0; queue < numbers_.queues(); ++queue) {
+        const Queue& at = queues_[queue];
+        consider(next_operation(queue));
+        ready |= std::ranges::any_of(at.chains, &Chain::ready);
+        if (at.held_bytes) {
+            const auto passes = at.bucket.passes_at(card_->now_ns(), *at.held_bytes);
+            consider({.time_ns = passes ? *passes + (has("late limiter") ? 1 : 0) : kNever,
+                      .kind = Kind::limiter,
+                      .queue = queue});
+        }
+    }
+    if (sending_) {
+        consider({.time_ns = sending_->end_ns, .kind = Kind::left});
+    } else if (ready) {
+        consider({.time_ns = card_->now_ns(), .kind = Kind::wire});
+    }
+    return next;
+}
+
+Engine::Due Engine::next_operation(std::uint32_t queue) const {
+    Due next;
+    // Of the returns only the oldest one can become visible.
+    bool returns = true;
+    for (const Chain& chain : queues_[queue].chains) {
+        for (const DmaStep step : kSteps) {
+            const auto& operation = chain.operation(step);
+            const bool of_return = step == DmaStep::element || step == DmaStep::index;
+            if (!operation || operation->over || (of_return && !returns)) {
+                continue;
+            }
+            returns = returns && !of_return;
+            const std::uint64_t time_ns = std::max(operation->end_ns, card_->now_ns());
+            if (time_ns < next.time_ns) {
+                next = {.time_ns = time_ns,
+                        .kind = Kind::operation,
+                        .queue = queue,
+                        .chain = chain.number,
+                        .step = step};
+            }
+        }
+    }
+    return next;
+}
+
+void Engine::apply(const Due& due) {
+    switch (due.kind) {
+        case Kind::operation:
+            end_operation(
+                due.queue,
+                *std::ranges::find(queues_.at(due.queue).chains, due.chain, &Chain::number),
+                due.step);
+            break;
+        case Kind::left:
+            frame_left();
+            break;
+        case Kind::wire:
+            start_wire();
+            break;
+        case Kind::limiter:
+            look(due.queue);
+            break;
+    }
+}
+
+}  // namespace rehearsal

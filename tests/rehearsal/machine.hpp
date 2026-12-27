@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 
 #include "card.hpp"
@@ -18,5 +19,8 @@ namespace rehearsal {
                                                        const nic::PowerOn& options,
                                                        nic::Observer& observer,
                                                        const Habits& habits);
+[[nodiscard]] std::unique_ptr<nic::GuestClock> make_guest_clock(nic::Machine& machine,
+                                                                std::uint64_t now_ns,
+                                                                const Habits& habits);
 
 }  // namespace rehearsal

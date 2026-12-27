@@ -30,7 +30,9 @@ Chosen& chosen() {
     return arguments;
 }
 
-rehearsal::Habits habits() { return {.defect = chosen().defect, .seed = chosen().seed}; }
+rehearsal::Habits habits() {
+    return {.defect = chosen().defect, .seed = chosen().seed, .part = directed::built_part()};
+}
 
 /// Keeps the first line that a check has written.
 class FirstViolation final : public testing::EmptyTestEventListener {
@@ -52,9 +54,6 @@ class FirstViolation final : public testing::EmptyTestEventListener {
 
 }  // namespace
 
-std::uint32_t directed::built_stage() { return 2; }
-std::uint32_t directed::built_part() { return 0; }
-
 std::unique_ptr<nic::Machine> nic::make_machine(Profile profile, const PowerOn& options,
                                                 Observer& observer, Scheduler& scheduler) {
     return rehearsal::make_machine(profile, options, observer, scheduler, habits());
@@ -63,6 +62,10 @@ std::unique_ptr<nic::Machine> nic::make_machine(Profile profile, const PowerOn& 
 std::unique_ptr<nic::Device> nic::make_device(Profile profile, const PowerOn& options,
                                               Observer& observer) {
     return rehearsal::make_device(profile, options, observer, habits());
+}
+
+std::unique_ptr<nic::GuestClock> nic::make_guest_clock(Machine& machine, std::uint64_t now_ns) {
+    return rehearsal::make_guest_clock(machine, now_ns, habits());
 }
 
 int main(int argc, char** argv) {
