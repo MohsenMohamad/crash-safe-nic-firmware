@@ -39,16 +39,18 @@ std::string_view phase_name(Phase phase) {
 void Tally::add(std::uint32_t address, std::uint32_t value, bool write) {
     constexpr std::uint64_t kPrime = 0x100000001B3;
     ++count_;
-    for (const std::uint64_t word : {std::uint64_t{address}, std::uint64_t{value},
-                                     write ? std::uint64_t{1} : std::uint64_t{0}}) {
-        hash_ = (hash_ ^ word) * kPrime;
-    }
+    hash_ = (hash_ ^ address) * kPrime;
+    hash_ = (hash_ ^ value) * kPrime;
+    hash_ = (hash_ ^ (write ? 1U : 0U)) * kPrime;
 }
 
 void RecordCheck::observe(const Observation& entry, const Timeline& before) {
     sampled();
     check_order(entry);
-    if (before.stage >= 2) {
+    // Most entries are accesses that end no command.
+    const bool plain = entry.kind == Observed::read ||
+                       (entry.kind == Observed::write && entry.address != spec::reg(REG_CC_DONE));
+    if (before.stage >= 2 && (!plain || !unshown_.empty())) {
         check_told(entry, before);
     }
     switch (entry.kind) {

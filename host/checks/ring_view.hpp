@@ -159,6 +159,10 @@ class RingView {
     /// The time of the last entry or call. Behind it everything that was due has happened.
     [[nodiscard]] std::uint64_t now_ns() const { return now_ns_; }
     [[nodiscard]] const std::vector<Queue>& queues() const { return queues_; }
+    /// The queues in which something can become due, as bits: those with a chain or a frame,
+    /// with a chain that the device must know, with an error, or with a report of this
+    /// moment. In the others there is nothing to judge while time passes.
+    [[nodiscard]] std::uint32_t busy() const { return busy_; }
     [[nodiscard]] const Chain* chain(std::uint32_t queue, std::uint64_t number) const;
     [[nodiscard]] std::uint64_t next_chain() const { return next_chain_; }
     [[nodiscard]] const std::shared_ptr<const reference::Memory>& memory() const { return memory_; }
@@ -183,7 +187,9 @@ class RingView {
     [[nodiscard]] std::optional<Bytes> arriving_command() const;
     /// The frame that is on the wire at this time. The wire chooses when everything of one
     /// time is over.
-    [[nodiscard]] std::optional<Sending> sending(const DeviceView& device) const;
+    [[nodiscard]] std::optional<Sending> sending(const DeviceView& device) const {
+        return sending_ || busy_ == 0 ? sending_ : next_sending(device);
+    }
 
     /// The used ring as the device must have left it.
     struct UsedRing {
@@ -198,6 +204,16 @@ class RingView {
     /// counters, Q_INFLIGHT, Q_BYTES, Q_THROTTLED and Q_AGE_US.
     [[nodiscard]] std::optional<std::uint32_t> value(std::uint32_t address, std::uint64_t time_ns,
                                                      const DeviceView& device) const;
+    /// Those of one queue.
+    struct QueueValues {
+        std::uint32_t in_flight = 0;
+        std::uint32_t bytes = 0;
+        std::uint32_t age_us = 0;
+        /// Nothing if the entries leave it open.
+        std::optional<std::uint32_t> throttled;
+    };
+    [[nodiscard]] QueueValues queue_values(std::uint32_t queue, std::uint64_t time_ns,
+                                           const DeviceView& device) const;
     /// Rises with every entry that can change one of them.
     [[nodiscard]] std::uint64_t changes() const { return changes_; }
 
@@ -220,9 +236,10 @@ class RingView {
     void write_used(std::uint32_t queue, const Chain& chain, std::size_t offset,
                     std::uint64_t value, std::size_t size);
     [[nodiscard]] Chain* chain(std::uint32_t queue, std::uint64_t number);
-    [[nodiscard]] std::optional<std::uint32_t> queue_value(const spec::QueueRegister& address,
-                                                           std::uint64_t time_ns,
-                                                           const DeviceView& device) const;
+    [[nodiscard]] std::optional<Sending> next_sending(const DeviceView& device) const;
+    [[nodiscard]] std::optional<std::uint32_t> throttled(std::uint32_t queue,
+                                                         const DeviceView& device) const;
+    void note_busy();
     [[nodiscard]] bool held(std::uint32_t queue, const DeviceView& device) const;
 
     spec::Numbers numbers_;
@@ -238,6 +255,7 @@ class RingView {
     reference::Counters counters_;
     std::vector<Outcome> outcomes_;
     std::uint64_t changes_ = 0;
+    std::uint32_t busy_ = 0;
 };
 
 }  // namespace nic::checks

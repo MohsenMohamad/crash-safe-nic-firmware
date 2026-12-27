@@ -51,7 +51,7 @@ void WireCheck::pass_time(const Observation& at, const Timeline& before) {
         check_limiter(at, before);
         check_wire(at, before);
     }
-    if (at.time_ns > before.rings.now_ns()) {
+    if (at.time_ns > before.rings.now_ns() && !(recorded_.empty() && received_.empty())) {
         check_cable(at);
     }
 }
@@ -81,7 +81,7 @@ void WireCheck::observe(const Observation& entry, const Timeline& before) {
 }
 
 void WireCheck::check_limiter(const Observation& entry, const Timeline& before) {
-    for (std::uint32_t queue = 0; queue < before.rings.queues().size(); ++queue) {
+    for (const std::uint32_t queue : spec::SetBits{before.rings.busy()}) {
         if (before.rings.queues()[queue].direction != Direction::transmit ||
             !before.rings.must_look(queue, before.device)) {
             continue;
@@ -164,11 +164,16 @@ void WireCheck::check_cable(const Observation& entry) {
 // CHK-COUNT
 
 void CountCheck::pass_time(const Observation& at, const Timeline& before) {
-    if (at.time_ns <= before.rings.now_ns()) {
-        return;
+    if (at.time_ns > before.rings.now_ns() &&
+        (before.rings.busy() != 0 || !before.rings.outcomes().empty())) {
+        check_settled(at, before);
     }
-    for (const RingView::Queue& queue : before.rings.queues()) {
-        for (const RingView::Frame& frame : queue.frames) {
+}
+
+/// Each frame of the last time has its outcome.
+void CountCheck::check_settled(const Observation& at, const Timeline& before) {
+    for (const std::uint32_t queue : spec::SetBits{before.rings.busy()}) {
+        for (const RingView::Frame& frame : before.rings.queues()[queue].frames) {
             fail(at, "BEH-03", std::format("frame {} for queue {}", frame.number, frame.queue),
                  "a chain or a drop when its classification ends", "neither");
         }
@@ -185,7 +190,12 @@ void CountCheck::observe(const Observation& entry, const Timeline& before) {
     }
     pass_time(entry, before);
     if (entry.kind == Observed::read) {
-        check_value(entry, before, entry.address, entry.value);
+        if (const auto expected = before.rings.value(entry.address, entry.time_ns, before.device)) {
+            sampled();
+            if (*expected != entry.value) {
+                report(entry, before, entry.address, *expected, entry.value);
+            }
+        }
     } else if (entry.kind == Observed::frame_end) {
         check_frame(entry, before);
     } else if (entry.kind == Observed::frame_sent) {
@@ -239,16 +249,8 @@ void CountCheck::check_frame(const Observation& entry, const Timeline& before) {
     }
 }
 
-void CountCheck::check_value(const Observation& entry, const Timeline& now, std::uint32_t address,
-                             std::uint32_t actual) {
-    const auto expected = now.rings.value(address, entry.time_ns, now.device);
-    if (!expected) {
-        return;
-    }
-    sampled();
-    if (*expected == actual) {
-        return;
-    }
+void CountCheck::report(const Observation& entry, const Timeline& now, std::uint32_t address,
+                        std::uint32_t expected, std::uint32_t actual) {
     if (const auto queue = spec::queue_register(address, now.device.numbers().queues())) {
         static constexpr std::array<std::pair<std::uint32_t, std::string_view>, 4> kNames = {
             {{REG_Q_INFLIGHT, "Q_INFLIGHT"},
@@ -259,29 +261,39 @@ void CountCheck::check_value(const Observation& entry, const Timeline& now, std:
             kNames, queue->offset, &std::pair<std::uint32_t, std::string_view>::first);
         const std::string_view name = found == kNames.end() ? "register" : found->second;
         fail(entry, queue->offset == REG_Q_THROTTLED ? "DEV-08" : "queue registers",
-             std::format("{} of queue {}", name, queue->queue), std::to_string(*expected),
+             std::format("{} of queue {}", name, queue->queue), std::to_string(expected),
              std::to_string(actual));
         return;
     }
     const auto counter = static_cast<Counter>((address - spec::reg(spec::kCounters)) / 4);
     fail(entry, rule_of(counter),
          std::format("counter {}, {}", std::to_underlying(counter), name(counter)),
-         std::to_string(*expected), std::to_string(actual));
+         std::to_string(expected), std::to_string(actual));
 }
 
 void CountCheck::compare(const Observation& last, const Timeline& now, const Stimulus& card) {
+    // This runs behind every write, so it does nothing else as long as all values agree.
+    sampled();
     Observation at = last;
     at.time_ns = card.now_ns();
+    const auto check = [&](std::uint32_t offset, std::uint32_t expected) {
+        if (const std::uint32_t actual = card.peek(offset); actual != expected) {
+            report(at, now, spec::reg(offset), expected, actual);
+        }
+    };
     for (std::uint32_t counter = 0; counter < reference::kCounters; ++counter) {
-        const std::uint32_t offset = spec::kCounters + (4 * counter);
-        check_value(at, now, spec::reg(offset), card.peek(offset));
+        check(spec::kCounters + (4 * counter),
+              now.rings.counters().value(static_cast<Counter>(counter)));
     }
     for (std::uint32_t queue = 0; queue < now.device.numbers().queues(); ++queue) {
-        for (const std::uint32_t offset :
-             {REG_Q_INFLIGHT, REG_Q_BYTES, REG_Q_THROTTLED, REG_Q_AGE_US}) {
-            const std::uint32_t address = spec::queue_reg(queue, offset);
-            check_value(at, now, address, card.peek(address - REGISTER_BASE));
+        const std::uint32_t base = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE);
+        const auto expected = now.rings.queue_values(queue, at.time_ns, now.device);
+        check(base + REG_Q_INFLIGHT, expected.in_flight);
+        check(base + REG_Q_BYTES, expected.bytes);
+        if (expected.throttled) {
+            check(base + REG_Q_THROTTLED, *expected.throttled);
         }
+        check(base + REG_Q_AGE_US, expected.age_us);
     }
 }
 

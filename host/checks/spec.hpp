@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -108,6 +109,33 @@ inline constexpr std::array<std::string_view, EVENT_COUNT> kEventNames = {
     "FATAL", "HOST", "QUEUE", "CTRL", "TABLE", "TIMER", "MBOX", "LINK"};
 
 [[nodiscard]] constexpr std::uint32_t bit(std::uint32_t event) { return 1U << event; }
+
+/// The numbers of the bits that are set, the lowest first: `for (n : SetBits(mask))`.
+class SetBits {
+  public:
+    class Iterator {
+      public:
+        constexpr explicit Iterator(std::uint32_t left) : left_{left} {}
+        [[nodiscard]] constexpr std::uint32_t operator*() const {
+            return static_cast<std::uint32_t>(std::countr_zero(left_));
+        }
+        constexpr Iterator& operator++() {
+            left_ &= left_ - 1;
+            return *this;
+        }
+        [[nodiscard]] constexpr bool operator==(const Iterator&) const = default;
+
+      private:
+        std::uint32_t left_;
+    };
+
+    constexpr explicit SetBits(std::uint32_t mask) : mask_{mask} {}
+    [[nodiscard]] constexpr Iterator begin() const { return Iterator{mask_}; }
+    [[nodiscard]] static constexpr Iterator end() { return Iterator{0}; }
+
+  private:
+    std::uint32_t mask_;
+};
 
 [[nodiscard]] constexpr std::uint32_t reg(std::uint32_t offset) {
     return std::uint32_t{REGISTER_BASE} + offset;

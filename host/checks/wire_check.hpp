@@ -53,8 +53,9 @@ class CountCheck final : public Check {
     void compare(const Observation& last, const Timeline& now, const Stimulus& card);
 
   private:
-    void check_value(const Observation& entry, const Timeline& now, std::uint32_t address,
-                     std::uint32_t actual);
+    void report(const Observation& entry, const Timeline& now, std::uint32_t address,
+                std::uint32_t expected, std::uint32_t actual);
+    void check_settled(const Observation& at, const Timeline& before);
     void check_frame(const Observation& entry, const Timeline& before);
 };
 

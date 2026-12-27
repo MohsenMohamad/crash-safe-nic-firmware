@@ -256,7 +256,9 @@ void RegisterCheck::check_bits(const Observation& entry, const DeviceView& devic
 void RegisterCheck::check_stage_2(const Observation& entry, const Timeline& before) {
     check_settled(entry, before);
     check_shown_bank(entry, before);
-    check_frames_due(entry, before.host);
+    if (!before.host.frames().empty()) {
+        check_frames_due(entry, before.host);
+    }
     switch (entry.kind) {
         case Observed::read:
         case Observed::write:
