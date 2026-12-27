@@ -3,9 +3,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 
 #include "host/checks/spec.hpp"
+#include "host/reference/ring.hpp"
 #include "interface/testbench.hpp"
 
 /// What host, link and hardware can bring about at all, by docs/spec. A record that
@@ -38,6 +41,17 @@ inline constexpr std::size_t kLargestFrame = 65'535;
 
 /// Whether a driver may negotiate these features and start the queues (HIF-01, HIF-03).
 [[nodiscard]] bool may_negotiate(std::uint64_t features);
+
+/// What a call may not do.
+struct Refusal {
+    std::string_view limit;
+    std::string actual;
+};
+/// Regions that do not overlap and do not pass the end of the address space.
+[[nodiscard]] std::optional<Refusal> refuse_memory(std::span<const GuestRegion> regions);
+/// The rings of a queue in this memory (docs/verification/stage-3.md, Limits).
+[[nodiscard]] std::optional<Refusal> refuse_ring(const RingSetup& ring,
+                                                 const reference::Memory& memory, Profile profile);
 
 /// CC_STATE and MB_STATE of a full slot that holds this number of bytes.
 [[nodiscard]] constexpr std::uint32_t full_slot(std::uint32_t bytes) { return (bytes << 16U) | 1U; }

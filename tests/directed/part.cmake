@@ -1,0 +1,15 @@
+# The lowest part of stage 3 that the four libraries have (docs/plan.md, Parts of stage 3).
+# 0 if one of them has no NIC_PART or does not exist.
+set(built_part 1)
+foreach(library IN ITEMS firmware model machine adapter)
+  set(part 0)
+  if(TARGET ${library})
+    get_target_property(part ${library} NIC_PART)
+  endif()
+  if(NOT part)
+    set(part 0)
+  endif()
+  if(part LESS built_part)
+    set(built_part ${part})
+  endif()
+endforeach()

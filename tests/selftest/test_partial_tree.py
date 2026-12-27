@@ -88,6 +88,7 @@ def enter(tmp_path, monkeypatch):
             "docs/toolchain.md",
             "tests/defects/stage1.toml",
             "tests/directed/CMakeLists.txt",
+            "tests/directed/part.cmake",
         ):
             (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(jobs.ROOT / name, tmp_path / name)

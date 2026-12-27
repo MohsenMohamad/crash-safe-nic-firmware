@@ -5,7 +5,8 @@
 #
 # The target property NIC_STAGE says which stage a library has. A library without it has
 # stage 1. The lowest of the three decides which rules hold. The rows of stage 2 are
-# linked if it is 2 and the preset asks for them with DIRECTED_STAGE.
+# linked if it is 2 and the preset asks for them with DIRECTED_STAGE. While stage 3 comes
+# in parts, NIC_PART says how many of them a library has, 0 without it.
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
@@ -41,16 +42,19 @@ foreach(library IN ITEMS firmware model machine)
     set(built_stage ${stage})
   endif()
 endforeach()
+include(part.cmake)
 # ci/run.sh directed reads these files. If the first one is empty, the tests exist up to
-# the stage in the second one.
+# the stage in the second one and the part in the third one.
 file(WRITE "${CMAKE_BINARY_DIR}/directed-missing.txt" "${missing}")
 file(WRITE "${CMAKE_BINARY_DIR}/directed-stage.txt" "${built_stage}")
+file(WRITE "${CMAKE_BINARY_DIR}/directed-part.txt" "${built_part}")
 if(missing)
   return()
 endif()
 
 add_executable(directed_tests stage.cpp)
-target_compile_definitions(directed_tests PRIVATE BUILT_STAGE=${built_stage})
+target_compile_definitions(directed_tests
+    PRIVATE BUILT_STAGE=${built_stage} BUILT_PART=${built_part})
 if(built_stage GREATER_EQUAL 2 AND DIRECTED_STAGE GREATER_EQUAL 2)
   target_link_libraries(directed_tests PRIVATE directed_objects_2)
 endif()

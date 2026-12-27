@@ -48,18 +48,24 @@ bool was_read(std::span<const Access> accesses, std::uint32_t address) {
 }
 
 std::string describe(const Observation& entry) {
-    static constexpr std::array<std::string_view, 15> kKinds = {
-        "cpu_start", "pass_begin", "pass_end",       "wait_begin",   "wait_end",
-        "read",      "write",      "level",          "pending",      "lost",
-        "fault",     "closed",     "classify_begin", "classify_end", "config_read"};
+    static constexpr std::array<std::string_view, 29> kKinds = {
+        "cpu_start",      "pass_begin",   "pass_end",        "wait_begin",
+        "wait_end",       "read",         "write",           "level",
+        "pending",        "lost",         "fault",           "closed",
+        "classify_begin", "classify_end", "config_read",     "available_index",
+        "fetch",          "dma_begin",    "dma_end",         "guest_write",
+        "used_element",   "used_index",   "available_flags", "notify",
+        "config_notify",  "frame_sent",   "frame_end",       "discard",
+        "refused"};
     const auto kind = kKinds.at(std::to_underlying(entry.kind));
-    return std::format("{} {} {} at {} ns", kind, hex(entry.address), hex(entry.value),
-                       entry.time_ns);
+    return std::format("{} {} {} {:#x} at {} ns", kind, hex(entry.address), hex(entry.value),
+                       entry.guest, entry.time_ns);
 }
 
 bool equal(const Observation& one, const Observation& other) {
     return one.number == other.number && one.time_ns == other.time_ns &&
-           one.address == other.address && one.value == other.value && one.kind == other.kind;
+           one.address == other.address && one.value == other.value && one.kind == other.kind &&
+           one.guest == other.guest;
 }
 
 }  // namespace
@@ -74,6 +80,9 @@ void RestartCheck::observe(const Observation& entry, const Timeline& before) {
     }
     if (entry.kind == Observed::write && before.cpu.phase() == Phase::start) {
         check_start_write(entry, before);
+    }
+    if (entry.kind == Observed::write && entry.address == spec::reg(REG_PANIC)) {
+        fail(entry, "SYS-08", "internal check of the firmware", "never fails", "PANIC is written");
     }
 }
 

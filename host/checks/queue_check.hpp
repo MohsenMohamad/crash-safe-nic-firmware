@@ -1,0 +1,44 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+
+#include "host/checks/check.hpp"
+#include "host/checks/pass_view.hpp"
+#include "interface/observation.hpp"
+
+namespace nic::checks {
+
+/// CHK-QUEUE: the command table recomputed from what the pass has read (QRC-01). An illegal
+/// command must be one that was legal by those reads, and the race that the device names is
+/// worked out again. Of the states only DISABLED has its commands here, the others follow
+/// with the life of a queue.
+class QueueCheck final : public Check {
+  public:
+    QueueCheck() : Check{CheckId::queue} {}
+
+    void observe(const Observation& entry, const Timeline& before) override;
+
+  private:
+    void check_refused(const Observation& entry);
+    void check_command(const Observation& entry, const Timeline& before, std::uint32_t queue);
+    void check_calls(const Observation& entry, const Timeline& before);
+    void follow(const Observation& entry);
+
+    /// RESET_REQ was raised behind the last read of HOST_STATE.
+    bool reset_since_ = false;
+    /// The illegal command that needs its `refused`, with the race that explains it.
+    std::optional<Observation> refused_;
+    std::uint32_t explained_ = 0;
+};
+
+/// CHK-RATE: the floor before each START of a TX queue (QRC-04), and never more than the
+/// link rate for all queues together.
+class RateCheck final : public Check {
+  public:
+    RateCheck() : Check{CheckId::rate} {}
+
+    void observe(const Observation& entry, const Timeline& before) override;
+};
+
+}  // namespace nic::checks

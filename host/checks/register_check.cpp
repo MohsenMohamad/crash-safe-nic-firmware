@@ -36,23 +36,9 @@ bool is_device_side(Observed kind) {
         case Observed::config_read:
             return true;
         default:
-            return false;
+            // Everything about rings and DMA.
+            return kind >= Observed::available_index;
     }
-}
-
-/// The queue register at this address, as an offset from the base of its queue.
-struct QueueRegister {
-    std::uint32_t queue = 0;
-    std::uint32_t offset = 0;
-};
-
-std::optional<QueueRegister> queue_register(std::uint32_t address, std::uint32_t queues) {
-    const std::uint32_t base = spec::queue_reg(0, 0);
-    if (address < base || address >= spec::queue_reg(queues, 0)) {
-        return std::nullopt;
-    }
-    return QueueRegister{.queue = (address - base) / REG_QUEUE_STRIDE,
-                         .offset = (address - base) % REG_QUEUE_STRIDE};
 }
 
 }  // namespace
@@ -82,7 +68,11 @@ void RegisterCheck::observe(const Observation& entry, const Timeline& before) {
             } else if (entry.address == spec::reg(REG_PANIC)) {
                 restart_ = spec::kCausePanic;
             }
-            owe(device.events_caused_by(entry), 0);
+            if (const auto started = device.queue_started_by(entry)) {
+                owe(device.events_caused_by(entry), 1U << *started);
+            } else {
+                owe(device.events_caused_by(entry), 0);
+            }
             break;
         case Observed::level:
             check_level(entry, device);
@@ -235,7 +225,7 @@ void RegisterCheck::check_level(const Observation& entry, const DeviceView& devi
             fail(entry, "record", "level", "every register except the time", hex(entry.address));
             break;
         default:
-            if (const auto found = queue_register(entry.address, device.numbers().queues());
+            if (const auto found = spec::queue_register(entry.address, device.numbers().queues());
                 found && (found->offset == REG_Q_STATE || found->offset == REG_Q_HOST)) {
                 set.queues = 1U << found->queue;
             }
@@ -324,8 +314,14 @@ void RegisterCheck::check_access(const Observation& entry, const Timeline& befor
 }
 
 void RegisterCheck::check_misuse(const Observation& entry, const DeviceView& device) {
-    // A refused CC_DONE belongs to CHK-ACK.
-    if (device.misuse_of(entry) == 0 || entry.address == spec::reg(REG_CC_DONE)) {
+    // A refused CC_DONE belongs to CHK-ACK, and a queue command to CHK-QUEUE.
+    const auto queue = spec::queue_register(entry.address, device.numbers().queues());
+    if (device.misuse_of(entry) == 0 || entry.address == spec::reg(REG_CC_DONE) || queue) {
+        return;
+    }
+    if (entry.address == spec::reg(REG_RESET_DONE)) {
+        fail(entry, "QUE-05", "write of RESET_DONE", "a requested reset, and every queue DISABLED",
+             "refused");
         return;
     }
     if (entry.address == spec::reg(REG_TBL_CTL) && !device.settings().open() && entry.value == 1) {
@@ -337,6 +333,15 @@ void RegisterCheck::check_misuse(const Observation& entry, const DeviceView& dev
     fail(entry, "transaction", std::format("write of {}", hex(entry.address)),
          device.settings().open() ? "no BEGIN in an open transaction" : "an open transaction",
          device.settings().open() ? "BEGIN" : "none");
+}
+
+void RegisterCheck::check_step(const Observation& last, std::uint64_t from_ns,
+                               std::uint64_t to_ns) {
+    sampled();
+    if (to_ns > from_ns && to_ns - from_ns > spec::kLongestStepNs) {
+        fail(last, "BEH-05", "step under the guest clock", "1,000,000 ns at most",
+             std::format("from {} to {} ns", from_ns, to_ns));
+    }
 }
 
 /// The bytes of the command. Those behind it are not defined.
@@ -403,7 +408,10 @@ void RegisterCheck::check_frame(const Observation& entry, const Timeline& before
     sampled();
     const bool begins = entry.kind == Observed::classify_begin;
     if (begins) {
-        frame_began_ns_ = entry.time_ns;
+        // A frame can end a wait. The first access then comes behind it, at the same time.
+        if (before.cpu.phase() != Phase::waiting || before.device.events() != 0) {
+            frame_began_ns_ = entry.time_ns;
+        }
         if (entry.value != before.device.generation()) {
             fail(entry, "RXC-02", std::format("generation of frame {}", entry.address),
                  hex(before.device.generation()), hex(entry.value));

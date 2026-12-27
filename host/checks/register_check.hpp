@@ -19,6 +19,9 @@ class RegisterCheck final : public Check {
     explicit RegisterCheck(Cpu cpu) : Check{CheckId::registers}, cpu_{cpu} {}
 
     void observe(const Observation& entry, const Timeline& before) override;
+    /// Under the guest clock the card goes on until `to_ns` (BEH-05). The accesses of a pass
+    /// may have brought it further already.
+    void check_step(const Observation& last, std::uint64_t from_ns, std::uint64_t to_ns);
 
   private:
     void check_overdue(const Observation& entry, const Timeline& before);
