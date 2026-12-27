@@ -44,17 +44,18 @@ class Tee final : public Observer {
   public:
     explicit Tee(Observer& other) : other_{&other} {}
     void observe(const Observation& entry) noexcept override {
-        entries.push_back({.time_ns = entry.time_ns,
-                           .kind = entry.kind,
-                           .address = entry.address,
-                           .value = entry.value,
-                           .guest = entry.guest});
+        entries_.push_back({.time_ns = entry.time_ns,
+                            .kind = entry.kind,
+                            .address = entry.address,
+                            .value = entry.value,
+                            .guest = entry.guest});
         other_->observe(entry);
     }
-    Entries entries;
+    [[nodiscard]] const Entries& entries() const { return entries_; }
 
   private:
     Observer* other_;
+    Entries entries_;
 };
 
 class Nothing final : public Scheduler {
@@ -279,7 +280,7 @@ TEST_F(Process, StartOfAGuest) {
                                    R"({"event":"control_queue_base","value":0})",
                                    R"({"event":"driver_ready"})"}));
     // VHU-05: the reset comes before DRIVER_OK.
-    Entries host = tee_->entries;
+    Entries host = tee_->entries();
     std::erase_if(host, [](const Entry& entry) {
         return entry.address != at(REG_HOST_STATE) || entry.kind != Observed::level;
     });
@@ -287,7 +288,7 @@ TEST_F(Process, StartOfAGuest) {
     EXPECT_EQ(host.front().value, 1);
     EXPECT_EQ(host.back().value, 2);
     EXPECT_EQ(machine_->peek(REG_FEAT_DRIVER_LOW), kFeatures & 0xFFFFFFFF);
-    EXPECT_FALSE(has_fault(tee_->entries));
+    EXPECT_FALSE(has_fault(tee_->entries()));
 }
 
 /// VHU-05: any other base is a guest that goes on.
@@ -296,7 +297,7 @@ TEST_F(Process, OtherBaseRequestsNoReset) {
     send_memory(memory_);
     send_state(Request::set_vring_base, kControlQueue, 1);
     run(kMs);
-    EXPECT_FALSE(std::ranges::contains(tee_->entries, Observed::level, [](const Entry& entry) {
+    EXPECT_FALSE(std::ranges::contains(tee_->entries(), Observed::level, [](const Entry& entry) {
         return entry.address == at(REG_HOST_STATE) ? entry.kind : Observed::closed;
     }));
 }
@@ -317,7 +318,7 @@ TEST_F(Process, QueueNeedsKickAndEnable) {
     EXPECT_EQ(on(), 0);
     send_kick(2);
     EXPECT_EQ(on(), 1);
-    EXPECT_FALSE(has_fault(tee_->entries));
+    EXPECT_FALSE(has_fault(tee_->entries()));
 }
 
 /// VHU-09 is for queues that are on.
@@ -419,7 +420,7 @@ TEST_F(Process, RingOutsideGuestMemory) {
     send_descriptors(kLast);
     EXPECT_EQ(take_lines(), Lines{});
     EXPECT_EQ(machine_->peek(queue_at(4, REG_Q_HOST) - REGISTER_BASE), 1);
-    EXPECT_FALSE(has_fault(tee_->entries));
+    EXPECT_FALSE(has_fault(tee_->entries()));
 }
 
 /// VHU-04, as far as a queue can stop yet.
@@ -470,7 +471,7 @@ TEST_F(Process, ChainsKeepTheirMemory) {
     // The rings of `other` are empty, so nothing is fetched there.
     kicks_.at(1).raise();
     run(kMs);
-    EXPECT_FALSE(has_fault(tee_->entries));
+    EXPECT_FALSE(has_fault(tee_->entries()));
 }
 
 TEST_F(Process, EndOfTheConnection) {
