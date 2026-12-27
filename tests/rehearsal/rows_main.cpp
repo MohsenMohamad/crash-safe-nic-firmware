@@ -53,6 +53,7 @@ class FirstViolation final : public testing::EmptyTestEventListener {
 }  // namespace
 
 std::uint32_t directed::built_stage() { return 2; }
+std::uint32_t directed::built_part() { return 0; }
 
 std::unique_ptr<nic::Machine> nic::make_machine(Profile profile, const PowerOn& options,
                                                 Observer& observer, Scheduler& scheduler) {

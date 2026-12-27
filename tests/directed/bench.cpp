@@ -38,12 +38,15 @@ namespace {
 // Behind this many passes a loop that should have become idle is given up.
 constexpr int kPassLimit = 10'000;
 
-constexpr std::array<CheckId, nic::checks::kCheckCount> kChecks = {
-    CheckId::harness, CheckId::registers, CheckId::loop,      CheckId::time,
-    CheckId::trace,   CheckId::host,      CheckId::restart,   CheckId::acknowledge,
-    CheckId::bank,    CheckId::window,    CheckId::classifier};
+constexpr std::array kChecks = {
+    CheckId::harness,    CheckId::registers, CheckId::loop,        CheckId::time, CheckId::trace,
+    CheckId::host,       CheckId::restart,   CheckId::acknowledge, CheckId::bank, CheckId::window,
+    CheckId::classifier, CheckId::ring,      CheckId::chain,       CheckId::dma,  CheckId::count,
+    CheckId::notify,     CheckId::queue,     CheckId::rate};
 
-nic::checks::Judgement judgement() { return {.stage = built_stage(), .left_out = checks_off()}; }
+nic::checks::Judgement judgement() {
+    return {.stage = built_stage(), .part = built_part(), .left_out = checks_off()};
+}
 
 void report(const nic::checks::Suite& suite, std::initializer_list<CheckId> needed) {
     for (const auto& violation : suite.violations()) {
@@ -132,6 +135,9 @@ void Bench::observe(const nic::Observation& entry) noexcept {
         commits_.push_back(entry.time_ns);
     } else if (entry.kind == nic::Observed::level && entry.address == spec::reg(REG_CC_SEQ)) {
         ++commands_;
+    }
+    if (on_entry) {
+        on_entry(entry);
     }
 }
 
@@ -244,9 +250,9 @@ void Bench::finish(std::initializer_list<CheckId> needed) {
 DeviceBench::DeviceBench(std::uint32_t time_us)
     : DeviceBench{nic::PowerOn{.time_us = time_us, .hw_id = {}, .interface_version = {}}} {}
 
-DeviceBench::DeviceBench(const nic::PowerOn& options)
-    : device_{std::make_unique<nic::checks::JudgedDevice>(nic::Profile::primary, options,
-                                                          judgement(), nic::make_device, this)} {}
+DeviceBench::DeviceBench(const nic::PowerOn& options, nic::Profile profile)
+    : device_{std::make_unique<nic::checks::JudgedDevice>(profile, options, judgement(),
+                                                          nic::make_device, this)} {}
 
 DeviceBench::~DeviceBench() {
     if (!finished_) {
@@ -255,6 +261,9 @@ DeviceBench::~DeviceBench() {
 }
 
 void DeviceBench::observe(const nic::Observation& entry) noexcept {
+    if (keep_entries_) {
+        entries_.push_back(entry);
+    }
     timer_fired_ |= entry.kind == nic::Observed::level &&
                     entry.address == spec::reg(REG_TIMER_ON) && entry.value == 0;
     commits_ += is_commit(entry) ? 1 : 0;

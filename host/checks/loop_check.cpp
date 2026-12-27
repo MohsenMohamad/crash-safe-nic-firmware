@@ -154,7 +154,8 @@ void LoopCheck::check_repeated_read(const Observation& entry, const PassView& cp
 }
 
 /// Only an execution changes the settings: in the CTRL pass that starts it, or in a
-/// TABLE pass if it waits (decision 43).
+/// TABLE pass if it waits (decision 43). The reset step does so too, from part 1 of stage 3
+/// on.
 void LoopCheck::check_execution(const Observation& entry, const Timeline& before) {
     const bool settings =
         entry.address == spec::reg(REG_TBL_CTL) ||
@@ -166,6 +167,12 @@ void LoopCheck::check_execution(const Observation& entry, const Timeline& before
     const auto served = before.cpu.served();
     if ((served == EVENT_CTRL && before.command.started_in_this_pass()) ||
         (served == EVENT_TABLE && before.command.waits())) {
+        return;
+    }
+    if (settings && before.part >= 1 && before.device.reset_requested() &&
+        (served == EVENT_HOST || served == EVENT_QUEUE || served == EVENT_TIMER ||
+         served == EVENT_TABLE)) {
+        // The reset step.
         return;
     }
     fail(entry, "CCX-02", std::format("write of {}", hex(entry.address)),

@@ -66,7 +66,58 @@ void AckCheck::observe(const Observation& entry, const Timeline& before) {
     }
 }
 
+/// HRS-01 and RST-03.
+void BankCheck::check_reset(const Observation& entry, const Timeline& before) {
+    const DeviceView& device = before.device;
+    const bool request = entry.kind == Observed::level &&
+                         entry.address == spec::reg(REG_HOST_STATE) &&
+                         (entry.value & spec::kResetRequest) != 0;
+    if (request || entry.kind == Observed::cpu_start) {
+        resets_ = 0;
+        defaults_ = false;
+        return;
+    }
+    if (entry.kind != Observed::write) {
+        return;
+    }
+    if (device.commits(entry) && defaults_ && device.reset_requested()) {
+        ++resets_;
+        if (resets_ > 1) {
+            fail(entry, "HRS-01", "commits of the defaults", "one for each request and CPU start",
+                 std::to_string(resets_));
+        }
+    }
+    if (entry.address == spec::reg(REG_TBL_CTL)) {
+        constexpr std::uint32_t kDefaults = 3;
+        defaults_ = entry.value == kDefaults;
+    }
+    if (!device.completes_reset(entry)) {
+        return;
+    }
+    sampled();
+    if (resets_ == 0 || !device.table_is_idle()) {
+        fail(entry, "HRS-01", "RESET_DONE",
+             "behind the commit of the defaults, when TBL_OLDEST equals TBL_GEN",
+             resets_ == 0 ? "without the commit" : "while a frame holds older settings");
+        return;
+    }
+    const Bank* bank = before.host.bank(device.generation());
+    if (bank == nullptr) {
+        return;
+    }
+    auto expected = before.host.model();
+    expected.reset();
+    if (bank->problem) {
+        fail(entry, "RST-03", bank->problem->field, bank->problem->expected, bank->problem->actual);
+    } else if (const auto different = first_difference(expected.settings(), bank->settings)) {
+        fail(entry, "RST-03", different->field, different->expected, different->actual);
+    }
+}
+
 void BankCheck::observe(const Observation& entry, const Timeline& before) {
+    if (before.part >= 1) {
+        check_reset(entry, before);
+    }
     const auto& pending = before.host.model().pending();
     if (!before.device.completes_command(entry) || ack_->rejected(entry) || !pending) {
         return;

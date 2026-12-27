@@ -1,5 +1,6 @@
 #include "host/checks/class_check.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <format>
 #include <string>
@@ -23,6 +24,9 @@ constexpr std::uint64_t kControlVlan = std::uint64_t{1} << 19U;
 
 void ClassCheck::observe(const Observation& entry, const Timeline& before) {
     std::erase_if(ended_, [&](const Ended& ended) { return judge_frame(ended, before); });
+    if (before.part >= 1) {
+        check_delivery(entry, before);
+    }
     if (entry.kind == Observed::classify_begin) {
         const auto link = before.device.value(spec::reg(REG_LINK_STATE), entry.time_ns);
         open_[entry.address] = {
@@ -39,6 +43,36 @@ void ClassCheck::observe(const Observation& entry, const Timeline& before) {
         open_.erase(open);
         if (!judge_frame(ended, before)) {
             ended_.push_back(std::move(ended));
+        }
+    }
+}
+
+/// CTL-17. The generations wrap, so the sign of their difference counts.
+void ClassCheck::check_delivery(const Observation& entry, const Timeline& before) {
+    if (before.device.completes_command(entry)) {
+        completing_ = before.device.generation();
+        return;
+    }
+    const std::uint32_t control = before.device.numbers().queues() - 1;
+    if (entry.kind == Observed::dma_end && entry.address == control &&
+        entry.value == std::to_underlying(DmaStep::status)) {
+        completed_ = completing_;
+        return;
+    }
+    if (entry.kind != Observed::guest_write || !completed_ || entry.address >= control) {
+        return;
+    }
+    const std::uint32_t completed = *completed_;
+    for (const RingView::Chain& chain : before.rings.queues()[entry.address].chains) {
+        const bool written = std::ranges::any_of(chain.pieces, [&](const RingView::Piece& piece) {
+            return entry.guest >= piece.address && entry.guest - piece.address < piece.touched;
+        });
+        if (written && chain.frame && chain.frame->generation - completed >= 0x80000000U) {
+            fail(entry, "CTL-17",
+                 std::format("write to a buffer of queue {} for frame {}", entry.address,
+                             chain.frame->number),
+                 std::format("a frame that holds {} or a later generation", hex(completed)),
+                 hex(chain.frame->generation));
         }
     }
 }

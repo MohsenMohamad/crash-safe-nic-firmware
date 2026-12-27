@@ -30,6 +30,8 @@ namespace directed {
 /// The lowest stage that the linked firmware and device model have. Its rules hold for
 /// the rows and the checks. Each executable defines it.
 [[nodiscard]] std::uint32_t built_stage();
+/// The lowest part of stage 3 that both have, 0 for none.
+[[nodiscard]] std::uint32_t built_part();
 
 /// A test fails if its trigger never happened. The runner of the planted defects
 /// reads the line that `trigger` prints.
@@ -56,6 +58,8 @@ std::vector<nic::checks::CheckId> checks_off();
 struct Hooks {
     std::function<void(const nic::Access&)> on_before;
     std::function<void(const nic::Access&)> on_after;
+    /// After the checks have seen the entry. Only for what the driver writes to guest memory.
+    std::function<void(const nic::Observation&)> on_entry;
 };
 
 /// The firmware on the device model, with every check. A test that leaves before
@@ -133,7 +137,7 @@ class DeviceBench final : public nic::Observer {
   public:
     /// `time_us` is the first value of TIME_US.
     explicit DeviceBench(std::uint32_t time_us);
-    explicit DeviceBench(const nic::PowerOn& options);
+    explicit DeviceBench(const nic::PowerOn& options, nic::Profile profile = nic::Profile::primary);
     DeviceBench(const DeviceBench&) = delete;
     DeviceBench& operator=(const DeviceBench&) = delete;
     DeviceBench(DeviceBench&&) = delete;
@@ -147,6 +151,9 @@ class DeviceBench final : public nic::Observer {
     [[nodiscard]] nic::checks::JudgedDevice& device() { return *device_; }
     [[nodiscard]] nic::checks::Suite& suite() { return device_->suite(); }
     [[nodiscard]] bool timer_fired() const { return timer_fired_; }
+    /// All entries, from a call to `keep_entries` on.
+    [[nodiscard]] const std::vector<nic::Observation>& entries() const { return entries_; }
+    void keep_entries() { keep_entries_ = true; }
     /// The number of COMMITs that the test has written.
     [[nodiscard]] std::size_t commits() const { return commits_; }
     /// The pair or the drop of a frame, by its number. Nothing before its end.
@@ -155,6 +162,8 @@ class DeviceBench final : public nic::Observer {
                     nic::checks::CheckId::harness, nic::checks::CheckId::registers});
 
   private:
+    std::vector<nic::Observation> entries_;
+    bool keep_entries_ = false;
     bool timer_fired_ = false;
     std::size_t commits_ = 0;
     std::map<std::uint64_t, std::uint32_t> outcomes_;

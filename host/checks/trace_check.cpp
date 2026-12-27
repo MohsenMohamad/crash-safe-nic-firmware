@@ -37,6 +37,9 @@ void TraceCheck::observe(const Observation& entry, const Timeline& before) {
     if (before.stage >= 2) {
         follow_command(entry, before);
     }
+    if (before.part >= 1) {
+        follow_queues(entry, before);
+    }
     switch (entry.kind) {
         case Observed::cpu_start:
             expected_ = {spec::trace_word(spec::kTraceStart, entry.value)};
@@ -87,6 +90,20 @@ void TraceCheck::follow_command(const Observation& entry, const Timeline& before
     }
 }
 
+/// Record 3 for each queue command, record 6 behind RESET_DONE.
+void TraceCheck::follow_queues(const Observation& entry, const Timeline& before) {
+    if (entry.kind == Observed::pass_begin || entry.kind == Observed::cpu_start) {
+        queue_commands_.clear();
+    }
+    const auto written = spec::queue_register(entry.address, before.device.numbers().queues());
+    if (entry.kind == Observed::write && written && written->offset == REG_Q_CMD) {
+        --queue_commands_[spec::trace_word(spec::kTraceQueueCommand, entry.value, written->queue)];
+    }
+    if (before.device.completes_reset(entry)) {
+        expected_.push_back(spec::trace_word(spec::kTraceResetDone, 0));
+    }
+}
+
 void TraceCheck::check_header(const Observation& entry, const Timeline& before) {
     sampled();
     const auto magic = before.device.value(spec::kTraceMagicAddress, entry.time_ns);
@@ -131,9 +148,16 @@ void TraceCheck::check_record(const Observation& entry, const Timeline& before,
     const auto pass_time = before.cpu.pass_time();
     const std::uint32_t code = rest.value_or(0) & 0xFFU;
     const bool of_command = code == kCommandRead || code == kCommandDone;
+    const bool of_queues = code == spec::kTraceQueueCommand || code == spec::kTraceResetDone;
     const bool of_later_stage = code > spec::kTraceEventServed && code <= spec::kTraceLastCode &&
-                                (before.stage < 2 || !of_command);
+                                (before.stage < 2 || !of_command) &&
+                                (before.part < 1 || !of_queues);
     if (of_later_stage && time && time == pass_time) {
+        return;
+    }
+    if (before.part >= 1 && code == spec::kTraceQueueCommand && time && time == pass_time) {
+        ++queue_commands_[rest.value_or(0)];
+        ++records_;
         return;
     }
     if (expected_.empty()) {
@@ -166,6 +190,13 @@ void TraceCheck::check_end(const Observation& entry, const Timeline& before) {
     if (!expected_.empty()) {
         fail(entry, "TRC-01", "record of this pass or start",
              words(before.cpu.pass_time(), expected_.front()), "not written");
+    }
+    for (const auto& [record, more] : queue_commands_) {
+        if (more != 0) {
+            fail(entry, "TRC-01", "record of a queue command",
+                 more < 0 ? words(before.cpu.pass_time(), record) : std::string{"none"},
+                 more < 0 ? std::string{"not written"} : words(before.cpu.pass_time(), record));
+        }
     }
 }
 

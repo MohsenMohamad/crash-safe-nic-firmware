@@ -30,7 +30,8 @@ class AckCheck final : public Check {
 };
 
 /// CHK-BANK: at each CC_DONE that CHK-ACK accepts, the active bank holds the one legal
-/// set of settings, and TBL_GEN rose by 1 for OK and by 0 for ERR.
+/// set of settings, and TBL_GEN rose by 1 for OK and by 0 for ERR. At RESET_DONE it holds
+/// the values of the reset (RST-03), written once and behind which no frame holds older ones.
 class BankCheck final : public Check {
   public:
     explicit BankCheck(const AckCheck& ack) : Check{CheckId::bank}, ack_{&ack} {}
@@ -38,7 +39,13 @@ class BankCheck final : public Check {
     void observe(const Observation& entry, const Timeline& before) override;
 
   private:
+    void check_reset(const Observation& entry, const Timeline& before);
+
     const AckCheck* ack_;
+    /// The open transaction has the defaults, and how many of these were committed since the
+    /// request of the reset and since the CPU start.
+    bool defaults_ = false;
+    std::uint32_t resets_ = 0;
 };
 
 /// CHK-WINDOW: an execution reads each word of the command window at most once (CCX-01).

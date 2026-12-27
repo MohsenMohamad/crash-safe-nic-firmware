@@ -31,7 +31,7 @@ total.add(card.coverage());
 
 | Part | Meaning |
 | --- | --- |
-| `Judgement` | `stage`: the lower one of the stages that firmware and device model have, from the CMake property `NIC_STAGE`. `left_out` stays empty |
+| `Judgement` | `stage`: the lower one of the stages that firmware and device model have, from the CMake property `NIC_STAGE`. `part`: the same for the parts of stage 3, from `NIC_PART`, 0 without it. `left_out` stays empty |
 | `nic::make_machine` | An argument, so the library `checks` needs neither firmware nor device model. A test may pass a stand-in of its own |
 | `scheduler`, `observer` | Yours, both may be left out. They get each call after the checks. The stimulus of a scheduler is the judged card, so its calls are judged too. Never call the card behind it |
 | `suite()` | The state for weights: `suite().timeline().host.command()` is the command in the slot, `.host.model().settings()` the settings that hold, `.device.table_is_idle()` whether an old generation is held, `.device.events()` the pending events |
@@ -44,6 +44,18 @@ and the list of the [journal](journal.hpp). `suite().journal().keep_passes(false
 switches that list off for a long run.
 
 One machine exists at a time, because the firmware has one state structure.
+
+## Rings
+
+From part 1 of stage 3 on, the checks follow each chain through guest memory. They read the
+rings and buffers there when the card looks at them, and compare the bytes when it writes.
+
+- The test owns the memory. It may change a buffer while the driver owns it, and a ring by the rules of virtio.
+- The timing and the wire of `PowerOn` stay those of the test. The checks listen in between.
+- Commands go through the control queue. `post_command` is for a card without rings.
+- `peek` is compared by itself, after each call and around each access.
+- `follow_guest_clock()` says that a guest clock drives the card. From then on each step is judged by BEH-05.
+- `unfinished()` counts the chains in flight, too. A chain that waits for tokens is not in flight.
 
 ## End of an episode
 
@@ -85,3 +97,7 @@ A call outside its limits judges nothing. `CHK-HARNESS` rejects it with the rule
 | `hold_old_generation` | On only between passes. That is outside of every transaction |
 | `lose_next` | Any event except TIMER, whose loss ends in a CPU restart |
 | `raise_event`, `raise_queue`, `read_config` | At any time |
+| `set_memory` | Regions with bytes that do not overlap |
+| `set_ring` | A queue in DISABLED that the host has not enabled. A size that is a power of two, up to 256 in the primary and 8 in the small profile. Aligned to 16, 2 and 4, and each ring in one region |
+| `set_host_enable`, `set_driver_ok` | Each enabled queue has its rings before DRIVER_OK |
+| `ring_doorbell` | Any queue that exists, in every state |

@@ -4,15 +4,20 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "host/checks/check.hpp"
 #include "host/checks/coverage.hpp"
+#include "host/checks/device_view.hpp"
 #include "host/checks/limits.hpp"
+#include "host/checks/pass_view.hpp"
 #include "host/checks/record_check.hpp"
+#include "host/checks/spec.hpp"
 #include "host/checks/suite.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
@@ -24,8 +29,33 @@ namespace nic::checks {
 struct Judgement {
     /// The lowest stage that firmware and device model have.
     std::uint32_t stage = 1;
+    /// The lowest part of stage 3 that both have, 0 for none.
+    std::uint32_t part = 0;
     /// Checks that are left out, for the last step of a qualification.
     std::vector<CheckId> left_out;
+};
+
+/// Tells the checks how long each operation takes, and what leaves the cable. The timing and
+/// the wire of the test, if there are any, decide and get the same.
+class Taps final : private DmaTiming, private Wire {
+  public:
+    Taps(Suite& suite, const PowerOn& options)
+        : suite_{&suite}, timing_{options.timing}, wire_{options.wire} {}
+    /// The options for the card.
+    [[nodiscard]] PowerOn connect(PowerOn options) {
+        options.timing = this;
+        options.wire = this;
+        return options;
+    }
+
+  private:
+    [[nodiscard]] std::uint64_t latency_ns(std::uint32_t queue, std::uint64_t chain,
+                                           DmaStep step) noexcept override;
+    void sent(std::uint64_t time_ns, std::span<const std::byte> frame) noexcept override;
+
+    Suite* suite_;
+    DmaTiming* timing_;
+    Wire* wire_;
 };
 
 /// Everything that both kinds of card need: each call reaches the checks before the
@@ -61,16 +91,25 @@ class Judged : public Card {
         }
     }
     void set_host_enable(std::uint32_t queue, bool enabled) override {
-        card_->set_host_enable(queue, enabled);
+        if (!enabled ||
+            require_rings(1U << queue, "set_host_enable", timeline().device.driver_ok())) {
+            card_->set_host_enable(queue, enabled);
+            show();
+        }
     }
     void set_driver_ok(std::uint64_t negotiated_features) override {
         if (suite_.require(may_negotiate(negotiated_features), "set_driver_ok",
                            "offered features with CTRL_VQ, MQ and VERSION_1",
-                           std::format("{:#018x}", negotiated_features))) {
+                           std::format("{:#018x}", negotiated_features)) &&
+            require_rings(enabled_queues(), "set_driver_ok", true)) {
             card_->set_driver_ok(negotiated_features);
+            show();
         }
     }
-    void request_reset() override { card_->request_reset(); }
+    void request_reset() override {
+        card_->request_reset();
+        show();
+    }
     void post_command(std::span<const std::uint8_t> bytes) override {
         if (suite_.require(bytes.size() >= kCommandBytes.smallest, "post_command",
                            "2 bytes or more", std::to_string(bytes.size())) &&
@@ -103,6 +142,45 @@ class Judged : public Card {
                    ? card_->active_word(offset)
                    : 0;
     }
+    void set_memory(std::span<const GuestRegion> regions) override {
+        if (accept(refuse_memory(regions), "set_memory")) {
+            suite_.set_memory(regions, now_ns());
+            card_->set_memory(regions);
+            show();
+        }
+    }
+    void set_ring(std::uint32_t queue, const RingSetup& ring) override {
+        const DeviceView& device = timeline().device;
+        if (require_queue(queue, "set_ring") &&
+            suite_.require(
+                device.queue_state(queue) == spec::kDisabled && !device.host_enabled(queue),
+                "set_ring", "a queue in DISABLED that the host has not enabled",
+                std::format("queue {} in state {}", queue, device.queue_state(queue))) &&
+            accept(refuse_ring(ring, *timeline().rings.memory(), profile_), "set_ring")) {
+            suite_.set_ring(queue, ring);
+            card_->set_ring(queue, ring);
+            show();
+        }
+    }
+    void ring_doorbell(std::uint32_t queue) override {
+        if (require_queue(queue, "ring_doorbell")) {
+            suite_.ring_doorbell(queue, now_ns());
+            card_->ring_doorbell(queue);
+            show();
+        }
+    }
+    [[nodiscard]] std::uint16_t next_fetch(std::uint32_t queue) const override {
+        return card_->next_fetch(queue);
+    }
+    [[nodiscard]] std::uint32_t peek(std::uint32_t offset) const override {
+        return card_->peek(offset);
+    }
+    void finish_dma(std::uint64_t chain, DmaStep step) override {
+        suite_.finish_dma(chain, step, now_ns());
+        card_->finish_dma(chain, step);
+        show();
+    }
+    void expire_coalescing(std::uint32_t queue) override { card_->expire_coalescing(queue); }
     void hold_old_generation(bool on) override {
         suite_.hold_old_generation(on);
         card_->hold_old_generation(on);
@@ -117,8 +195,17 @@ class Judged : public Card {
     void raise_queue(std::uint32_t queue) override { card_->raise_queue(queue); }
     void lose_next(std::uint32_t event) override { card_->lose_next(event); }
     void restart_cpu(std::uint32_t cause) override { card_->restart_cpu(cause); }
-    void run_until(std::uint64_t time_ns) override { card_->run_until(time_ns); }
+    void run_until(std::uint64_t time_ns) override {
+        if (guest_clock_) {
+            suite_.step(now_ns(), time_ns);
+        }
+        card_->run_until(time_ns);
+        show();
+    }
+    /// From now on a guest clock drives the card, and its steps are judged.
+    void follow_guest_clock() { guest_clock_ = true; }
     void close() override {
+        show();
         card_->close();
         suite_.finish(tally_);
     }
@@ -127,7 +214,9 @@ class Judged : public Card {
     Judged(Profile profile, const PowerOn& options, Cpu cpu, const Judgement& judgement)
         : stage_{judgement.stage},
           profile_{profile},
-          suite_{profile, options, cpu, judgement.stage} {
+          suite_{profile, options, cpu, judgement.stage, judgement.part},
+          taps_{suite_, options},
+          part_{judgement.part} {
         for (const CheckId check : judgement.left_out) {
             suite_.leave_out(check);
         }
@@ -139,9 +228,24 @@ class Judged : public Card {
         }
     }
     [[nodiscard]] Card& card() { return *card_; }
+    [[nodiscard]] const Card& card() const { return *card_; }
+    /// The options for the card. Before part 1 a card knows no chains.
+    [[nodiscard]] PowerOn connected(const PowerOn& options) {
+        return part_ >= 1 ? taps_.connect(options) : options;
+    }
+    [[nodiscard]] bool has_guest_clock() const { return guest_clock_; }
+    /// Shows the registers that no entry announces.
+    void show() {
+        if (part_ >= 1) {
+            suite_.show_registers(*card_);
+        }
+    }
 
     /// Shows the bank where CHK-BANK and CHK-CLASS need it.
     void before_access(const nic::Access& access, const Stimulus& card) {
+        if (part_ >= 1) {
+            suite_.show_registers(card);
+        }
         if (stage_ >= 2 && completes(access)) {
             suite_.show_bank(card);
         }
@@ -151,9 +255,24 @@ class Judged : public Card {
         if (stage_ >= 2 && commits(access)) {
             suite_.show_bank(card);
         }
+        if (part_ >= 1) {
+            suite_.show_registers(card);
+        }
     }
 
   private:
+    [[nodiscard]] const Timeline& timeline() const { return suite_.timeline(); }
+    [[nodiscard]] bool require_queue(std::uint32_t queue, std::string_view call) {
+        return suite_.require(queue < timeline().device.numbers().queues(), call,
+                              "a queue that exists", std::to_string(queue));
+    }
+    [[nodiscard]] bool accept(const std::optional<Refusal>& refusal, std::string_view call) {
+        return !refusal || suite_.require(false, call, refusal->limit, refusal->actual);
+    }
+    [[nodiscard]] std::uint32_t enabled_queues() const;
+    /// A queue may start only if its rings are known.
+    [[nodiscard]] bool require_rings(std::uint32_t queues, std::string_view call, bool starts);
+
     [[nodiscard]] static bool completes(const nic::Access& access);
     [[nodiscard]] static bool commits(const nic::Access& access);
     [[nodiscard]] static std::string unfinished_work(const Timeline& timeline);
@@ -163,6 +282,9 @@ class Judged : public Card {
     bool slow_dma_ = false;
     /// Mutable, because `active_word` is const and a wrong offset must fail the run.
     mutable Suite suite_;
+    Taps taps_;
+    std::uint32_t part_;
+    bool guest_clock_ = false;
     Tally tally_;
     std::unique_ptr<Card> card_;
 };
@@ -179,7 +301,8 @@ class JudgedMachine final : public Judged<Machine>, private Observer, private Sc
     JudgedMachine(Profile profile, const PowerOn& options, const Judgement& judgement,
                   const Make& make, Scheduler* scheduler = nullptr, Observer* observer = nullptr);
 
-    void run_pass() override { card().run_pass(); }
+    void run_pass() override;
+    [[nodiscard]] std::uint64_t next_due_ns() const override { return card().next_due_ns(); }
 
   private:
     void observe(const Observation& entry) noexcept override;
