@@ -35,6 +35,17 @@ class Stimulated : public Interface {
     [[nodiscard]] std::uint32_t active_word(std::uint32_t offset) const final {
         return hardware_.active_word(offset);
     }
+    void set_memory(std::span<const GuestRegion> regions) final { hardware_.set_memory(regions); }
+    void set_ring(std::uint32_t queue, const RingSetup& ring) final {
+        hardware_.set_ring(queue, ring);
+    }
+    void ring_doorbell(std::uint32_t queue) final { hardware_.ring_doorbell(queue); }
+    [[nodiscard]] std::uint16_t next_fetch(std::uint32_t queue) const final {
+        return hardware_.next_fetch(queue);
+    }
+    [[nodiscard]] std::uint32_t peek(std::uint32_t offset) const final {
+        return hardware_.peek(offset);
+    }
     void hold_old_generation(bool on) final { hardware_.hold_old_generation(on); }
     void set_misuse(std::uint32_t bits) final { hardware_.set_misuse(bits); }
     void raise_event(std::uint32_t event) final { hardware_.raise_event(event); }

@@ -1,7 +1,7 @@
-# The device model. It links without firmware.
-add_library(model STATIC classifier.cpp device.cpp hardware.cpp settings.cpp)
+# The device model. It links without firmware. Its rings are those of the adapter.
+add_library(model STATIC classifier.cpp device.cpp hardware.cpp queues.cpp settings.cpp)
 target_include_directories(model PUBLIC ${CMAKE_SOURCE_DIR})
-target_link_libraries(model PUBLIC project_flags)
+target_link_libraries(model PUBLIC project_flags adapter)
 
 # The device model with the native build of the firmware. The firmware functions
 # stay undefined here. An executable links `machine` and then `firmware`.

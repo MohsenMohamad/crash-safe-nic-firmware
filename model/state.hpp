@@ -6,9 +6,11 @@
 #include <map>
 #include <vector>
 
+#include "adapter/memory_table.hpp"
 #include "interface/registers.h"
 #include "interface/settings.h"
 #include "model/settings.hpp"
+#include "model/virtqueue.hpp"
 
 namespace nic {
 
@@ -43,7 +45,9 @@ struct Classification {
 /// that depend on the profile.
 struct State {
     std::uint64_t now_ns = 0;
-    std::uint64_t entries = 0;  ///< Entries recorded, which is the number of the next one.
+    /// Entries recorded, which is the number of the next one. Mutable, because a question that
+    /// makes no sense leaves a fault.
+    mutable std::uint64_t entries = 0;
     bool closed = false;
     Cpu cpu = Cpu::started;
 
@@ -70,6 +74,9 @@ struct State {
     std::array<std::uint8_t, COMMAND_SIZE> command{};  ///< The control command window.
     std::uint32_t mb_state = 0;
     std::uint32_t queues_enabled = 0;  ///< Q_HOST, one bit for each queue.
+
+    MemoryTable memory;  ///< Where the guest memory is. Its bytes are no part of the state.
+    std::array<VirtQueue, 9> queues{};  ///< Every profile has the room of the largest one.
 
     /// Packets use the active bank. The other one is the shadow while a transaction is
     /// open, and otherwise the bank of the generation before.

@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "adapter/memory_table.hpp"
 #include "adapter/unique_fd.hpp"
 #include "adapter/vhost_message.hpp"
 
@@ -29,22 +30,21 @@ class GuestMemory {
         std::span<const MemoryRegion> regions, std::span<const UniqueFd> files);
 
     /// The bytes at an address of the guest, if one region holds all of them.
-    [[nodiscard]] std::optional<std::span<std::uint8_t>> at_guest_address(std::uint64_t address,
-                                                                          std::uint64_t size) const;
+    [[nodiscard]] std::optional<std::span<std::uint8_t>> at_guest_address(
+        std::uint64_t address, std::uint64_t size) const {
+        return table_.at_guest_address(address, size);
+    }
     /// The same for an address of the QEMU process. Only ring addresses use it.
     [[nodiscard]] std::optional<std::span<std::uint8_t>> at_user_address(std::uint64_t address,
-                                                                         std::uint64_t size) const;
+                                                                         std::uint64_t size) const {
+        return table_.at_user_address(address, size);
+    }
+    /// Valid as long as this object lives.
+    [[nodiscard]] const MemoryTable& table() const { return table_; }
 
   private:
-    struct Mapping {
-        MemoryRegion region;
-        std::span<std::uint8_t> bytes;
-    };
-
-    [[nodiscard]] std::optional<std::span<std::uint8_t>> find(
-        std::uint64_t address, std::uint64_t size, std::uint64_t MemoryRegion::* base) const;
-
-    std::vector<Mapping> mappings_;
+    std::vector<std::span<std::uint8_t>> mappings_;  ///< Whole files, as munmap wants them.
+    MemoryTable table_;
 };
 
 }  // namespace nic

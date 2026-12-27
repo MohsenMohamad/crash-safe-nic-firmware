@@ -20,12 +20,15 @@ namespace {
 struct Parameters {
     Sizes sizes;
     std::uint32_t link_rate_kbit = 0;
+    std::uint32_t ring_entries = 0;
 };
 
 constexpr Parameters kPrimary{.sizes = {.pairs = 4, .unicast_entries = 16, .multicast_entries = 32},
-                              .link_rate_kbit = 10'000'000};
+                              .link_rate_kbit = 10'000'000,
+                              .ring_entries = 256};
 constexpr Parameters kSmall{.sizes = {.pairs = 2, .unicast_entries = 2, .multicast_entries = 2},
-                            .link_rate_kbit = 1'000'000};
+                            .link_rate_kbit = 1'000'000,
+                            .ring_entries = 8};
 
 constexpr std::uint32_t kHwId = 0x4E494331;
 constexpr std::uint8_t kInterfaceVersion = 1;
@@ -101,6 +104,7 @@ Hardware::Hardware(Profile profile, const PowerOn& options, Observer& observer)
             hw_caps(parameters.sizes, options.interface_version.value_or(kInterfaceVersion))),
         .sizes = parameters.sizes,
         .queue_count = (2 * parameters.sizes.pairs) + 1,
+        .ring_entries = parameters.ring_entries,
         .first_time_us = options.time_us,
     };
     state_.link_rate = parameters.link_rate_kbit;
@@ -302,7 +306,7 @@ std::optional<std::uint32_t> Hardware::load_queue_register(std::uint32_t offset)
         case REG_Q_STATE:
             return kQueueDisabled;  // Q_CMD does not exist before stage 3.
         case REG_Q_HOST:
-            return (state_.queues_enabled >> queue) & 1U;
+            return host_enabled(queue) ? 1 : 0;
         default:
             return std::nullopt;
     }
@@ -369,6 +373,10 @@ std::uint32_t Hardware::ev_pending() const {
 }
 
 std::uint32_t Hardware::all_queues() const { return bit(fixed_.queue_count) - 1; }
+
+bool Hardware::host_enabled(std::uint32_t queue) const {
+    return (state_.queues_enabled & bit(queue)) != 0;
+}
 
 std::uint32_t Hardware::oldest_generation() const {
     const std::uint32_t held =
@@ -602,7 +610,7 @@ void Hardware::set_host_enable(std::uint32_t queue, bool enabled) {
         fault();
         return;
     }
-    if (((state_.queues_enabled & bit(queue)) != 0) == enabled) {
+    if (host_enabled(queue) == enabled) {
         return;
     }
     state_.queues_enabled ^= bit(queue);
@@ -770,13 +778,13 @@ void Hardware::close() {
     state_.closed = true;
 }
 
-void Hardware::fault(std::uint32_t address) { record(Observed::fault, address); }
+void Hardware::fault(std::uint32_t address) const { record(Observed::fault, address); }
 
-void Hardware::record_register(Observed kind, std::uint32_t offset, std::uint32_t value) {
+void Hardware::record_register(Observed kind, std::uint32_t offset, std::uint32_t value) const {
     record(kind, REGISTER_BASE + offset, value);
 }
 
-void Hardware::record(Observed kind, std::uint32_t address, std::uint32_t value) {
+void Hardware::record(Observed kind, std::uint32_t address, std::uint32_t value) const {
     // A use after the end must not look like a complete record.
     const Observed recorded = state_.closed ? Observed::fault : kind;
     observer_->observe({.number = state_.entries,
