@@ -25,11 +25,11 @@ target_link_libraries(rehearse PRIVATE directed_objects directed_objects_2 rehea
 gtest_discover_tests(rehearse TEST_PREFIX rehearsal.
     TEST_FILTER "-W_LOP_03.QueueAndMbox*:W_LOP_07.*:GATE_01.*")
 
-# All rows again on the card with rings.
+# All rows again on the card with rings, and those of part 1 of stage 3.
 add_executable(rehearse_rings ../directed/stage.cpp $<TARGET_OBJECTS:rehearse_objects>)
 target_compile_definitions(rehearse_rings PRIVATE BUILT_STAGE=2 BUILT_PART=1)
 target_link_libraries(rehearse_rings PRIVATE
-    directed_objects directed_objects_2 rehearsal)
+    directed_objects directed_objects_2 directed_objects_3a rehearsal)
 gtest_discover_tests(rehearse_rings TEST_PREFIX rehearsal.rings.
     TEST_FILTER "-W_LOP_03.QueueAndMbox*:W_LOP_07.*:GATE_01.*")
 
@@ -97,3 +97,14 @@ finds(M-73 W_SET_28.Second "CHK-REG . DEV-04" W_SET_28.Misuse)
 finds(M-74 */W_CTL_37.NoPorts/IPv4_version_5 "CHK-CLASS . RXC-01" */W_CTL_37_Legal.NeighborPorts/F3)
 # CHK-LOOP sees the wrong comparison before the time is over.
 set_tests_properties(defect.F-113 PROPERTIES ENVIRONMENT "NICT_CHECK_OFF=CHK-LOOP")
+
+# The defects of docs/verification/stage-3.md, part 1. R-03 is M-07 without the mask, and
+# waits for the qualification.
+function(finds_ring defect)
+  finds_on(rehearse_rings defect.rings.${defect} ${defect} ${ARGN})
+endfunction()
+finds_ring(M-05 W_RNG_01.FullRing "CHK-RING . RNG-10" W_RNG_02.)
+finds_ring(M-14 W_RNG_07.OneByte "CHK-COUNT . BEH-03" W_RNG_07.Neighbor)
+finds_ring(M-17 W_RNG_05.Flags "CHK-NOTIFY . RNG-03" W_RNG_05.Neighbor)
+finds_ring(M-45 W_RNG_23.Nothing "CHK-CHAIN . DEV-07" W_RNG_23.NeighborEmpty)
+finds_ring(M-62 W_RNG_32.LinkDown "CHK-COUNT . BEH-04" W_RNG_32.Neighbor)

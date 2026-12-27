@@ -6,7 +6,8 @@
 # The target property NIC_STAGE says which stage a library has. A library without it has
 # stage 1. The lowest of the three decides which rules hold. The rows of stage 2 are
 # linked if it is 2 and the preset asks for them with DIRECTED_STAGE. While stage 3 comes
-# in parts, NIC_PART says how many of them a library has, 0 without it.
+# in parts, NIC_PART says how many of them a library has, 0 without it. The rows of a part
+# are linked if all three and the adapter have it and DIRECTED_STAGE is 3.
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
@@ -20,6 +21,11 @@ add_library(directed_objects_2 OBJECT
     command_test.cpp device_test.cpp driver.cpp mac_table_test.cpp rss_test.cpp
     settings_test.cpp sizes_test.cpp traffic.cpp validator_test.cpp)
 target_link_libraries(directed_objects_2 PUBLIC checks GTest::gtest)
+
+# The rows of part 1 of stage 3. All of them need rings.
+add_library(directed_objects_3a OBJECT
+    ring_driver.cpp ring_test.cpp rings.cpp)
+target_link_libraries(directed_objects_3a PUBLIC checks GTest::gtest)
 
 option(DIRECTED_TESTS "Links the witnesses and lists them as tests" OFF)
 set(DIRECTED_STAGE 1 CACHE STRING "The last stage whose witnesses are linked")
@@ -57,6 +63,10 @@ target_compile_definitions(directed_tests
     PRIVATE BUILT_STAGE=${built_stage} BUILT_PART=${built_part})
 if(built_stage GREATER_EQUAL 2 AND DIRECTED_STAGE GREATER_EQUAL 2)
   target_link_libraries(directed_tests PRIVATE directed_objects_2)
+endif()
+if(built_part GREATER_EQUAL 1 AND DIRECTED_STAGE GREATER_EQUAL 3)
+  # The clock of a guest is in the adapter.
+  target_link_libraries(directed_tests PRIVATE directed_objects_3a adapter)
 endif()
 # The machine calls the firmware, and the firmware calls the machine.
 target_link_libraries(directed_tests PRIVATE
