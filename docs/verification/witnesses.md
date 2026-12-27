@@ -156,7 +156,7 @@ Bytes after `class cmd` are little-endian. `len` includes these two bytes.
 | W-SET-13 | E | 2 | RXC-01 | Multicast `01:00:5e:00:00:01`: not listed, all-multicast, multicast overflow, unicast overflow only | MODE, delivered, delivered, MODE | Broadcast is delivered in all four |
 | W-SET-14 | E | 2 | RXC-01, HIF-02 | CTRL_VLAN not negotiated, tag 7 | Delivered | Negotiated, empty filter: VLAN |
 | W-SET-15 | E | 3 | BEH-03 | RX lengths 13, 14, 1,518, 1,519 to D | LENGTH +2, delivered +2, received +4 | Link down: LENGTH +2, LINK +2 |
-| W-SET-16 | E | 3 | BEH-03, RNG-11 | Next RX chain has head 256. Two frames select the queue | First frame: RING_ERROR +1, queue in ERROR with cause 2. Second: QUEUE +1. received +2 | Head 255: delivered |
+| W-SET-16 | E | 3 | BEH-01, BEH-03, RNG-11 | Next RX chain has head 256. Two frames select the queue, (a) one after the other, (b) at the same timestamp while the CPU waits | First frame: RING_ERROR +1, queue in ERROR with cause 2. Second: QUEUE +1. received +2. (b) The first access of the pass comes between the two frames | Head 255: delivered. (b) No pass between them |
 
 ## Queue lifecycle
 

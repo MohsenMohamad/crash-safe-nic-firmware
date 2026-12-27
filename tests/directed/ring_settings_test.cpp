@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <functional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -316,6 +318,34 @@ class W_SET_16 : public HeldRow {
         setup.prepare = [head](GuestMemory& memory) { memory.put(0, 0, head); };
         return setup;
     }
+    /// The frames and the firmware at this time after the mark, in the order of the record.
+    static std::vector<std::string> events_at(const RingDriver& driver, std::uint64_t time_ns) {
+        std::vector<std::string> events;
+        for (const nic::Observation& entry : driver.record().at(time_ns)) {
+            if (entry.kind == Observed::classify_begin) {
+                events.push_back(std::format("frame {} starts", entry.address));
+            } else if (entry.kind == Observed::classify_end) {
+                events.push_back(std::format("frame {} is classified", entry.address));
+            } else if (entry.kind == Observed::frame_end) {
+                events.push_back(
+                    std::format("frame {} ends with {:#x}", entry.address, entry.value));
+            } else if (entry.kind == Observed::read || entry.kind == Observed::write) {
+                events.emplace_back("access");
+            }
+        }
+        return events;
+    }
+    /// Both arrive 1,000 from now. Ends long after them.
+    void two_at_one_time(RingDriver& driver, std::string_view what) {
+        driver.mark();
+        const std::uint64_t arrival_ns = driver.card().now_ns() + kMicrosecond;
+        for (std::uint8_t i = 0; i < 2; ++i) {
+            driver.card().receive(numbered_frame(64, i), arrival_ns, 0);
+        }
+        driver.run_to(kMicrosecond);
+        trigger(driver.record().count(Observed::pass_begin) == 0, what);
+        driver.run_to(11 * kMicrosecond);
+    }
     static Values two_frames(RingDriver& driver) {
         Values outcomes;
         for (std::uint8_t i = 0; i < 2; ++i) {
@@ -339,6 +369,36 @@ TEST_F(W_SET_16, NeighborLastHead) {
     RingDriver driver{first_head(255)};
     EXPECT_EQ(two_frames(driver), (Values{0, 0}));
     trigger(driver.counter(kReceived) == 2, "two frames for a good ring");
+    expect_running(driver, 0);
+    driver.finish();
+}
+
+TEST_F(W_SET_16, BadHeadAtOneTime) {
+    RingDriver driver{first_head(256)};
+    two_at_one_time(driver, "two frames at one time for a bad ring while the CPU waits");
+    // The first frame raises QUEUE, and the pass that this makes due comes before an arrival.
+    EXPECT_EQ(events_at(driver, kMicrosecond),
+              (std::vector<std::string>{"frame 0 starts", "frame 0 is classified",
+                                        "frame 0 ends with 0x10a", "access", "frame 1 starts",
+                                        "frame 1 is classified", "frame 1 ends with 0x106"}));
+    EXPECT_EQ(events_at(driver, kMicrosecond + 100), std::vector<std::string>{"access"});
+    const Values pending = driver.record().values(Observed::read, spec::reg(REG_EV_PENDING));
+    ASSERT_FALSE(pending.empty());
+    EXPECT_EQ(pending[0], 1U << EVENT_QUEUE);
+    EXPECT_EQ(driver.counter(kReceived), 2U);
+    expect_error(driver, 0, 2);
+    driver.finish(RingDriver::Chains::none);
+}
+
+TEST_F(W_SET_16, NeighborLastHeadAtOneTime) {
+    RingDriver driver{first_head(255)};
+    two_at_one_time(driver, "two frames at one time for a good ring while the CPU waits");
+    EXPECT_EQ(events_at(driver, kMicrosecond),
+              (std::vector<std::string>{"frame 0 starts", "frame 0 is classified", "frame 1 starts",
+                                        "frame 1 is classified"}));
+    EXPECT_EQ((Values{outcome(driver, 0), outcome(driver, 1)}), (Values{0, 0}));
+    EXPECT_EQ(driver.record().count(Observed::pass_begin), 0U);
+    EXPECT_EQ(driver.counter(kReceived), 2U);
     expect_running(driver, 0);
     driver.finish();
 }

@@ -99,6 +99,8 @@ class RingRecord {
     [[nodiscard]] std::vector<std::uint32_t> values(nic::Observed kind, std::uint32_t queue) const;
     /// The value of `frame_end`. Nothing before it.
     [[nodiscard]] std::optional<std::uint32_t> outcome(std::uint64_t frame) const;
+    /// Everything at this time.
+    [[nodiscard]] std::span<const nic::Observation> at(std::uint64_t time_ns) const;
     /// How often one of these kinds comes, for every queue.
     [[nodiscard]] std::size_t count(nic::Observed kind) const;
 

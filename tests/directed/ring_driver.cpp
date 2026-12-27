@@ -122,6 +122,12 @@ std::optional<std::uint32_t> RingRecord::outcome(std::uint64_t frame) const {
     return ends.empty() ? std::nullopt : std::optional{ends.front().value};
 }
 
+std::span<const Observation> RingRecord::at(std::uint64_t time_ns) const {
+    const auto found =
+        std::ranges::equal_range(entries_, from_ns_ + time_ns, {}, &Observation::time_ns);
+    return {found.begin(), found.end()};
+}
+
 std::size_t RingRecord::count(Observed kind) const {
     return static_cast<std::size_t>(std::ranges::count(entries_, kind, &Observation::kind));
 }
