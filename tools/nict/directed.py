@@ -24,6 +24,8 @@ PARTS_OF_STAGE_3 = {
         "W-VHU-14", "W-VHU-15", "W-VHU-17", "W-VHU-18", "W-GST-07", "W-CPU-21", "W-LOP-19",
     ),
 }  # fmt: skip
+# The qualification of a part raises this number. Up to it, the jobs of CI need the rows.
+LAST_QUALIFIED_PART = 1
 # tests/directed/CMakeLists.txt writes the libraries that it did not find, and the lowest
 # stage and part of those that it found.
 MISSING_PARTS = Path("build") / PRESET / "directed-missing.txt"
@@ -59,6 +61,12 @@ def rows(stage: int, *, core_only: bool, directory: Path = Path("docs/verificati
         listed = [row for row in listed if row in frozen]
     selected = [row for row in listed if not row.startswith((STRUCTURE, *IMAGE))]
     return selected + [row for first, names in GATE_ROWS.items() if first <= stage for row in names]
+
+
+def qualified_rows() -> list[str]:
+    """The rows of stage 3 that every build runs. Those about the process are not among them."""
+    parts = [rows for part, rows in PARTS_OF_STAGE_3.items() if part <= LAST_QUALIFIED_PART]
+    return [row for row in itertools.chain.from_iterable(parts) if row not in PROCESS]
 
 
 def row_of(test: str) -> str:

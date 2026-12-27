@@ -148,9 +148,11 @@ def build_and_test(preset: str, selection: Sequence[str]) -> list[Result]:
     if results[-1].state is not State.PASS:
         return results
     tests = run_ctest(preset, selection)
-    # The rows of a closed stage stay part of every build of the change tier.
-    closed = [] if selection else directed.rows(trace.LAST_CLOSED_STAGE, core_only=False)
-    return results + tests + directed.missing_tests(closed, [test.test for test in tests])
+    if selection:
+        return results + tests
+    # The rows of a closed stage and of a qualified part stay in every build of the change tier.
+    needed = directed.rows(trace.LAST_CLOSED_STAGE, core_only=False) + directed.qualified_rows()
+    return results + tests + directed.missing_tests(needed, [test.test for test in tests])
 
 
 def run_sanitize(selection: Sequence[str]) -> list[Result]:
@@ -167,7 +169,7 @@ def run_process_rows(files: Sequence[str]) -> list[Result]:
 
 
 def run_guest_smoke(selection: Sequence[str]) -> list[Result]:
-    """Linux with the device model and the firmware."""
+    """Linux with the device model and the firmware, and the rows about the device process."""
     built = build_for_guests("gcc", ("fixed_device", "nic_device"))
     if built[-1].state is not State.PASS:
         return built
@@ -175,8 +177,13 @@ def run_guest_smoke(selection: Sequence[str]) -> list[Result]:
     if selection:
         return built + run_in_guests("guest-smoke", [card, *selection])
     left_out = [f"--deselect={test}" for test in NOT_WITH_NIC_DEVICE]
-    results = run_in_guests("guest-smoke", [card, *left_out, "tests/guest"])
-    return built + results + run_in_guests("guest-smoke-fixed-device", NOT_WITH_NIC_DEVICE)
+    fixed = "--fixed-device=build/gcc/adapter/fixed_device"
+    return [
+        *built,
+        *run_in_guests("guest-smoke", [card, *left_out, "tests/guest"]),
+        *run_in_guests("guest-smoke-fixed-device", NOT_WITH_NIC_DEVICE),
+        *run_in_guests("guest-smoke-rows", [card, fixed, *directed.PROCESS.values()]),
+    ]
 
 
 def run_guest_tests(

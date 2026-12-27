@@ -169,16 +169,34 @@ def test_a_rehearsal_is_no_run_of_a_row():
 
 
 def test_the_jobs_of_ci_need_every_row_of_a_closed_stage(project, monkeypatch):
-    """A build that leaves out a row of a closed stage is no verdict."""
+    """A build that leaves out a row of a closed stage or of a qualified part is no verdict."""
     directory = project(CANDIDATE.replace("{tests}", '"W_LOP_01.SevenEvents"'))
     shutil.copytree(jobs.ROOT / "docs/verification", directory / "docs/verification")
     monkeypatch.chdir(directory)
-    closed = trace.LAST_CLOSED_STAGE
+    closed = directed.rows(trace.LAST_CLOSED_STAGE, core_only=False)
+    qualified = directed.qualified_rows()
+    assert {"W-RNG-01", "W-LOP-19"} <= set(qualified)
     for preset in ("gcc", "clang", "sanitize"):
         results = jobs.build_and_test(preset, [])
         missing = {r.test for r in results if r.reason == "row without a test"}
-        assert missing == set(directed.rows(closed, core_only=False)) - {"W-LOP-01"}
+        assert missing == {*closed, *qualified} - {"W-LOP-01"}
         assert exit_code(results) == 2
+
+
+def test_guest_smoke_runs_the_rows_about_the_process(monkeypatch):
+    """The builds leave them out, because they need a guest."""
+    asked = []
+    built = [Result(test="build", state=State.PASS)]
+
+    def run_in_guests(_, arguments):
+        asked.extend(arguments)
+        return []
+
+    monkeypatch.setattr(jobs, "build_for_guests", lambda *_: built)
+    monkeypatch.setattr(jobs, "run_in_guests", run_in_guests)
+    assert jobs.run_guest_smoke([]) == built
+    assert set(directed.PROCESS.values()) <= set(asked)
+    assert not set(directed.PROCESS) & set(directed.qualified_rows())
 
 
 def run_candidate(directory, tests, wanted):
