@@ -53,6 +53,11 @@ enum : uint32_t {
     REG_TBL_OLDEST = 0x108,
 };
 
+/* Counter k is at REG_COUNTER_BASE + 4 * k. The specification lists what each one counts. */
+enum : uint32_t {
+    REG_COUNTER_BASE = 0x500,
+};
+
 /* Virtqueue q starts at REG_QUEUE_BASE + q * REG_QUEUE_STRIDE. */
 enum : uint32_t {
     REG_QUEUE_BASE = 0x200,
