@@ -47,10 +47,9 @@ Latency 1 µs, 10,000,000 kbit/s and 1,518 bytes unless the row says otherwise. 
 
 ## The process `nic_device`
 
-- `adapter/nic_device <socket> <record>` takes the place of `fixed_device`: the same command line, the same kinds of lines in the record, the same end on SIGTERM. So the guest tests run with either.
+- `adapter/nic_device <socket> <record>` takes the place of `fixed_device`: the same command line and the same end on SIGTERM. Its [record](../automation.md#record-of-the-device-process) has the lines of `fixed_device`, with a status for each command and the number of chains of each queue. `fixed_device` does not change.
 - It runs the machine with the native firmware in one thread, under the guest clock. It sleeps until a message, a doorbell or `wake_ns`.
 - The far end of the wire is the ARP and ping peer of stage 0. Its answers arrive as received frames.
-- Cut time goes to the record as `{"event":"clock_cut","ns":N}`.
 - VHU-02 waits for the firmware. VHU-05 requests a reset at the first start of a guest, although nothing ran before. DRIVER_OK rises after it (VHU-06).
 - The base of a queue comes from SET_VRING_BASE and survives RELEASE.
 - In part 1 the end of the connection switches every queue off and is recorded. No second connection is served.

@@ -280,7 +280,6 @@ and guest memory from a shared memory backend.
 | VHU-06 (D) | It raises DRIVER_OK when all 2`P`+1 queues are host-enabled and no reset is requested. A driver without MQ never reaches this state, so it gets no service and no event on this path. |
 | VHU-07 (V) | The device reads the available index with acquire order, before any ring entry or descriptor that it covers. It writes the used index with release order, after the used element. A full barrier separates the write of the used index from the read of `avail.flags`. |
 | VHU-08 (D) | When the vhost-user connection closes, the adapter clears host-enable of every queue. If a queue has entered RUN during this connection, it also requests a device reset. It keeps the guest memory mapped until RESET_DONE is accepted, then unmaps it and accepts the next connection. If no queue has entered RUN, it unmaps and accepts at once. |
-
 | VHU-09 (L) | When a queue that is host-enabled gets a new call descriptor, the adapter signals this descriptor once. |
 | VHU-10 (L) | A new memory table applies to every chain that is fetched after it. The old mapping stays until the last chain that was fetched with it has ended. |
 | VHU-11 (L) | While no queue is host-enabled, the adapter sends no message of its own. A configuration change notification that is due in this time is sent when a queue is host-enabled again, once. |

@@ -322,9 +322,9 @@ from the first part on. Resetting a queue that runs comes in part 2.
 stage.
 
 **Connection.** `adapter/nic_device <socket> <record>` replaces the fixed-answer device in
-the guest tests. It writes the same kinds of lines to its record and answers ARP and ping
-as 10.0.0.2 at the far end of the wire. After the connection has closed in part 1, it
-records this and does nothing more until SIGTERM. `fixed_device` stays for the self-tests
+the guest tests. It writes its [record](automation.md#record-of-the-device-process) and
+answers ARP and ping as 10.0.0.2 at the far end of the wire. After the connection has
+closed in part 1, it records this and does nothing more until SIGTERM. `fixed_device` stays for the self-tests
 of the test package.
 
 **Slot.** `post_command` stays, as an injection for a control queue that is not in RUN.
