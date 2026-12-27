@@ -10,14 +10,14 @@ A change of the firmware [copies the new one](automation.md#computing-time).
 
 | Work | Instructions | Accesses | Cost µs | Limit µs | Margin µs | Input |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| FATAL | 231 | 8 | 3.11 | 100.00 | 96.89 | ERR_STICKY 0x0 |
-| HOST | 250 | 8 | 3.30 | 100.00 | 96.70 | HOST_STATE 0x1 |
-| QUEUE | 438 | 23 | 6.68 | 100.00 | 93.32 | 9 queues |
-| CTRL | 7,607 | 143 | 90.37 | 100.00 | 9.63 | RSS_CONFIG, 309 bytes, status 0 |
-| TABLE | 4,826 | 116 | 59.86 | 100.00 | 40.14 | MAC_TABLE_SET, 298 bytes, status 0 |
-| TIMER | 646 | 35 | 9.96 | 100.00 | 90.04 | sweep |
+| FATAL | 230 | 8 | 3.10 | 100.00 | 96.90 | ERR_STICKY 0x0 |
+| HOST | 1,020 | 46 | 14.80 | 100.00 | 85.20 | HOST_STATE 0x1 |
+| QUEUE | 1,569 | 71 | 22.79 | 100.00 | 77.21 | 9 queues |
+| CTRL | 7,605 | 143 | 90.35 | 100.00 | 9.65 | RSS_CONFIG, 309 bytes, status 0 |
+| TABLE | 4,827 | 116 | 59.87 | 100.00 | 40.13 | MAC_TABLE_SET, 298 bytes, status 0 |
+| TIMER | 790 | 35 | 11.40 | 100.00 | 88.60 | sweep |
 | MBOX | 189 | 5 | 2.39 | 100.00 | 97.61 | MB_STATE 0x0 |
-| LINK | 260 | 10 | 3.60 | 100.00 | 96.40 | link up |
+| LINK | 259 | 10 | 3.59 | 100.00 | 96.41 | link up |
 | Idle pass | 63 | 3 | 0.93 | 100.00 | 99.07 |  |
 | Pass after a failed hardware check | 37 | 1 | 0.47 | 100.00 | 99.53 |  |
-| Start sequence | 893 | 16 | 10.53 | 10,000.00 | 9,989.47 | hardware accepted |
+| Start sequence | 902 | 16 | 10.62 | 10,000.00 | 9,989.38 | hardware accepted |

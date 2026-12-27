@@ -47,6 +47,11 @@ void ctrl_serve_command(struct ctrl_state* ctrl, const struct settings_sizes* si
 void ctrl_serve_table(struct ctrl_state* ctrl, const struct settings_sizes* sizes,
                       struct trace_state* trace, uint32_t now);
 
+/* Reads the level of TABLE: 1 if no received packet holds an older generation of the
+ * settings, otherwise 0. */
+[[nodiscard]] uint32_t ctrl_read_settled(void);
+
 /* Reads the levels of CTRL and TABLE. Returns the bits of the events whose level
- * differs from what the firmware expects. */
-[[nodiscard]] uint32_t ctrl_changed_events(const struct ctrl_state* ctrl);
+ * differs from what the firmware expects. `reset_waits` is 1 if a host reset waits for
+ * TABLE, otherwise 0. */
+[[nodiscard]] uint32_t ctrl_changed_events(const struct ctrl_state* ctrl, uint32_t reset_waits);

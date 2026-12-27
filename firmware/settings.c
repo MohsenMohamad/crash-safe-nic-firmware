@@ -8,6 +8,7 @@
 enum : uint32_t {
     TABLE_BEGIN = 1,
     TABLE_COMMIT = 2,
+    TABLE_DEFAULTS = 3,
 };
 
 /* Bits of SET_RX_MODE. */
@@ -33,6 +34,8 @@ uint32_t settings_field32(const uint8_t* command, uint32_t offset) {
 }
 
 void settings_begin(void) { hal_write(REG_TBL_CTL, TABLE_BEGIN); }
+
+void settings_fill_defaults(void) { hal_write(REG_TBL_CTL, TABLE_DEFAULTS); }
 
 void settings_commit(void) { hal_write(REG_TBL_CTL, TABLE_COMMIT); }
 
