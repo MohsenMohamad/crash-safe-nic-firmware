@@ -42,6 +42,7 @@ class Program {
         std::uint32_t number = 0;
         std::vector<std::uint8_t> bytes;
         bool committed = false;
+        std::uint32_t since_us = 0;
     };
 
     [[nodiscard]] bool has(std::string_view defect) const { return habits_.defect == defect; }
@@ -53,13 +54,18 @@ class Program {
     void read_time();
     void extra_read();
     void read_shuffled(std::vector<std::uint32_t> offsets);
-    void trace(std::uint32_t code, std::uint32_t argument);
+    void trace(std::uint32_t code, std::uint32_t argument, std::uint32_t queue = 0xFF);
     void arm();
 
     [[nodiscard]] std::uint32_t choose(std::uint32_t pending);
     std::uint32_t clear(std::uint32_t event);
     void handle(std::uint32_t event, std::uint32_t queues);
     void serve_queues(std::uint32_t queues);
+    void serve_host();
+    /// Calls the reconciler of these queues, then the reset step.
+    void reconcile(std::uint32_t queues, std::uint32_t host_state);
+    void start_queue(std::uint32_t queue);
+    void step_reset();
     void serve_link();
     void serve_fatal();
     void serve_timer();
@@ -100,6 +106,9 @@ class Program {
     std::uint32_t sweep_due_ = 0;
     bool sweep_requested_ = false;
     std::optional<Execution> execution_;
+    /// The defaults were committed for this request of a reset.
+    bool defaults_done_ = false;
+    std::optional<std::uint32_t> pass_rate_;
 };
 
 }  // namespace rehearsal

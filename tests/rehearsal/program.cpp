@@ -30,6 +30,7 @@ constexpr std::uint32_t kSweepAgeUs = 50'000;
 constexpr std::uint32_t kLargestCopy = 312;
 constexpr std::uint32_t kBegin = 1;
 constexpr std::uint32_t kCommit = 2;
+constexpr std::uint32_t kDefaults = 3;
 
 bool reached(std::uint32_t now, std::uint32_t deadline) {
     return static_cast<std::int32_t>(now - deadline) >= 0;
@@ -78,13 +79,13 @@ void Program::read_shuffled(std::vector<std::uint32_t> offsets) {
     }
 }
 
-void Program::trace(std::uint32_t code, std::uint32_t argument) {
+void Program::trace(std::uint32_t code, std::uint32_t argument, std::uint32_t queue) {
     read_time();
     const std::uint32_t count = card_->read(spec::kTraceCountAddress);
     const std::uint32_t slot =
         spec::kTraceBase + (count % spec::kTraceRecords * spec::kTraceRecordSize);
     card_->write(slot, pass_time_.value_or(0));
-    card_->write(slot + 4, code | 0xFF00U | (argument << 16U));
+    card_->write(slot + 4, code | (queue << 8U) | (argument << 16U));
     card_->write(spec::kTraceCountAddress, count + 1);
 }
 
@@ -102,6 +103,7 @@ void Program::start() {
     last_ = {};
     sweep_requested_ = false;
     execution_.reset();
+    defaults_done_ = false;
     pass_time_.reset();
     const std::uint32_t identity = read(REG_HW_ID);
     const std::uint32_t sizes = read(REG_HW_CAPS);
@@ -158,6 +160,7 @@ std::uint32_t Program::clear(std::uint32_t event) {
 
 void Program::pass() {
     pass_time_.reset();
+    pass_rate_.reset();
     read_more_ = false;
     if (failed_) {
         write(REG_WDOG_FEED, 0);
@@ -186,8 +189,7 @@ void Program::handle(std::uint32_t event, std::uint32_t queues) {
             serve_fatal();
             break;
         case EVENT_HOST:
-            last_.host = read(REG_HOST_STATE);
-            trace(2, event);
+            serve_host();
             break;
         case EVENT_QUEUE:
             serve_queues(queues);
@@ -226,7 +228,115 @@ void Program::serve_link() {
     trace(2, EVENT_LINK);
 }
 
+void Program::serve_host() {
+    last_.host = read(REG_HOST_STATE);
+    trace(2, EVENT_HOST);
+    if (habits_.part >= 1) {
+        reconcile(card_->numbers().queue_mask(), last_.host);
+    }
+}
+
+void Program::start_queue(std::uint32_t queue) {
+    const std::uint32_t base = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE);
+    const bool transmits = queue % 2 == 1;
+    if (transmits) {
+        if (!pass_rate_) {
+            pass_rate_ = read(REG_LINK_RATE);
+        }
+        const std::uint32_t link_rate = *pass_rate_;
+        const bool burst_first = maybe();
+        if (burst_first) {
+            write(base + REG_Q_BURST, spec::kStartBurst);
+        }
+        if (has("rate above the link")) {
+            write(base + REG_Q_RATE, link_rate + 1);
+        }
+        if (!has("no rate")) {
+            write(base + REG_Q_RATE, (link_rate / 1024) + (has("wrong floor") ? 1 : 0));
+        }
+        if (!burst_first) {
+            write(base + REG_Q_BURST, spec::kStartBurst + (has("wrong burst") ? 1 : 0));
+        }
+    }
+    const bool trace_first = maybe();
+    if (trace_first) {
+        trace(spec::kTraceQueueCommand, spec::kStartQueue, queue);
+    }
+    write(base + REG_Q_CMD, spec::kStartQueue);
+    if (!trace_first && !has("no record of a command")) {
+        trace(spec::kTraceQueueCommand, spec::kStartQueue, queue);
+    }
+}
+
+void Program::reconcile(std::uint32_t queues, std::uint32_t host_state) {
+    for (std::uint32_t queue = 0; queue < card_->numbers().queues(); ++queue) {
+        if (((queues >> queue) & 1U) == 0) {
+            continue;
+        }
+        const std::uint32_t base = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE);
+        const std::uint32_t state = read(base + REG_Q_STATE);
+        const std::uint32_t enabled = read(base + REG_Q_HOST);
+        if (has("HOST_STATE behind Q_STATE") && queue == 0) {
+            read(REG_HOST_STATE);
+        }
+        if (served_ == EVENT_QUEUE) {
+            last_.queue_state.at(queue) = state;
+            last_.queue_host.at(queue) = enabled;
+        }
+        if (has("F-64") && state == spec::kError && read(base + REG_Q_ERR) == 3) {
+            write(REG_PANIC, 1);
+        }
+        if (state == spec::kDisabled && host_state == spec::kDriverOk && !has("no START") &&
+            (enabled == 1 || has("START of a queue that is off"))) {
+            start_queue(queue);
+            if (has("second START")) {
+                start_queue(queue);
+            }
+        }
+    }
+    if (host_state == spec::kResetRequest) {
+        step_reset();
+    } else {
+        defaults_done_ = false;
+    }
+}
+
+/// Steps 2 and 3 of the host reset.
+void Program::step_reset() {
+    for (std::uint32_t queue = 0; queue < card_->numbers().queues(); ++queue) {
+        if (read(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_STATE) != spec::kDisabled) {
+            return;
+        }
+    }
+    if (read(REG_TBL_OLDEST) != read(REG_TBL_GEN)) {
+        return;
+    }
+    if (!defaults_done_ && !has("no defaults")) {
+        for (int round = 0; round < (has("defaults twice") ? 2 : 1); ++round) {
+            write(REG_TBL_CTL, kBegin);
+            write(REG_TBL_CTL, kDefaults);
+            if (has("changed defaults")) {
+                write(std::uint32_t{SETTINGS_BASE} - REGISTER_BASE + SET_RX_MODE, 1);
+            }
+            write(REG_TBL_CTL, kCommit);
+        }
+        defaults_done_ = true;
+        if (read(REG_TBL_OLDEST) != read(REG_TBL_GEN) && !has("RESET_DONE too early")) {
+            return;
+        }
+    }
+    write(REG_RESET_DONE, 1);
+    if (!has("no record of the reset")) {
+        trace(spec::kTraceResetDone, 0);
+    }
+    defaults_done_ = false;
+}
+
 void Program::serve_queues(std::uint32_t queues) {
+    if (habits_.part >= 1) {
+        reconcile(queues, read(REG_HOST_STATE));
+        return;
+    }
     for (std::uint32_t queue = 0; queue < card_->numbers().queues(); ++queue) {
         if (((queues >> queue) & 1U) != 0) {
             const std::uint32_t base = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE);
@@ -297,10 +407,22 @@ void Program::serve_command() {
 void Program::serve_table() {
     const std::uint32_t oldest = read(REG_TBL_OLDEST);
     last_.table_idle = oldest == read(REG_TBL_GEN);
-    if (!execution_ || (!last_.table_idle && !has("F-81"))) {
+    if (habits_.part >= 1 && !execution_ && read(REG_HOST_STATE) == spec::kResetRequest) {
+        step_reset();
+    }
+    if (!execution_) {
         return;
     }
     Execution& execution = *execution_;
+    if (!last_.table_idle && !has("F-81")) {
+        return;
+    }
+    if (has("F-74") && execution.committed) {
+        read_time();
+        if (!reached(pass_time_.value_or(0), execution.since_us + 20'000)) {
+            return;
+        }
+    }
     if (read(REG_CC_STATE) == 0 || read(REG_CC_SEQ) != execution.number) {
         execution_.reset();
         return;
@@ -472,8 +594,16 @@ void Program::go_on(Execution& execution) {
             return;
         }
         execution.committed = true;
-        const std::uint32_t now_oldest = read(REG_TBL_OLDEST);
+        execution.since_us = pass_time_.value_or(0);
+        std::uint32_t now_oldest = read(REG_TBL_OLDEST);
         const std::uint32_t generation = read(REG_TBL_GEN);
+        for (int i = 0; has("F-58") && i < 100 && now_oldest != generation; ++i) {
+            now_oldest = read(REG_TBL_OLDEST);
+        }
+        const Kind kind = nic::reference::kind_of(execution.bytes);
+        if (has("F-93") && kind != Kind::vq_pairs_set && kind != Kind::rss_config) {
+            now_oldest = generation;
+        }
         const bool waits = has("F-118") ? now_oldest < generation : now_oldest != generation;
         if (waits && !has("F-07")) {
             return;

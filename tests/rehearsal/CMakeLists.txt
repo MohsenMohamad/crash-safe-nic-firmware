@@ -3,7 +3,7 @@ include(GoogleTest)
 
 # A card and a firmware made of the rules of docs/spec, and the checks of stage 2 on
 # them: right in every free way, and with each planted defect.
-add_library(rehearsal STATIC card.cpp machine.cpp program.cpp)
+add_library(rehearsal STATIC card.cpp engine.cpp machine.cpp program.cpp)
 target_link_libraries(rehearsal PUBLIC checks)
 
 add_executable(rehearsal_tests ../directed/traffic.cpp coverage_test.cpp freedom_test.cpp play.cpp)
@@ -12,11 +12,23 @@ gtest_discover_tests(rehearsal_tests)
 
 # The rows of tests/directed on the rehearsal. The prefix keeps them apart from the rows
 # on the real card, which `ci/run.sh directed` selects.
-add_executable(rehearse rows_main.cpp units.cpp)
+add_library(rehearse_objects OBJECT rows_main.cpp units.cpp)
+target_link_libraries(rehearse_objects PUBLIC directed_objects directed_objects_2 rehearsal)
+
+add_executable(rehearse ../directed/stage.cpp $<TARGET_OBJECTS:rehearse_objects>)
+target_compile_definitions(rehearse PRIVATE BUILT_STAGE=2 BUILT_PART=0)
 target_link_libraries(rehearse PRIVATE directed_objects directed_objects_2 rehearsal)
 # The long rows of stage 1 take over a minute with the sanitizers and run on the real card
 # anyway. `rehearse` without arguments runs them too.
 gtest_discover_tests(rehearse TEST_PREFIX rehearsal.
+    TEST_FILTER "-W_LOP_03.QueueAndMbox*:W_LOP_07.*:GATE_01.*")
+
+# All rows again on the card with rings.
+add_executable(rehearse_rings ../directed/stage.cpp $<TARGET_OBJECTS:rehearse_objects>)
+target_compile_definitions(rehearse_rings PRIVATE BUILT_STAGE=2 BUILT_PART=1)
+target_link_libraries(rehearse_rings PRIVATE
+    directed_objects directed_objects_2 rehearsal)
+gtest_discover_tests(rehearse_rings TEST_PREFIX rehearsal.rings.
     TEST_FILTER "-W_LOP_03.QueueAndMbox*:W_LOP_07.*:GATE_01.*")
 
 # The defects of docs/verification/stage-2.md: the row that must find each one, and the
@@ -24,18 +36,20 @@ gtest_discover_tests(rehearse TEST_PREFIX rehearsal.
 # too. F-112 needs a build with sanitizers and
 # R-01 another reference model, so both wait for the qualification.
 # With the same defect the neighbor, if one is named, passes.
-function(finds defect row violation)
-  add_test(NAME defect.${defect}
-      COMMAND rehearse --defect=${defect} --gtest_filter=${row}*)
-  set_tests_properties(defect.${defect} PROPERTIES
+function(finds_on program name defect row violation)
+  add_test(NAME ${name} COMMAND ${program} --defect=${defect} --gtest_filter=${row}*)
+  set_tests_properties(${name} PROPERTIES
       PASS_REGULAR_EXPRESSION "FIRST CHECK ${violation} "
       FAIL_REGULAR_EXPRESSION "TRIGGER missing")
   if(ARGN)
-    add_test(NAME defect.${defect}.neighbor
-        COMMAND rehearse --defect=${defect} --gtest_filter=${ARGN}*)
-    set_tests_properties(defect.${defect}.neighbor PROPERTIES
+    add_test(NAME ${name}.neighbor
+        COMMAND ${program} --defect=${defect} --gtest_filter=${ARGN}*)
+    set_tests_properties(${name}.neighbor PROPERTIES
         FAIL_REGULAR_EXPRESSION "0 tests from 0")
   endif()
+endfunction()
+function(finds defect)
+  finds_on(rehearse defect.${defect} ${defect} ${ARGN})
 endfunction()
 finds(F-01 W_CTL_03.Second "CHK-ACK . CTL-18" W_CTL_01.Worked)
 finds(F-02 W_CTL_05.NeighborOneTooMany "CHK-BANK . CTL-11" W_CTL_05.BothListsFull)

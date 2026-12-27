@@ -1,5 +1,6 @@
 #include "machine.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -11,6 +12,8 @@
 
 namespace rehearsal {
 namespace {
+
+constexpr std::uint64_t kLongestStepNs = 1'000'000;
 
 /// The calls of the test bench.
 template <typename Base>
@@ -46,9 +49,27 @@ class WithCard : public Base {
     void lose_next(std::uint32_t event) override { card_.lose_next(event); }
     void restart_cpu(std::uint32_t cause) override { card_.restart_cpu(cause); }
     void close() override { card_.mark(nic::Observed::closed); }
+    void set_memory(std::span<const nic::GuestRegion> regions) override {
+        card_.engine().set_memory(regions);
+    }
+    void set_ring(std::uint32_t queue, const nic::RingSetup& ring) override {
+        card_.engine().set_ring(queue, ring);
+    }
+    void ring_doorbell(std::uint32_t queue) override { card_.engine().ring_doorbell(queue); }
+    [[nodiscard]] std::uint16_t next_fetch(std::uint32_t queue) const override {
+        return card_.engine().next_fetch(queue);
+    }
+    [[nodiscard]] std::uint32_t peek(std::uint32_t offset) const override {
+        return card_.peek(offset);
+    }
+    void finish_dma(std::uint64_t chain, nic::DmaStep step) override {
+        card_.engine().finish_dma(chain, step);
+    }
+    void expire_coalescing(std::uint32_t /*queue*/) override {}
 
   protected:
     [[nodiscard]] Card& card() { return card_; }
+    [[nodiscard]] const Card& card() const { return card_; }
 
   private:
     Card card_;
@@ -102,6 +123,10 @@ class Machine final : public WithCard<nic::Machine> {
             }
             run();
         }
+    }
+
+    [[nodiscard]] std::uint64_t next_due_ns() const override {
+        return waits_ ? card().next_due_ns() : now_ns();
     }
 
   private:
@@ -159,7 +184,48 @@ class Machine final : public WithCard<nic::Machine> {
     bool waits_ = false;
 };
 
+/// BEH-05: the machine follows a clock in steps, and a long lag is cut.
+class GuestClock final : public nic::GuestClock {
+  public:
+    GuestClock(nic::Machine& machine, std::uint64_t now_ns, std::uint64_t longest_step_ns)
+        : machine_{machine},
+          longest_step_ns_{longest_step_ns},
+          seen_ns_{now_ns},
+          target_ns_{machine.now_ns()} {}
+
+    std::uint64_t follow(std::uint64_t now_ns) override {
+        target_ns_ += now_ns - seen_ns_;
+        seen_ns_ = now_ns;
+        // The accesses of the firmware can be ahead of the clock.
+        const std::uint64_t lag_ns = target_ns_ - std::min(target_ns_, machine_.now_ns());
+        const std::uint64_t cut_ns = lag_ns - std::min(lag_ns, kLongestLagNs);
+        target_ns_ -= cut_ns;
+        while (machine_.now_ns() < target_ns_) {
+            machine_.run_until(std::min(target_ns_, machine_.now_ns() + longest_step_ns_));
+        }
+        return cut_ns;
+    }
+    [[nodiscard]] std::uint64_t wake_ns() const override {
+        const std::uint64_t ahead_ns = machine_.now_ns() - std::min(machine_.now_ns(), target_ns_);
+        return seen_ns_ + ahead_ns + kLongestStepNs;
+    }
+
+  private:
+    static constexpr std::uint64_t kLongestLagNs = 100'000'000;
+
+    nic::Machine& machine_;
+    std::uint64_t longest_step_ns_;
+    std::uint64_t seen_ns_;    ///< The last time of the caller.
+    std::uint64_t target_ns_;  ///< The virtual time that belongs to it.
+};
+
 }  // namespace
+
+std::unique_ptr<nic::GuestClock> make_guest_clock(nic::Machine& machine, std::uint64_t now_ns,
+                                                  const Habits& habits) {
+    const std::uint64_t longest_step_ns = habits.defect == "M-67" ? 100'000'000 : kLongestStepNs;
+    return std::make_unique<GuestClock>(machine, now_ns, longest_step_ns);
+}
 
 std::unique_ptr<nic::Machine> make_machine(nic::Profile profile, const nic::PowerOn& options,
                                            nic::Observer& observer, nic::Scheduler& scheduler,

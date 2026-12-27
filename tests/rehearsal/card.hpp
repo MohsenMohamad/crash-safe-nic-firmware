@@ -10,10 +10,12 @@
 #include <string_view>
 #include <vector>
 
+#include "engine.hpp"
 #include "host/checks/spec.hpp"
 #include "host/reference/classifier.hpp"
 #include "host/reference/settings.hpp"
 #include "interface/observation.hpp"
+#include "interface/registers.h"
 #include "interface/testbench.hpp"
 
 /// A card and a firmware made of the rules of docs/spec, for the tests of the checks
@@ -25,14 +27,6 @@ namespace rehearsal {
 /// The words of a bank that holds these settings. Words that are no setting are 0.
 [[nodiscard]] std::vector<std::uint32_t> encode(const nic::reference::Settings& settings);
 
-/// What is wrong with the card or the firmware, by the names of
-/// docs/verification/detectors.md.
-struct Habits {
-    std::string_view defect;
-    /// Chooses the freedoms of docs/verification/stage-2.md. 0 is the plainest way.
-    std::uint64_t seed = 0;
-};
-
 /// The CPU has restarted, so the firmware stops where it is.
 struct Restarted {};
 
@@ -40,7 +34,7 @@ struct Restarted {};
 /// name. A device reads them as 0.
 [[nodiscard]] std::uint32_t reserved_bits(std::uint32_t offset);
 
-class Card {
+class Card final : private Surroundings {
   public:
     using Settings = nic::reference::Settings;
     static constexpr std::uint64_t kNever = std::numeric_limits<std::uint64_t>::max();
@@ -54,7 +48,7 @@ class Card {
     void power_on() { start_cpu(0); }
 
     // Calls of the test bench.
-    [[nodiscard]] std::uint64_t now_ns() const { return now_ns_; }
+    [[nodiscard]] std::uint64_t now_ns() const override { return now_ns_; }
     void set_link(bool up, std::uint32_t rate_kbit);
     void set_host_enable(std::uint32_t queue, bool enabled);
     void set_driver_ok(std::uint64_t features);
@@ -71,6 +65,17 @@ class Card {
     void raise_queue(std::uint32_t queue);
     void lose_next(std::uint32_t event);
     void restart_cpu(std::uint32_t cause);
+    /// Memory, rings, doorbells and the end of an operation go straight to the queues.
+    [[nodiscard]] Engine& engine() { return engine_; }
+    [[nodiscard]] const Engine& engine() const { return engine_; }
+    [[nodiscard]] std::uint32_t peek(std::uint32_t offset) const {
+        const std::uint32_t value = value_of(REGISTER_BASE + offset).value_or(0);
+        return habits_.answer ? habits_.answer(offset, value) : value;
+    }
+    /// The time of what is due next, now if an event is pending.
+    [[nodiscard]] std::uint64_t next_due_ns() const {
+        return events() != 0 ? now_ns_ : next_due(true).time_ns;
+    }
 
     // Accesses of the CPU. A firmware gets Restarted if the CPU starts again.
     std::uint32_t read(std::uint32_t address);
@@ -105,14 +110,24 @@ class Card {
         std::uint32_t generation = 0;
         nic::reference::Conditions conditions;
         std::vector<std::uint32_t> bank;
-    };
-    struct Level {
-        std::uint32_t offset;
-        std::uint32_t value;
+        /// Classified. It stays until its chain has ended.
+        bool ended = false;
     };
 
     [[nodiscard]] bool has(std::string_view defect) const { return habits_.defect == defect; }
-    void record(nic::Observed kind, std::uint32_t address, std::uint32_t value);
+    void record(nic::Observed kind, std::uint32_t address, std::uint32_t value,
+                std::uint64_t guest) override;
+    void record(nic::Observed kind, std::uint32_t address, std::uint32_t value) {
+        record(kind, address, value, 0);
+    }
+    [[nodiscard]] bool link_up() const override { return link_ == 1; }
+    [[nodiscard]] std::uint32_t link_rate() const override { return rate_; }
+    [[nodiscard]] bool reset_requested() const override { return host_state_ == 1; }
+    void queue_changed(std::uint32_t queue, const std::vector<Level>& levels) override {
+        changed(EVENT_QUEUE, levels, queue);
+    }
+    void fill_slot(std::span<const std::uint8_t> bytes) override { post_command(bytes); }
+    void release(std::uint32_t frame) override;
     void impossible() { record(nic::Observed::fault, 0, 0); }
     void set_bit(std::uint32_t event, std::optional<std::uint32_t> queue = {});
     void changed(std::uint32_t event, const std::vector<Level>& levels,
@@ -125,9 +140,11 @@ class Card {
     /// Whether the address can be written.
     bool store(std::uint32_t address, std::uint32_t value);
     bool store_queue(std::uint32_t offset, std::uint32_t value);
+    void command_queue(std::uint32_t queue, std::uint32_t value);
     bool store_settings(std::uint32_t offset, std::uint32_t value);
     void control_table(std::uint32_t value);
     void complete(std::uint32_t value);
+    void complete_reset();
     void misuse(std::uint32_t bit);
     void clear_misuse(std::uint32_t bits);
     void arm();
@@ -143,6 +160,7 @@ class Card {
         std::uint64_t time_ns = kNever;
         std::uint32_t order = 0;
         std::uint32_t frame = 0;
+        Engine::Due of_queues = {};
     };
     [[nodiscard]] Due next_due(bool arrivals) const;
     void apply(const Due& due);
@@ -172,6 +190,8 @@ class Card {
     std::uint32_t state_ = 0;
     std::uint32_t misuse_ = 0;
     std::uint32_t host_state_ = 0;
+    /// The firmware has not read HOST_STATE since the request of a reset.
+    bool reset_unseen_ = false;
     std::array<std::uint32_t, 2> offered_{};
     std::uint64_t features_ = 0;
     std::uint32_t link_ = 1;
@@ -193,6 +213,7 @@ class Card {
     bool holds_ = false;
     std::vector<Frame> frames_;
     std::uint32_t next_frame_ = 0;
+    Engine engine_;
 };
 
 }  // namespace rehearsal
