@@ -92,7 +92,7 @@ gates.
 
 | Set | Size | Needed for |
 | --- | --- | --- |
-| C core | 136 witnesses and 69 defects for the core project, and 9 and 3 for the image update. Every rule has a core witness. Every check, race and rule family has a core defect | The gate of its stage and of every later stage |
+| C core | 147 witnesses and 69 defects for the core project, and 9 and 3 for the image update. Every rule has a core witness. Every check, race and rule family has a core defect | The gate of its stage and of every later stage |
 | E extended | The rest | The campaign of stage 8. The [nightly and weekly jobs](../automation.md#ci-tiers) run and report it |
 
 ## Restart sweep
