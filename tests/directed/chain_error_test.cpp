@@ -317,6 +317,17 @@ class W_RNG_18 : public TransmitErrorRow {
             memory.set_available(1, 1);
         };
     }
+    /// The last 16 addresses are in no region.
+    static Prepare outside(std::uint16_t next) {
+        return [next](GuestMemory& memory) {
+            const Descriptor whole = short_frame(memory);
+            memory.describe(
+                1, 0, {.address = 0xFFFFFFFFFFFFFFF0, .length = 16, .flags = kNext, .next = next});
+            memory.describe(1, 1, whole);
+            memory.put(1, 0, 0);
+            memory.set_available(1, 1);
+        };
+    }
 };
 
 TEST_F(W_RNG_18, IndirectBeforeABadNext) {
@@ -342,6 +353,12 @@ TEST_F(W_RNG_18, TooManyChainsAndABadHead) {
             memory.set_available(1, 257);
         },
         1, "257 chains, the first one with head 256");
+}
+TEST_F(W_RNG_18, BadNextAndABadAddress) {
+    expect_stop(outside(256), 2, "a bad next, and a buffer outside guest memory");
+}
+TEST_F(W_RNG_18, NeighborBadAddressAlone) {
+    expect_stop(outside(1), 4, "a buffer outside guest memory, and a good next");
 }
 TEST_F(W_RNG_18, NeighborWithoutIndirect) {
     expect_stop(two(kReadable, 1), 2, "a bad next in the second descriptor");
