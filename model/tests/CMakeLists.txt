@@ -15,7 +15,7 @@ add_library(stand_in STATIC stand_in.c)
 target_include_directories(stand_in PUBLIC ${CMAKE_SOURCE_DIR})
 target_link_libraries(stand_in PRIVATE project_flags)
 
-add_executable(machine_tests guest_clock_test.cpp machine_test.cpp)
+add_executable(machine_tests guest_clock_test.cpp machine_test.cpp wait_test.cpp)
 target_link_libraries(machine_tests PRIVATE machine stand_in GTest::gtest_main)
 gtest_discover_tests(machine_tests TEST_PREFIX model.)
 

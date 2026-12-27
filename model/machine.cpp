@@ -104,9 +104,11 @@ class NativeMachine final : public Stimulated<Machine> {
                 hardware().end_wait();
                 return true;
             }
-            // No pass comes at this time, so the arrivals do.
-            hardware().start_frames();
-            hardware().advance_to(std::min(limit_ns, hardware().next_due_ns()));
+            // No pass comes at this time, so the next arrival does. What it raises ends the
+            // wait before another one, because it comes next by BEH-01.
+            if (!hardware().start_next_frame()) {
+                hardware().advance_to(std::min(limit_ns, hardware().next_due_ns()));
+            }
         }
         return false;
     }
