@@ -11,6 +11,8 @@ tidy-1
 tidy-2
 tidy-3
 tidy-4
+tidy-5
+tidy-6
 cbmc-1
 cbmc-2
 sanitize
