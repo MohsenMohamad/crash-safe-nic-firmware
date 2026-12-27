@@ -328,6 +328,9 @@ closed in part 1, it records this and does nothing more until SIGTERM. `fixed_de
 of the test package.
 
 **Slot.** `post_command` stays, as an injection for a control queue that is not in RUN.
+Nothing empties the slot of such a command at a reset, because no queue is aborted. So a
+test does not combine the two: no `post_command` while a reset is requested, and no
+`request_reset` while an injected command is in the slot. The firmware has no rule for it.
 
 **Second reading.** Before the expected results of the race table are frozen, a
 separate role that has not seen them works out the same cases from the virtio standard
