@@ -57,6 +57,7 @@ class Stimulated : public Interface {
 
   protected:
     [[nodiscard]] Hardware& hardware() { return hardware_; }
+    [[nodiscard]] const Hardware& hardware() const { return hardware_; }
 
   private:
     Hardware hardware_;

@@ -28,6 +28,10 @@ class MemoryTable {
     [[nodiscard]] std::optional<std::span<std::uint8_t>> at_user_address(std::uint64_t address,
                                                                          std::uint64_t size) const;
 
+    /// The guest address of an address of the QEMU process.
+    [[nodiscard]] std::optional<std::uint64_t> guest_address_of(std::uint64_t user_address) const;
+    [[nodiscard]] std::span<const MappedRegion> regions() const { return regions_; }
+
   private:
     [[nodiscard]] std::optional<std::span<std::uint8_t>> find(
         std::uint64_t address, std::uint64_t size, std::uint64_t MappedRegion::* base) const;

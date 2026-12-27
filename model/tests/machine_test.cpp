@@ -134,6 +134,30 @@ TEST_F(MachineTest, EveryStartFindsThePattern) {
     }
 }
 
+TEST_F(MachineTest, NextDueTime) {
+    power_on({reads(REG_EV_PENDING)});
+    EXPECT_EQ(machine_->next_due_ns(), 0);  // The start sequence.
+    machine_->run_pass();
+    EXPECT_EQ(machine_->next_due_ns(), 200);  // The first pass.
+    machine_->run_pass();
+    EXPECT_EQ(machine_->next_due_ns(), kPeriod);  // The CPU waits, and only the watchdog runs.
+    static_cast<void>(machine_->receive(Frame(60), 5'000, 0));
+    EXPECT_EQ(machine_->next_due_ns(), 5'000);
+    machine_->run_until(5'000);
+    EXPECT_EQ(machine_->next_due_ns(), 5'000);  // Due, and not applied yet.
+    machine_->run_until(5'001);
+    EXPECT_EQ(machine_->next_due_ns(), kPeriod);
+    machine_->raise_event(EVENT_LINK);
+    EXPECT_EQ(machine_->next_due_ns(), 5'001);  // A pass.
+}
+
+TEST_F(MachineTest, NextPassIsDueAtOnce) {
+    power_on({reads(REG_EV_PENDING)}, true);
+    machine_->run_pass();
+    machine_->run_pass();
+    EXPECT_EQ(machine_->next_due_ns(), 300);
+}
+
 TEST_F(MachineTest, WaitEndsWithAnEvent) {
     run_into_the_wait();
     machine_->run_until(1'050);

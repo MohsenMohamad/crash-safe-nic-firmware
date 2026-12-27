@@ -62,6 +62,8 @@ struct RingAddresses {
     std::uint64_t descriptors = 0;
     std::uint64_t available = 0;
     std::uint64_t used = 0;
+
+    bool operator==(const RingAddresses&) const = default;
 };
 
 /// The three parts of a split ring in guest memory, for as long as that stays mapped. The
