@@ -11,7 +11,8 @@ namespace nic::checks {
 
 struct Timeline;
 
-/// The checks of docs/verification/plan.md that exist. The last four begin with stage 2.
+/// The checks of docs/verification/plan.md that exist. Those from `acknowledge` on begin
+/// with stage 2, and those from `ring` on with part 1 of stage 3.
 enum class CheckId : std::uint8_t {
     harness,
     registers,
@@ -24,7 +25,15 @@ enum class CheckId : std::uint8_t {
     bank,
     window,
     classifier,
+    ring,
+    chain,
+    dma,
+    count,
+    notify,
+    queue,
+    rate,
 };
+/// The checks of stages 1 and 2, up to `classifier`. The random host names them one by one.
 inline constexpr std::uint32_t kCheckCount = 11;
 
 [[nodiscard]] std::string_view name(CheckId check);
@@ -58,6 +67,10 @@ class Check {
     virtual ~Check() = default;
 
     virtual void observe(const Observation& entry, const Timeline& before) = 0;
+    /// Time moves on to that of `at`, so everything that was due before it has happened. For
+    /// a call of the test between two entries. A check with rings does the same for each
+    /// entry.
+    virtual void pass_time(const Observation& /*at*/, const Timeline& /*before*/) {}
 
     [[nodiscard]] CheckId id() const { return id_; }
     /// How often the check had something to judge.

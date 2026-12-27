@@ -36,6 +36,20 @@ std::string_view name(CheckId check) {
             return "CHK-WINDOW";
         case CheckId::classifier:
             return "CHK-CLASS";
+        case CheckId::ring:
+            return "CHK-RING";
+        case CheckId::chain:
+            return "CHK-CHAIN";
+        case CheckId::dma:
+            return "CHK-DMA";
+        case CheckId::count:
+            return "CHK-COUNT";
+        case CheckId::notify:
+            return "CHK-NOTIFY";
+        case CheckId::queue:
+            return "CHK-QUEUE";
+        case CheckId::rate:
+            return "CHK-RATE";
     }
     std::unreachable();
 }
