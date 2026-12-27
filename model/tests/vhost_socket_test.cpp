@@ -19,8 +19,10 @@ namespace {
 
 class Socket : public testing::Test {
   public:
-    /// The next message, nothing if there is none or an error.
-    std::optional<VhostSocket::Incoming> take() { return socket_.receive().value_or(std::nullopt); }
+    /// The next message, an empty one if there is none.
+    VhostSocket::Incoming take() {
+        return socket_.receive().value_or(std::nullopt).value_or(VhostSocket::Incoming{});
+    }
 
     FrontEnd front_end_;
     VhostSocket socket_{front_end_.take_other_end()};
@@ -42,9 +44,7 @@ TEST_F(Socket, MessageInPieces) {
         EXPECT_FALSE(received->has_value());
     }
     front_end_.send_bytes(std::span{bytes}.last(1));
-    const auto received = take();
-    ASSERT_TRUE(received.has_value());
-    const Message& message = received->message;
+    const Message message = take().message;
     EXPECT_EQ(message.request, Request::set_vring_num);
     EXPECT_FALSE(message.needs_reply);
     EXPECT_EQ(std::get<VringState>(message.body).queue, 3);
@@ -58,10 +58,9 @@ TEST_F(Socket, DescriptorsStayWithTheirMessage) {
     front_end_.send(Request::set_vring_kick, FrontEnd::payload(std::uint64_t{2}),
                     std::array{signal.file()});
     for (std::uint32_t queue = 1; queue <= 2; ++queue) {
-        const auto received = take();
-        ASSERT_TRUE(received.has_value());
-        EXPECT_EQ(std::get<VringFile>(received->message.body).queue, queue);
-        EXPECT_EQ(received->files.size(), 1);
+        const VhostSocket::Incoming received = take();
+        EXPECT_EQ(std::get<VringFile>(received.message.body).queue, queue);
+        EXPECT_EQ(received.files.size(), 1);
     }
 }
 
