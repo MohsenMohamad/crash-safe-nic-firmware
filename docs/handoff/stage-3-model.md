@@ -7,7 +7,7 @@ rules](README.md) first. The frozen expectations of a part are merged before you
 
 - [What exists in stage 3](../plan.md#what-exists-in-stage-3), for both profiles. Anything of a later part or stage stays a recorded fault. In part 1 this includes a STOP or ABORT in RUN or ERROR. Every illegal command is refused, as QUE-02 says.
 - Part 1: RNG-01 to 06, RNG-10 to 16, DEV-07 to 12, QUE-01 to 03, 05 and 06, BEH-01 to 06, RST-02, VHU-01 to 07, 09 and 10, the START command.
-- Part 2: the other queue commands and states, QUE-04, 07, 08 and 09, SYS-05 and 06, HIF-04, COA-05 as far as every chain is notified at once.
+- Part 2: the other queue commands and states, QUE-04, 07, 08 and 09, SYS-05 and 06, HIF-04, COA-05 with the coalescing settings taken as 0.
 - Part 3: COA-01 to 05, TBL-02, `save` and `restore`, the packet capture.
 - [Chains and DMA](../spec/device-interface.md#chains-and-dma), [queue states](../spec/device-interface.md#queue-states), [races](../spec/device-interface.md#races), [vhost-user mapping](../spec/host-interface.md#vhost-user-mapping).
 
@@ -52,7 +52,7 @@ Latency 1 µs, 10,000,000 kbit/s and 1,518 bytes unless the row says otherwise. 
 - The far end of the wire is the ARP and ping peer of stage 0. Its answers arrive as received frames.
 - VHU-02 waits for the firmware. VHU-05 requests a reset at the first start of a guest, although nothing ran before. DRIVER_OK rises after it (VHU-06).
 - The base of a queue comes from SET_VRING_BASE and survives RELEASE.
-- In part 1 the end of the connection switches every queue off and is recorded. No second connection is served.
+- Until stage 5 the end of the connection switches every queue off and is recorded. From part 2 on the firmware then stops them. No second connection is served.
 
 QEMU 10.2 sends all enables, each with a reply, and hands over the real call descriptors
 afterwards. This is the reason for VHU-09.

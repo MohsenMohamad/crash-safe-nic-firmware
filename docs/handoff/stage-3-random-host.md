@@ -18,7 +18,7 @@ Extend the random host to the queues, and write the explorer of the small profil
 3. Shrinking for the new operations. A decision about a latency belongs to the number of a chain and to a step.
 4. The explorer as a program: run, limits, report with states, transitions, depth and exclusions. E1 is built and measured before E2 and E3. The first violation gives a path that `replay` can repeat.
 5. The comparison of states with equal keys that the plan asks for.
-6. In part 2 `registers.jsonl` with the names of the new kinds and the field `guest` after `value`.
+6. In part 2 the field `guest` after `value` in `registers.jsonl`. The names of the new kinds are there since part 1.
 
 ## Exact behavior
 
