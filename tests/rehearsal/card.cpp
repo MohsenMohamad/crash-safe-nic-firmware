@@ -556,6 +556,9 @@ void Card::sleep_until(std::uint64_t time_ns) {
         }
         apply(due);
     }
+    if (has("arrivals before the wake")) {
+        settle_with_arrivals();
+    }
 }
 
 void Card::pass_time_until(std::uint64_t time_ns) {

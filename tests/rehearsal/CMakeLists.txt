@@ -116,6 +116,10 @@ finds_ring(M-60 W_RNG_28.Found "CHK-RING . RNG-10" W_RNG_02.)
 finds_ring(M-62 W_RNG_32.LinkDown "CHK-COUNT . BEH-04" W_RNG_32.Neighbor)
 finds_ring(M-66 W_VHU_14.Order "CHK-RING . VHU-07" W_RNG_23.Nothing)
 finds_ring(M-67 W_VHU_15.OneSecond "CHK-REG . BEH-05" W_VHU_15.NeighborHalf)
+# Two ways to apply the second arrival before the pass that the first one makes due.
+finds_ring(M-40 W_SET_16.BadHeadAtOneTime "CHK-REG . BEH-01" W_SET_16.NeighborLastHeadAtOneTime)
+finds_on(rehearse_rings defect.rings.arrivals_before_the_wake "arrivals before the wake"
+    W_SET_16.BadHeadAtOneTime "CHK-REG . BEH-01" W_SET_16.NeighborLastHeadAtOneTime)
 # CHK-REG sees the wrong TBL_OLDEST at once. The row shows the damage behind it.
 set_tests_properties(defect.rings.M-07 defect.rings.M-07.neighbor PROPERTIES
     ENVIRONMENT "NICT_CHECK_OFF=CHK-REG")

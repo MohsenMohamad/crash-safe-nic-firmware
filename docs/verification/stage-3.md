@@ -165,8 +165,13 @@ status byte is visible 1,000 after CC_DONE, and the index 1,000 after that.
 | W-SET-06 | As before, then R with all entries 0 | Status byte after the used index of F3. F3 again: virtqueue 0 | `04 00 02 00`, R: PAIRS 2, F3 in virtqueue 6 |
 | W-SET-07 | TBL_GEN `0xFFFFFFFE`, `04 00 04 00`. F3 with 200,000 in queue 6, then `04 00 01 00` | F3 holds `0xFFFFFFFF`. TBL_GEN 0, TBL_OLDEST `0xFFFFFFFF`, no CC_DONE until its used index | TBL_GEN 5: 7 and 6 |
 | W-SET-15 | Queue 0: Z(13), Z(14), Z(1,518), Z(1,519) | Counters 0: 4, 1: 2, 2: 2. Lengths 26 and 1,530 | Link down: 2: 2, 3: 2, 1: 0 |
-| W-SET-16 | Queue 0, slot 0 := 256. Z(64, 0) and Z(64, 1) | `0x10A`, Q_ERR 2, then `0x106`. Counter 0: 2 | Slot 0 := 255: virtqueue 0 twice |
+| W-SET-16 | Queue 0, slot 0 := 256. Z(64, 0) and Z(64, 1), one run each: (a) 10,000 apart, (b) both 1,000 from now while the CPU waits | `0x10A`, Q_ERR 2, then `0x106`. Counter 0: 2. (b) At 1,000 in this order: start and end of the first frame, the first access of a pass, start and end of the second. The next access at 1,100. The pass reads EV_PENDING as `0x4` | Slot 0 := 255: virtqueue 0 twice. (b) At 1,000 start and end of the classification of the first, then of the second, and no pass |
 | W-SET-20 | Data 200,000 in queue 0. For each command Z(60, `i`), then the command at the same time: `00 00 01`, `00 01 01`, MT(1, 2), `01 01` and A, `02 00 05 00` twice, `02 01 05 00`, `04 00 02 00`, R, `06 00` and `06 01` with 8 bytes `00` | Each time TBL_GEN + 1, and CC_DONE with status 0 after the used index of the frame | `02 00 00 10`: status 1 before it, TBL_GEN + 0 |
+
+In W-SET-16 (b) the first frame stops the queue and so raises QUEUE. BEH-01 has the pass
+before an arrival, and an event that another one makes due at the same time comes next if
+its place in the order has passed. So the wait ends and the first access comes before the
+second frame. That one still arrives before the second access, 100 later.
 
 In W-SET-20 every frame to D is accepted, because the first command turns the promiscuous
 mode on.
