@@ -46,9 +46,6 @@ Generator saturated(const Style& style) {
 }
 
 TEST(SaturatingLoad, TheLongestWaits) {
-    // 0.85 ms and 32 runs, or 3.3 ms and 128 runs with a rotation every 16th.
-    const std::uint64_t every = spec::rotating_every();
-    const std::uint64_t limit_ns = every == 4 ? 850'000 : 3'300'000;
     // Seed 0 is the plainest style. The others choose the freedoms.
     for (const std::uint64_t seed : {0U, 1U, 7U, 20U}) {
         const Style style = seed == 0 ? Style{} : script::style_of(seed);
@@ -60,8 +57,8 @@ TEST(SaturatingLoad, TheLongestWaits) {
         EXPECT_EQ(suite.report(), "");
         for (std::uint32_t event = 0; event < EVENT_COUNT; ++event) {
             const auto& longest = suite.waits().longest(event);
-            EXPECT_EQ(longest.runs, event == EVENT_FATAL ? 2U : 8 * every) << event;
-            EXPECT_LE(longest.ns, limit_ns) << event;
+            EXPECT_EQ(longest.runs, event == EVENT_FATAL ? 2U : 32U) << event;
+            EXPECT_LE(longest.ns, 850'000U) << event;
             EXPECT_GT(longest.count, 100U) << event;
         }
         EXPECT_EQ(suite.waits().open_runs(suite.timeline().cpu), 0U);
@@ -69,9 +66,8 @@ TEST(SaturatingLoad, TheLongestWaits) {
     }
 }
 
-/// CTRL is set in run 9 and served in run 19, behind nine more passes for HOST. If every
-/// 4th run rotates, run 12 serves HOST and run 16 CTRL. Both are longer than its four runs
-/// after the start.
+/// CTRL is set in run 9. Runs 10 to 15 serve HOST, run 12 by rotation, and run 16 rotates to
+/// CTRL. That is longer than its four runs after the start.
 TEST(WaitMeter, CountsRunsBehindThePassOfTheEvent) {
     Generator g;
     g.clear_start();
@@ -94,13 +90,11 @@ TEST(WaitMeter, CountsRunsBehindThePassOfTheEvent) {
     feed_to(suite, g.record());
     EXPECT_EQ(suite.report(), "");
     const auto starts = suite.journal().starts();
-    const std::uint64_t served = spec::rotating_every() == 4 ? 16 : 19;
-    EXPECT_EQ(starts[0].events(served - 1, served),
-              (std::vector<std::uint32_t>{EVENT_HOST, EVENT_CTRL}));
-    EXPECT_EQ(suite.waits().longest(EVENT_CTRL).runs, served - 9);
+    EXPECT_EQ(starts[0].events(15, 16), (std::vector<std::uint32_t>{EVENT_HOST, EVENT_CTRL}));
+    EXPECT_EQ(suite.waits().longest(EVENT_CTRL).runs, 7U);
     EXPECT_EQ(suite.waits().longest(EVENT_CTRL).count, 2U);
-    // From clear to clear: HOST passes with 8 accesses each.
-    EXPECT_EQ(suite.waits().longest(EVENT_CTRL).ns, (served - 9) * 800);
+    // From clear to clear: seven HOST passes with 8 accesses each.
+    EXPECT_EQ(suite.waits().longest(EVENT_CTRL).ns, 5'600U);
 }
 
 /// While an event waits, the meter says for how long.

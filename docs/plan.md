@@ -245,20 +245,20 @@ included, no deadline changes, and no promise to the host or the client gets wea
 | Measured after stage 2 | 127.4 µs | 129 | 16.4 ms |
 | **Rules now** | **100 µs** | **33** | **3.3 ms** |
 
-Two commands are over the limit after stage 2: RSS_CONFIG with 127.4 µs and a full
-MAC_TABLE_SET with 126.4 µs. A trial with the pinned compiler brought both below
-90 µs without a split, so the limit can be met.
+Two commands were over the limit after stage 2: RSS_CONFIG with 127.4 µs and a full
+MAC_TABLE_SET with 126.4 µs. The [page of the computing time](timing.md) shows what every
+pass costs now.
 
-The checks and the firmware cannot change in one pull request, because their
+The checks and the firmware could not change in one pull request, because their
 [roles](verification/plan.md#independence) are separate. The CMake target property
-`NIC_ROTATION` of `firmware` keeps `main` green in between:
+`NIC_ROTATION` of `firmware` kept `main` green in between:
 
 | Order | Pull request | Rotation | Limit of 100 µs |
 | ---: | --- | --- | --- |
-| 1 | Contract | Firmware and checks still use 16 | Not checked |
-| 2 | [Checks](handoff/follow-up-checks.md) | Without the property the checks expect 16. With the value 4 they expect 4 | Measured and shown. It fails the job only with the property |
-| 3 | [Firmware](handoff/follow-up-firmware.md) | Changes to 4 and sets the property | In force |
-| 4 | Checks again | The rule for 16 and the property are removed | In force |
+| 1 | Contract | Firmware and checks still used 16 | Not checked |
+| 2 | [Checks](handoff/follow-up-checks.md) | Without the property the checks expected 16. With the value 4 they expected 4 | Measured and shown. It failed the job only with the property |
+| 3 | [Firmware](handoff/follow-up-firmware.md) | Changed to 4 and set the property | In force |
+| 4 | Checks again | The rule for 16 and the property were removed | In force |
 
 `docs/timing.md` shows the longest measured pass of each handler. Its
 [format](automation.md#computing-time) is fixed. The [board](#board-a-real-cpu) tests

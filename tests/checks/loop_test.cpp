@@ -48,7 +48,7 @@ constexpr std::array<std::uint32_t, 7> kWithLevel = {
 
 /// Independent of the implementation: the words of LOP-01 and LOP-02 as a search.
 std::uint32_t by_the_rule(std::uint32_t pending, std::uint64_t run, std::uint32_t rotated) {
-    const bool rotating = run % spec::rotating_every() == 0;
+    const bool rotating = run % 4 == 0;
     for (std::uint32_t step = 1; step <= 8; ++step) {
         const std::uint32_t event = rotating ? (rotated + step) % 8 : step - 1;
         if ((pending >> event) % 2 == 1) {
@@ -72,17 +72,14 @@ TEST(Selection, EveryInput) {
 
 TEST(Selection, LiteralValues) {
     using nic::checks::event_to_serve;
-    const std::uint64_t every = spec::rotating_every();
-    EXPECT_EQ(event_to_serve(0xFF, every - 1, EVENT_FATAL), EVENT_FATAL);
-    EXPECT_EQ(event_to_serve(0xFF, every, EVENT_LINK), EVENT_FATAL);
-    EXPECT_EQ(event_to_serve(0xFF, every + 1, EVENT_FATAL), EVENT_FATAL);
-    EXPECT_EQ(event_to_serve(0xFF, 2 * every, EVENT_FATAL), EVENT_HOST);
-    EXPECT_EQ(event_to_serve(0x84, every, EVENT_LINK), EVENT_QUEUE);
-    EXPECT_EQ(event_to_serve(0x84, 2 * every, EVENT_QUEUE), EVENT_LINK);
-    EXPECT_EQ(event_to_serve(0x84, 3 * every, EVENT_LINK), EVENT_QUEUE);
-    EXPECT_EQ(event_to_serve(0x01, every, EVENT_FATAL), EVENT_FATAL);
-    // Run 4 tells the two rules apart.
-    EXPECT_EQ(event_to_serve(0xFF, 4, EVENT_FATAL), every == 4 ? EVENT_HOST : EVENT_FATAL);
+    EXPECT_EQ(event_to_serve(0xFF, 3, EVENT_FATAL), EVENT_FATAL);
+    EXPECT_EQ(event_to_serve(0xFF, 4, EVENT_LINK), EVENT_FATAL);
+    EXPECT_EQ(event_to_serve(0xFF, 5, EVENT_FATAL), EVENT_FATAL);
+    EXPECT_EQ(event_to_serve(0xFF, 8, EVENT_FATAL), EVENT_HOST);
+    EXPECT_EQ(event_to_serve(0x84, 4, EVENT_LINK), EVENT_QUEUE);
+    EXPECT_EQ(event_to_serve(0x84, 8, EVENT_QUEUE), EVENT_LINK);
+    EXPECT_EQ(event_to_serve(0x84, 12, EVENT_LINK), EVENT_QUEUE);
+    EXPECT_EQ(event_to_serve(0x01, 4, EVENT_FATAL), EVENT_FATAL);
 }
 
 TEST(Loop, EachHandler) {
@@ -109,12 +106,6 @@ TEST(Loop, TimerBeforeTable) {
     fails(s, "LOP-01", bad);
 }
 
-/// The rotating run with this number behind run 8: 12 and 16, or 16 and 32.
-std::uint32_t rotating_run(std::uint32_t number) {
-    const auto every = static_cast<std::uint32_t>(spec::rotating_every());
-    return ((8 / every) + number) * every;
-}
-
 /// Keeps the given events pending from run 8 on, until run `last` is over.
 Generator kept_pending(const std::vector<std::uint32_t>& events, std::uint32_t passes) {
     Generator g;
@@ -136,8 +127,8 @@ Generator kept_pending(const std::vector<std::uint32_t>& events, std::uint32_t p
 }
 
 TEST(Loop, RotatingRuns) {
-    // The next run is rotating.
-    const Generator g = kept_pending({EVENT_QUEUE, EVENT_TIMER, EVENT_MBOX}, rotating_run(1) - 1);
+    // Runs 1 to 11 are over. The next one is rotating.
+    const Generator g = kept_pending({EVENT_QUEUE, EVENT_TIMER, EVENT_MBOX}, 11);
     Script right = Generator{g}.record();
     right.begin_pass(0x64);
     clear(right, EVENT_QUEUE);
@@ -155,7 +146,7 @@ TEST(Loop, RotatingRuns) {
 }
 
 TEST(Loop, TheSecondRotatingRunGoesOnBehindTheFirst) {
-    Script s = kept_pending({EVENT_QUEUE, EVENT_TIMER, EVENT_MBOX}, rotating_run(2) - 1).record();
+    Script s = kept_pending({EVENT_QUEUE, EVENT_TIMER, EVENT_MBOX}, 15).record();
     s.begin_pass(0x64);
     s.read(REG_QUEUE_PENDING, 1);
     const std::uint64_t bad = s.write(REG_QUEUE_PENDING, 1);
@@ -164,7 +155,7 @@ TEST(Loop, TheSecondRotatingRunGoesOnBehindTheFirst) {
 
 /// Behind LINK comes FATAL. F-98 serves LINK there.
 TEST(Loop, ARotatingRunGoesOnWithFatalBehindLink) {
-    Script s = kept_pending({EVENT_FATAL, EVENT_LINK}, rotating_run(1) - 1).record();
+    Script s = kept_pending({EVENT_FATAL, EVENT_LINK}, 11).record();
     s.begin_pass(0x81);
     const std::uint64_t bad = s.clear(EVENT_LINK);
     fails(s, "LOP-02", bad);
@@ -180,12 +171,12 @@ TEST(Loop, TheFirstRotatingRunBeginsWithFatal) {
     Script& s = g.record();
     s.begin_pass(0xD8);
     const std::uint64_t bad = s.clear(EVENT_LINK);
-    fails(s, spec::rotating_every() == 4 ? "LOP-02" : "LOP-01", bad);
+    fails(s, "LOP-02", bad);
 }
 
-/// Each rule rejects a firmware that follows the other one: all eight events are pending
-/// in run 8, and by the rule of 4 it serves HOST.
-TEST(Loop, TheOtherRuleFails) {
+/// The first run that a firmware with a rarer rotation gets wrong: all eight events are
+/// pending in run 8, and it serves HOST.
+TEST(Loop, ARarerRotationFails) {
     Generator g;
     g.after_clear = [&g](std::uint32_t served) {
         served == EVENT_QUEUE ? g.raise_queue(0) : g.raise(served);
@@ -195,28 +186,26 @@ TEST(Loop, TheOtherRuleFails) {
         g.pass();
     }
     g.after_clear = nullptr;
-    const bool fourth = spec::rotating_every() == 4;
     Script s = g.record();
     s.begin_pass(0xDF);
-    const std::uint64_t bad = s.clear(fourth ? EVENT_FATAL : EVENT_HOST);
-    fails(s, fourth ? "LOP-02" : "LOP-01", bad);
+    const std::uint64_t bad = s.clear(EVENT_FATAL);
+    fails(s, "LOP-02", bad);
     g.pass();
     passes(g.record());
 }
 
-/// Idle passes do not count. With them, the rotating run would come earlier.
+/// Idle passes do not count. With them, run 12 would come earlier.
 TEST(Loop, IdlePassesDoNotCount) {
     Generator g;
     g.clear_start();
-    // Each of these runs has an idle pass behind it.
-    for (std::uint32_t run = 9; run < rotating_run(1); ++run) {
+    for (int i = 0; i < 3; ++i) {  // runs 9 to 11, each with an idle pass behind it
         g.raise(EVENT_MBOX);
         g.settle();
     }
     g.raise(EVENT_FATAL);
     g.raise(EVENT_LINK);
     Script rotating = g.record();
-    g.settle();  // FATAL, then LINK
+    g.settle();  // 12 FATAL, 13 LINK
     g.record().close();
     expect_pass(g.record());
 

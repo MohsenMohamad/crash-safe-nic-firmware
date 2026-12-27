@@ -70,7 +70,7 @@ def measure(directory, *, start=0, work=0, rounds=1):
 def test_a_pass_at_its_limit(tmp_path, cost, state):
     measured = measure(tmp_path, work=cost - PASS_COST)
     assert [(p.handler, p.cost) for p in measured if p.handler != START] == 2 * [(IDLE, cost)]
-    (result,) = timing.limit_results(measured, enforced=True)
+    (result,) = timing.limit_results(measured)
     assert result.state is state
     if state is State.FAIL:
         assert result.reason == (
@@ -81,13 +81,11 @@ def test_a_pass_at_its_limit(tmp_path, cost, state):
 
 
 @pytest.mark.parametrize(("cost", "state"), [(1_000_000, State.PASS), (1_000_001, State.FAIL)])
-@pytest.mark.parametrize("enforced", [False, True])
-def test_a_start_sequence_at_its_limit(tmp_path, cost, state, enforced):
-    """STA-02 does not wait for the new firmware."""
+def test_a_start_sequence_at_its_limit(tmp_path, cost, state):
     left = cost - START_COST - 2 * ROUNDS
     measured = measure(tmp_path, start=left, rounds=ROUNDS)
     assert [p.cost for p in measured if p.handler == START] == [cost]
-    (result,) = timing.limit_results(measured, enforced=enforced)
+    (result,) = timing.limit_results(measured)
     assert result.state is state
     if state is State.FAIL:
         assert (
@@ -118,15 +116,13 @@ def command(**values):
     return replace(entry, **values)
 
 
-def test_without_the_property_a_pass_over_the_limit_is_only_shown():
+def test_each_kind_of_pass_over_the_limit_fails_once():
     measured = [*longest(), command(), command(number=12), command(input="other")]
-    (result,) = timing.limit_results(measured, enforced=False)
-    assert result.state is State.PASS
-    assert "LOP-04 | CTRL pass, RSS_CONFIG, 309 bytes, status 0" in result.note
-    assert "2 of them" in result.note
-    assert "LOP-04 | CTRL pass, other" in result.note
-    states = [r.state for r in timing.limit_results(measured, enforced=True)]
-    assert states == [State.FAIL, State.FAIL]
+    first, second = timing.limit_results(measured)
+    assert (first.state, second.state) == (State.FAIL, State.FAIL)
+    assert "LOP-04 | CTRL pass, RSS_CONFIG, 309 bytes, status 0" in first.reason
+    assert "2 of them" in first.reason
+    assert "LOP-04 | CTRL pass, other" in second.reason
 
 
 @pytest.fixture
@@ -188,10 +184,9 @@ def test_a_row_without_a_measurement_gives_no_verdict(compare):
 
 def test_a_failed_limit_keeps_its_recording(tmp_path, monkeypatch):
     """The author of a slow pass sees its device accesses."""
-    files = {"REPORTS": "reports", "ROTATION": "rotation", "IMAGE": "image", "RECORDINGS": "runs"}
+    files = {"REPORTS": "reports", "IMAGE": "image", "RECORDINGS": "runs"}
     for name, value in files.items():
         monkeypatch.setattr(rv32_runs, name, tmp_path / value)
-    (tmp_path / "rotation").write_text("4")
     (tmp_path / "runs/a").mkdir(parents=True)
     (tmp_path / "runs/a/registers.jsonl").write_text("the run")
     monkeypatch.setattr(rv32_runs, "Image", lambda _: None)

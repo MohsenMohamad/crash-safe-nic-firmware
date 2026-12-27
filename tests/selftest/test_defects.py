@@ -288,11 +288,9 @@ COSTLY = defects.Defect(
 )
 
 
-@pytest.mark.parametrize("code", [0, 1])
-def test_a_pass_over_its_limit_is_caught(code):
-    """Shown is enough, because the limit is not in force before the new firmware."""
+def test_a_pass_over_its_limit_is_caught():
     found = OVER.format("MBOX pass, MB_STATE 0x140001")
-    assert defects.judge_cost(COSTLY, defects.Run(code=code, output=f"  - {found}\n")) == found
+    assert defects.judge_cost(COSTLY, defects.Run(code=1, output=f"FAIL {found}\n")) == found
 
 
 @pytest.mark.parametrize(
@@ -301,8 +299,8 @@ def test_a_pass_over_its_limit_is_caught(code):
         (0, "rv32: 2 PASS", "no pass over its limit"),
         (1, "FAIL rv32: accesses of a: CHK-DIFF | a difference", "another check"),
         (2, "ERROR", "another check"),
-        (0, OVER.format("MBOX pass, MB_STATE 0x0"), "another pass"),
-        (0, OVER.format("CTRL pass").replace("LOP-04", "STA-02"), "another pass"),
+        (1, OVER.format("MBOX pass, MB_STATE 0x0"), "another pass"),
+        (1, OVER.format("CTRL pass").replace("LOP-04", "STA-02"), "another pass"),
     ],
 )
 def test_any_other_result_of_a_costly_defect_is_a_miss(code, output, said):

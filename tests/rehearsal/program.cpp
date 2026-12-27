@@ -130,7 +130,7 @@ void Program::start() {
 std::uint32_t Program::choose(std::uint32_t pending) {
     ++run_;
     auto event = static_cast<std::uint32_t>(std::countr_zero(pending));
-    if (run_ % spec::rotating_every() == 0) {
+    if (run_ % 4 == 0) {
         event = (rotated_ + 1) % EVENT_COUNT;
         while ((pending & (1U << event)) == 0) {
             event = (event + 1) % EVENT_COUNT;

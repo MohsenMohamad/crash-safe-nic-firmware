@@ -8,9 +8,7 @@ The rows themselves are in [witnesses](witnesses.md) and
 
 The values that follow from [LOP-02 and LOP-04](../spec/firmware.md#loop) changed on
 2026-12-26. Decisions [51 and 57](../decisions.md) are the cause: every 4th run rotates
-instead of every 16th, and a pass has a limit of 100 µs with its computing time. Until the
-firmware follows, the checks can also expect the old rotation ([decision
-59](../decisions.md)). Its numbers are then those for 16 in place of 4.
+instead of every 16th, and a pass has a limit of 100 µs with its computing time.
 
 ## Notation
 

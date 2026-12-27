@@ -11,8 +11,6 @@
 #   masked    a more direct check that is switched off for this defect
 #   batches   level L4: each of 20 batches of the random host finds the defect too
 #   or        a second place at which the same defect may show
-#   every4    the place for a firmware that follows the new LOP-02 (docs/plan.md,
-#             Computing time). The other keys hold for the old one
 
 [F-11]
 trigger = "Event/W_RAC_12.ChangeBetweenClearAndRead/LINK"
@@ -34,8 +32,7 @@ trigger = "W_LOP_02.QueueTimerAndMbox"
 neighbor = "W_LOP_02.NeighborOnlyQueue"
 check = "CHK-LOOP"
 rule = "LOP-02"
-field = "event served in run 32"
-every4 = { rule = "LOP-02", field = "event served in run 16" }
+field = "event served in run 16"
 
 [F-44]
 trigger = "W-FWK-01"
@@ -69,8 +66,7 @@ trigger = "W_LOP_02.AllEightFromPowerOn"
 neighbor = "Event/W_RAC_12.NeighborJudgedAfterTheClearStart/MBOX"
 check = "CHK-LOOP"
 rule = "LOP-02"
-field = "event served in run 16"
-every4 = { rule = "LOP-02", field = "event served in run 4" }
+field = "event served in run 4"
 
 [F-105]
 trigger = "Event/W_LOP_14.LostBetweenTwoSweeps/LINK"

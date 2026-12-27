@@ -30,7 +30,7 @@ std::optional<std::uint32_t> last_read(std::span<const Access> accesses, std::ui
 
 std::uint32_t event_to_serve(std::uint32_t pending, std::uint64_t run, std::uint32_t rotated) {
     const auto lowest = static_cast<std::uint32_t>(std::countr_zero(pending));
-    if (run % spec::rotating_every() != 0) {
+    if (run % spec::kRotatingEvery != 0) {
         return lowest;
     }
     const std::uint32_t behind = pending & ~((spec::bit(rotated) << 1U) - 1);
@@ -120,7 +120,7 @@ void PassView::serve(std::uint32_t event) {
     served_ = event;
     clear_index_ = accesses_.size() - 1;
     ++runs_;
-    if (runs_ % spec::rotating_every() == 0) {
+    if (runs_ % spec::kRotatingEvery == 0) {
         rotated_ = event;
     }
     certain_ &= ~spec::bit(event);

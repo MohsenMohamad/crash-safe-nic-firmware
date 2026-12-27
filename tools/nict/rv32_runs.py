@@ -19,9 +19,6 @@ REPORTS = Path("build/reports/rv32")
 
 NATIVE = Path("build/gcc")
 RECORDER = "rv32_recorder"
-# host/checks/rotation.cmake writes the rule of LOP-02 that the firmware follows. LOP-04 is in
-# force together with the rule of 4 (docs/plan.md, Computing time).
-ROTATION = NATIVE / "firmware-rotation.txt"
 
 PLANTED = Path("tests/rv32/planted")
 PLANTED_BUILD = Path("build/rv32/planted")
@@ -58,8 +55,7 @@ def run(selection: Sequence[str]) -> list[Result]:
             difference += f" | repeat: ci/run.sh rv32 {name}"
         results.append(_verdict(f"rv32: accesses of {name}", difference))
     passes.write_reports(measured, REPORTS)
-    enforced = ROTATION.read_text(encoding="utf-8") == "4"
-    limits = timing.limit_results(measured, enforced=enforced)
+    limits = timing.limit_results(measured)
     if any(result.state is State.FAIL for result in limits):
         for name in {over[0].recording for over in timing.over_limit(measured).values()}:
             keep(name)

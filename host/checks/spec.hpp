@@ -60,10 +60,7 @@ inline constexpr std::uint32_t kSweepAgeLimitUs = 50'000;
 
 // Loop
 inline constexpr std::uint32_t kAccessesPerPass = 256;
-/// LOP-02: every 4th run rotates. Before the firmware follows it is every 16th
-/// (docs/plan.md, Computing time). host/checks/rotation.cmake chooses one of the two for each
-/// program.
-[[nodiscard]] std::uint64_t rotating_every();
+inline constexpr std::uint64_t kRotatingEvery = 4;
 inline constexpr std::uint32_t kAllEvents = 0xFF;
 /// Bit 2 of EV_PENDING is read-only.
 inline constexpr std::uint32_t kClearableEvents = 0xFB;

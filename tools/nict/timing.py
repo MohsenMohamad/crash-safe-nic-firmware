@@ -72,25 +72,13 @@ def problem_of(over: Sequence[Pass]) -> str:
     )
 
 
-def limit_results(measured: Sequence[Pass], *, enforced: bool) -> list[Result]:
-    """One result for each kind of pass over its limit, or one that says there is none. As
-    long as LOP-04 is not in force, its problems are a note. STA-02 always is."""
-    results: list[Result] = []
-    shown: list[str] = []
-    for (handler, _), over in over_limit(measured).items():
-        problem = problem_of(over)
-        if enforced or handler == START:
-            name = f"rv32: computing time {len(results) + 1}"
-            results.append(Result(test=name, state=State.FAIL, reason=problem))
-        else:
-            shown.append(problem)
-    if results:
-        return results
-    note = ""
-    if shown:
-        lines = "".join(f"\n  - {problem}" for problem in shown)
-        note = f"Over the limit, which is in force when NIC_ROTATION is 4:{lines}"
-    return [Result(test="rv32: computing time", state=State.PASS, note=note)]
+def limit_results(measured: Sequence[Pass]) -> list[Result]:
+    """One result for each kind of pass over its limit, or one that says there is none."""
+    results = [
+        Result(test=f"rv32: computing time {number}", state=State.FAIL, reason=problem_of(over))
+        for number, over in enumerate(over_limit(measured).values(), start=1)
+    ]
+    return results or [Result(test="rv32: computing time", state=State.PASS)]
 
 
 # The page
