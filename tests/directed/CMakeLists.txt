@@ -24,7 +24,8 @@ target_link_libraries(directed_objects_2 PUBLIC checks GTest::gtest)
 
 # The rows of part 1 of stage 3. All of them need rings.
 add_library(directed_objects_3a OBJECT
-    chain_error_test.cpp limiter_test.cpp ring_driver.cpp ring_test.cpp rings.cpp)
+    chain_error_test.cpp first_queue_test.cpp limiter_test.cpp ring_driver.cpp
+    ring_settings_test.cpp ring_test.cpp rings.cpp)
 target_link_libraries(directed_objects_3a PUBLIC checks GTest::gtest)
 
 option(DIRECTED_TESTS "Links the witnesses and lists them as tests" OFF)
