@@ -10,6 +10,7 @@ from nict import directed, jobs, tables, trace
 from nict.results import InfrastructureError, Result, State, exit_code, read_junit
 
 ROWS = ["W-LOP-01", "W-RAC-12", "GATE-01"]
+VERIFICATION = "docs/verification"
 SAMPLE = """\
 cmake_minimum_required(VERSION 4.2)
 project(sample LANGUAGES C CXX)
@@ -26,11 +27,16 @@ cmake_minimum_required(VERSION 4.2)
 project(sample LANGUAGES NONE)
 enable_testing()
 file(WRITE "${CMAKE_BINARY_DIR}/directed-missing.txt" "")
-file(WRITE "${CMAKE_BINARY_DIR}/directed-stage.txt" "2")
+file(WRITE "${CMAKE_BINARY_DIR}/directed-stage.txt" "3")
+file(WRITE "${CMAKE_BINARY_DIR}/directed-part.txt" "0")
 foreach(test IN ITEMS {tests})
   add_test(NAME "${test}" COMMAND true)
 endforeach()
 """
+
+
+def no_process(files):
+    raise AssertionError(files)
 
 
 @pytest.fixture
@@ -58,7 +64,9 @@ def project(tmp_path):
 )
 def test_every_row_is_not_run_without_a_candidate(project, libraries, missing):
     known = directed.rows(1, core_only=False, directory=jobs.ROOT / "docs/verification")
-    results = directed.run_rows(known, jobs.run_ctest, project(SAMPLE.format(libraries=libraries)))
+    results = directed.run_rows(
+        known, jobs.run_ctest, no_process, project(SAMPLE.format(libraries=libraries))
+    )
     assert [result.test for result in results] == known
     assert {result.state for result in results} == {State.ERROR}
     assert {result.reason for result in results} == {
@@ -91,10 +99,62 @@ def test_the_lowest_stage_decides(project, firmware, model, built):
     assert ("command_test" in link) == (built == 2)
 
 
-def test_a_row_of_a_later_stage_is_not_run(project):
-    directory = project(CANDIDATE.replace('"2")', '"1")').replace("{tests}", '"W_LOP_01.X"'))
+PARTS = """\
+set_target_properties(firmware model machine PROPERTIES NIC_STAGE 2 NIC_PART 1)
+add_library(adapter OBJECT x.c)
+set_target_properties(adapter PROPERTIES NIC_PART 1)
+"""
+
+
+@pytest.mark.parametrize("without", ["", "firmware", "model", "machine", "adapter"])
+def test_the_lowest_part_decides(project, without):
+    """The rows of part 1 are linked and expected only if all four libraries have it."""
+    parts = SAMPLE.format(libraries="firmware model machine").replace("INTERFACE", "OBJECT x.c")
+    before = "add_subdirectory(tests/directed)"
+    late = f"set_property(TARGET {without} PROPERTY NIC_PART)\n" if without else ""
+    directory = project(parts.replace(before, PARTS + late + before))
+    (directory / "x.c").write_text("")
+    assert directed.missing_parts(directory) == []
+    assert (directory / directed.BUILT_PART).read_text() == ("0" if without else "1")
+    rules = (directory / "build" / directed.PRESET / "build.ninja").read_text()
+    link = next(
+        line for line in rules.splitlines() if "CXX_EXECUTABLE_LINKER__directed_tests" in line
+    )
+    assert ("limiter_test" in link) == (not without)
+
+
+@pytest.mark.parametrize("part", ["0", "1"])
+def test_a_row_of_a_later_part_is_not_run(project, monkeypatch, part):
+    """With the part, a row needs a test, and one about the process is one of pytest."""
+    text = CANDIDATE.replace('"3")', '"2")').replace('"0")', f'"{part}")')
+    directory = project(text.replace("{tests}", '"W_CTL_01.X" "W_CTL_01.NeighborX"'))
     shutil.copytree(jobs.ROOT / "docs/verification", directory / "docs/verification")
-    results = directed.run_rows(["W-LOP-01", "W-CTL-01"], jobs.run_ctest, directory)
+    monkeypatch.chdir(directory)
+    asked = []
+
+    def run_process(files):
+        asked.extend(files)
+        return [Result(test="W-GST-07", state=State.PASS)]
+
+    wanted = ["W-CTL-01", "W-RNG-01", "W-GST-07"]
+    results = directed.run_directed(wanted, jobs.run_ctest, run_process)
+    problems = {(r.test, r.reason) for r in results if r.state is not State.PASS}
+    if part == "0":
+        reason = "NOT_RUN: firmware and device model have stage 2"
+        assert problems == {("W-RNG-01", reason), ("W-GST-07", reason)}
+        assert asked == []
+    else:
+        assert problems == {
+            ("W-RNG-01", "row without a test"),
+            ("W-RNG-01", "row without a neighbor"),
+        }
+        assert asked == ["tests/process/test_w_gst_07.py"]
+
+
+def test_a_row_of_a_later_stage_is_not_run(project):
+    directory = project(CANDIDATE.replace('"3")', '"1")').replace("{tests}", '"W_LOP_01.X"'))
+    shutil.copytree(jobs.ROOT / "docs/verification", directory / "docs/verification")
+    results = directed.run_rows(["W-LOP-01", "W-CTL-01"], jobs.run_ctest, no_process, directory)
     last = results[-1]
     assert (last.test, last.state) == ("W-CTL-01", State.ERROR)
     assert last.reason == "NOT_RUN: firmware and device model have stage 1"
@@ -124,7 +184,7 @@ def test_the_jobs_of_ci_need_every_row_of_a_closed_stage(project, monkeypatch):
 def run_candidate(directory, tests, wanted):
     text = CANDIDATE.replace("{tests}", " ".join(f'"{test}"' for test in tests))
     (directory / "CMakeLists.txt").write_text(text)
-    return directed.run_rows(wanted, jobs.run_ctest, directory)
+    return directed.run_rows(wanted, jobs.run_ctest, no_process, directory)
 
 
 COMPLETE = [
@@ -164,11 +224,26 @@ def test_a_check_that_is_switched_off_gives_no_verdict(project, monkeypatch):
 
 def test_the_sources_name_every_row():
     text = "".join(path.read_text() for path in (jobs.ROOT / "tests/directed").glob("*.cpp"))
-    for row in directed.rows(2, core_only=False, directory=jobs.ROOT / "docs/verification"):
+    for row in directed.rows(3, core_only=False, directory=jobs.ROOT / "docs/verification"):
+        if row in directed.PROCESS:
+            tests = (jobs.ROOT / directed.PROCESS[row]).read_text()
+            assert re.search(r"^def test_(?!neighbor)", tests, re.M), row
+            assert re.search(r"^def test_neighbor", tests, re.M), row
+            continue
         # A row on two levels has a second suite, such as W_CTL_19_Device.
         suite = row.replace("-", "_") + r"(_[A-Z][a-z]+)?"
         assert re.search(rf"\({suite}, ", text), row
         assert row.startswith("GATE") or re.search(rf"\({suite}, Neighbor", text), row
+
+
+def test_the_rows_of_part_1_are_frozen():
+    """Each of them has its expected results in the document of the stage."""
+    text = (jobs.ROOT / "docs/verification/stage-3.md").read_text()
+    frozen = re.findall(r"^\| (W-[A-Z]{3}-\d{2})[ ,]", text, re.M)
+    assert set(directed.PARTS_OF_STAGE_3[1]) == set(frozen)
+    listed = tables.rows(3, "witnesses.md", core_only=False, directory=jobs.ROOT / VERIFICATION)
+    closed = tables.rows(2, "witnesses.md", core_only=False, directory=jobs.ROOT / VERIFICATION)
+    assert set(frozen) <= set(listed) - set(closed)
 
 
 def test_the_rows_of_stage_1():

@@ -148,7 +148,7 @@ def test_every_core_row_is_named_and_the_stage_stays_open(enter, tree, monkeypat
 def test_every_row_of_directed(enter, tree, monkeypatch):
     enter(tree)
     monkeypatch.setattr(directed, "STAGE", 1)
-    results = directed.run_directed([], jobs.run_ctest)
+    results = directed.run_directed([], jobs.run_ctest, jobs.run_process_rows)
     witness, _ = EXPECTED[tree]
     assert {directed.row_of(r.test) or r.test for r in results} == set(
         directed.rows(1, core_only=False)

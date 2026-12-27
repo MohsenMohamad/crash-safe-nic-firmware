@@ -153,13 +153,20 @@ def run_sanitize(selection: Sequence[str]) -> list[Result]:
     return results + random_host.run_set("change", Path("build/sanitize"))
 
 
-def run_guest_tests(name: str, arguments: Sequence[str]) -> list[Result]:
+def run_process_rows(files: Sequence[str]) -> list[Result]:
+    """The rows about the device process with the firmware, in the preset `candidate`."""
+    return run_guest_tests("process", files, preset=directed.PRESET, device="nic_device")
+
+
+def run_guest_tests(
+    name: str, arguments: Sequence[str], *, preset: str = "gcc", device: str = "fixed_device"
+) -> list[Result]:
     """Builds the device process and the guest image for tests that boot Linux."""
-    build = ["cmake", "--build", "--preset", "gcc", "--target", "fixed_device"]
+    targets = sorted({"fixed_device", device})
     results = run_steps(
         {
-            "device: configure": ["cmake", "--preset", "gcc"],
-            "device: build": build,
+            "device: configure": ["cmake", "--preset", preset],
+            "device: build": ["cmake", "--build", "--preset", preset, "--target", *targets],
             "guest image: build": ["tools/guest/build.sh", "build/guest"],
         }
     )
@@ -254,7 +261,7 @@ JOBS = {
     ),
     # Not jobs of CI: `gcc`, `clang` and `sanitize` run the rows of closed stages.
     "directed": Job(
-        run=lambda selection: directed.run_directed(selection, run_ctest),
+        run=lambda selection: directed.run_directed(selection, run_ctest, run_process_rows),
         tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"),
     ),
     "defects": Job(
@@ -340,7 +347,7 @@ def run_core_rows(stage: int, core: Sequence[str]) -> list[Result]:
     structural = [row for row in core if row.startswith(directed.STRUCTURE)]
     planted = [row for row in core if row in defects.defects_up_to(stage)]
     parts: dict[str, Callable[[], list[Result]]] = {
-        "directed": lambda: directed.run_rows(witnesses, run_ctest),
+        "directed": lambda: directed.run_rows(witnesses, run_ctest, run_process_rows),
         "static": lambda: structure.run_static(structural),
         "defects": lambda: defects.run_defects(planted),
     }

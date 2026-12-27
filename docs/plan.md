@@ -20,7 +20,7 @@ results.
 | `firmware/tests`, `model/tests` | Tests of the authors. They close no row |
 | `tests/rv32` | The runs that the job `rv32` records and repeats, and firmware images with a planted fault |
 | `tests/cbmc` | Bounded checks |
-| `tests/guest`, `tests/selftest`, `tests/capability` | pytest: Linux guest, the test package itself, the installed tools |
+| `tests/guest`, `tests/process`, `tests/selftest`, `tests/capability` | pytest: Linux guest, witnesses that need the device process, the test package itself, the installed tools |
 | `tools/nict` | Python test package |
 | `tools/guest` | Builds the guest image |
 | `ci/` | `run.sh`, the job list `jobs.txt`, the container file and the scripts that build the image |

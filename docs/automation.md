@@ -91,10 +91,14 @@ reason `NOT_RUN`. `ci/run.sh directed` runs the witnesses of `tests/directed` in
 the build preset `candidate`. While the CMake targets `firmware`, `model` and
 `machine` are not all there, it reports `NOT_RUN` for each selected row, with exit
 code 2. The target property `NIC_STAGE` gives the stage of each of them, and a target
-without it has stage 1. A row of a later stage than the lowest one is `NOT_RUN` too. The
-jobs `gcc`, `clang` and `sanitize` run the witnesses of every closed
-stage, core and extended, and a row that is missing there is an ERROR. So `directed`
-is never in `ci/jobs.txt`. The qualification of a stage adds its rows to the three.
+without it has stage 1. A row of a later stage than the lowest one is `NOT_RUN` too.
+Stage 3 comes in parts, and `NIC_PART` gives the last part that `firmware`, `model`,
+`machine` and `adapter` have. A row of a later part than the lowest one is `NOT_RUN`.
+The rows that need the device process with the firmware are in `tests/process`. They run
+with `directed` too, which then builds the guest image. The jobs `gcc`, `clang` and
+`sanitize` run the witnesses of every closed stage, core and extended, and a row that is
+missing there is an ERROR. So `directed` is never in `ci/jobs.txt`. The qualification of
+a stage adds its rows to the three.
 
 `ci/run.sh defects` applies each patch of `tests/defects` to a copy of the source.
 It passes if the intended check fails first and the neighbor passes. A patch that is
