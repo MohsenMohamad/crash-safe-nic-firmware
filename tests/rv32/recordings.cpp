@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "host/checks/check.hpp"
+#include "host/checks/journal.hpp"
 #include "host/checks/judged.hpp"
 #include "host/checks/spec.hpp"
 #include "host/checks/suite.hpp"
@@ -26,6 +28,7 @@
 #include "host/reference/settings.hpp"
 #include "interface/registers.h"
 #include "interface/testbench.hpp"
+#include "tests/directed/rings.hpp"
 
 namespace rv32 {
 namespace {
@@ -50,6 +53,12 @@ constexpr std::uint64_t kFewestFeatures =
 
 constexpr std::uint32_t kStage = 2;
 
+/// The card of a recording, and the part of stage 3 that it has.
+struct Setup {
+    Make make;
+    std::uint32_t part = 0;
+};
+
 constexpr std::array<std::uint8_t, 4> kVlanAdd = {2, 0, 100, 0};
 /// A frame that holds an old generation for a while.
 constexpr std::array<std::uint8_t, 60> kFrame = {0x02, 0x4E, 0x49, 0x43, 0x00, 0x01};
@@ -58,9 +67,23 @@ constexpr std::uint64_t kLongClassification = 200 * kUs;
 /// A card with its host. Every check reads its record.
 class Card final : private nic::Scheduler {
   public:
-    Card(const Make& make, Profile profile, const PowerOn& options = {})
+    /// The queues get empty rings if the card has them.
+    Card(const Setup& setup, Profile profile, const PowerOn& options = {})
         : profile_{profile},
-          machine_{profile, options, {.stage = kStage, .left_out = {}}, make, this} {}
+          memory_{profile == Profile::small ? std::uint16_t{8} : std::uint16_t{256}},
+          machine_{profile,
+                   options,
+                   {.stage = kStage, .part = setup.part, .left_out = {}},
+                   setup.make,
+                   this} {
+        if (setup.part == 0) {
+            return;
+        }
+        machine_.set_memory(memory_.regions());
+        for (std::uint32_t queue = 0; queue < queues(); ++queue) {
+            machine_.set_ring(queue, memory_.ring(queue, 0));
+        }
+    }
 
     [[nodiscard]] nic::checks::JudgedMachine& host() { return machine_; }
     [[nodiscard]] std::uint32_t queues() const { return spec::numbers(profile_).queues(); }
@@ -109,6 +132,20 @@ class Card final : private nic::Scheduler {
         run_for(100 * kUs);
     }
 
+    /// Whether one pass has written START to every queue.
+    [[nodiscard]] bool started_all_at_once() const {
+        const auto records = machine_.suite().journal().starts();
+        const auto& passes = records.back().passes;
+        return std::ranges::any_of(passes, [&](const nic::checks::PassRecord& pass) {
+            const auto starts = std::ranges::count_if(pass.accesses, [&](const auto& access) {
+                const auto place = spec::queue_register(access.address, queues());
+                return access.write && access.value == spec::kStartQueue && place &&
+                       place->offset == REG_Q_CMD;
+            });
+            return std::cmp_equal(starts, queues());
+        });
+    }
+
     /// The CPU restarts right after the access with this number, counted from here.
     void restart_after(std::uint64_t accesses, std::uint32_t cause) {
         accesses_left_ = accesses;
@@ -149,15 +186,29 @@ class Card final : private nic::Scheduler {
     std::uint64_t accesses_left_ = 0;
     std::uint32_t cause_ = 2;
     std::uint32_t kept_ = 0;
+    directed::GuestMemory memory_;
     nic::checks::JudgedMachine machine_;
 };
 
 /// Levels that change with their event and with the event lost, so that the handlers and
 /// the sweep find them. Then every event is pending for a while.
-std::string events(const Make& make, Profile profile) {
+std::string events(const Setup& setup, Profile profile) {
     // TIME_US wraps in the first sweep period.
-    Card card{make, profile, {.time_us = 0U - 5'000U, .hw_id = {}, .interface_version = {}}};
+    Card card{setup, profile, {.time_us = 0U - 5'000U, .hw_id = {}, .interface_version = {}}};
     nic::checks::JudgedMachine& host = card.host();
+    // A queue is on in turn, while the driver is not ready. So none of them starts.
+    const auto change = [&](std::uint32_t event, const auto& level) {
+        level(true);
+        card.run_for(100 * kUs);
+        host.lose_next(event);
+        level(false);
+        card.run_for(kSweepNs);
+    };
+    card.run_for(kMs);
+    for (std::uint32_t queue = 1; queue < card.queues(); ++queue) {
+        change(EVENT_QUEUE, [&](bool first) { host.set_host_enable(queue, first); });
+    }
+    host.set_host_enable(0, true);
     card.run_for(kMs);
     // One sweep finds all of them lost. A lost TIMER is what `watchdog` is about.
     for (std::uint32_t event = 0; event < EVENT_COUNT; ++event) {
@@ -168,7 +219,7 @@ std::string events(const Make& make, Profile profile) {
     host.set_driver_ok(kAllFeatures);
     host.set_link(false, 0);
     host.set_misuse(1);
-    host.set_host_enable(0, true);
+    host.set_host_enable(0, false);
     host.hold_old_generation(true);
     host.post_command(kVlanAdd);
     // A header of zeros has the right length and a wrong checksum.
@@ -178,19 +229,10 @@ std::string events(const Make& make, Profile profile) {
     host.hold_old_generation(false);
     card.finish_command();
     // And one after the other.
-    const auto change = [&](std::uint32_t event, const auto& level) {
-        level(true);
-        card.run_for(100 * kUs);
-        host.lose_next(event);
-        level(false);
-        card.run_for(kSweepNs);
-    };
     change(EVENT_LINK, [&](bool first) { host.set_link(first, 5'000'000); });
     change(EVENT_FATAL, [&](bool) { host.set_misuse(1); });
-    for (std::uint32_t queue = 1; queue < card.queues(); ++queue) {
-        change(EVENT_QUEUE, [&](bool first) { host.set_host_enable(queue, first); });
-    }
     change(EVENT_TABLE, [&](bool first) { host.hold_old_generation(first); });
+    card.choose_last(EVENT_HOST);
     host.request_reset();
     card.run_for(kSweepNs);
     // Every handler, in the order of the priority and in that of the rotating passes.
@@ -209,8 +251,8 @@ std::string events(const Make& make, Profile profile) {
 }
 
 /// Start step 1 refuses this hardware. The firmware only feeds the watchdog then.
-std::string refused(const Make& make, const PowerOn& options) {
-    Card card{make, Profile::primary, options};
+std::string refused(const Setup& setup, const PowerOn& options) {
+    Card card{setup, Profile::primary, options};
     card.run_for(10 * kUs);
     card.host().set_link(false, 0);
     card.run_for(10 * kUs);
@@ -254,11 +296,11 @@ ByteString largest_rss_config(std::uint32_t pairs) {
 }
 
 /// Every command, legal and with each of its faults, right at every limit.
-std::string commands(const Make& make, Profile profile, std::uint64_t features) {
+std::string commands(const Setup& setup, Profile profile, std::uint64_t features) {
     const nic::reference::Limits limits = limits_of(profile);
     nic::reference::Settings settings = reset_settings(limits, nic::reference::kFactoryAddress);
     settings.vlans = {100};
-    Card card{make, profile};
+    Card card{setup, profile};
     card.run_for(kMs);
     card.host().set_driver_ok(features);
     card.run_for(kMs);
@@ -296,8 +338,8 @@ std::string commands(const Make& make, Profile profile, std::uint64_t features) 
 
 /// The inputs of docs/handoff/follow-up-checks.md, Longest passes, that no other recording
 /// has. Each is served with the longest choice of the event.
-std::string longest(const Make& make) {
-    Card card{make, Profile::primary};
+std::string longest(const Setup& setup) {
+    Card card{setup, Profile::primary};
     nic::checks::JudgedMachine& host = card.host();
     card.run_for(kMs);
     host.set_driver_ok(kAllFeatures);
@@ -324,12 +366,15 @@ std::string longest(const Make& make) {
         host.set_host_enable(queue, true);
     }
     card.run_for(kSweepNs);
+    if (setup.part >= 1 && !card.started_all_at_once()) {
+        return "no QUEUE pass has started every queue";
+    }
     return card.finish();
 }
 
 /// Commands wait for an old generation before their COMMIT, and for a frame behind it.
-std::string waits(const Make& make) {
-    Card card{make, Profile::primary};
+std::string waits(const Setup& setup) {
+    Card card{setup, Profile::primary};
     nic::checks::JudgedMachine& host = card.host();
     card.run_for(kMs);
     host.set_driver_ok(kAllFeatures);
@@ -360,10 +405,10 @@ std::string waits(const Make& make) {
 
 /// A CPU restart after each access of the start sequence and of the passes behind it, and
 /// then after each access of a command. The start causes take turns.
-std::string restarts(const Make& make) {
+std::string restarts(const Setup& setup) {
     constexpr std::uint64_t kAccessesOfStart = 60;
     constexpr std::uint32_t kCauses = 3;
-    Card card{make, Profile::small};
+    Card card{setup, Profile::small};
     for (std::uint64_t access = 1; access <= kAccessesOfStart; ++access) {
         card.host().restart_cpu(2);
         card.restart_after(access, 1 + static_cast<std::uint32_t>(access % kCauses));
@@ -385,8 +430,8 @@ std::string restarts(const Make& make) {
 }
 
 /// Without its timer an idle firmware never runs again, until the watchdog restarts it.
-std::string watchdog(const Make& make) {
-    Card card{make, Profile::primary};
+std::string watchdog(const Setup& setup) {
+    Card card{setup, Profile::primary};
     card.run_for(kMs);
     card.host().lose_next(EVENT_TIMER);
     card.run_for(130 * kMs);
@@ -419,29 +464,33 @@ std::string_view name(Profile profile) { return nic::random::name(profile); }
 
 }  // namespace
 
-std::vector<Recording> recordings() {
+std::vector<Recording> recordings(std::uint32_t part) {
     std::vector<Recording> list;
+    const auto add = [&](std::string name, std::function<std::string(const Setup&)> run) {
+        list.push_back({std::move(name), [run = std::move(run), part](const Make& make) {
+                            return run({.make = make, .part = part});
+                        }});
+    };
     for (const Profile profile : {Profile::primary, Profile::small}) {
-        list.push_back({std::format("events-{}", name(profile)),
-                        [=](const Make& make) { return events(make, profile); }});
-        list.push_back({std::format("commands-{}", name(profile)),
-                        [=](const Make& make) { return commands(make, profile, kAllFeatures); }});
+        add(std::format("events-{}", name(profile)),
+            [=](const Setup& setup) { return events(setup, profile); });
+        add(std::format("commands-{}", name(profile)),
+            [=](const Setup& setup) { return commands(setup, profile, kAllFeatures); });
     }
-    list.push_back({"commands-without-features", [](const Make& make) {
-                        return commands(make, Profile::primary, kFewestFeatures);
-                    }});
-    list.push_back({"longest-passes", longest});
-    list.push_back({"waits", waits});
-    list.push_back({"restarts", restarts});
-    list.push_back({"watchdog", watchdog});
-    const auto refuse = [&](std::string_view part, const PowerOn& options) {
-        list.push_back({std::format("refused-{}", part),
-                        [=](const Make& make) { return refused(make, options); }});
+    add("commands-without-features",
+        [](const Setup& setup) { return commands(setup, Profile::primary, kFewestFeatures); });
+    add("longest-passes", longest);
+    add("waits", waits);
+    add("restarts", restarts);
+    add("watchdog", watchdog);
+    const auto refuse = [&](std::string_view what, const PowerOn& options) {
+        add(std::format("refused-{}", what),
+            [=](const Setup& setup) { return refused(setup, options); });
     };
     refuse("identity", {.hw_id = 0x4E494332, .interface_version = {}});
     refuse("version", {.hw_id = {}, .interface_version = 2});
-    const auto refuse_sizes = [&](std::string_view part, std::uint32_t hw_caps) {
-        refuse(part, {.hw_id = {}, .interface_version = {}, .hw_caps = hw_caps});
+    const auto refuse_sizes = [&](std::string_view what, std::uint32_t hw_caps) {
+        refuse(what, {.hw_id = {}, .interface_version = {}, .hw_caps = hw_caps});
     };
     refuse_sizes("no-pairs", 0x20100100);
     refuse_sizes("pairs", 0x20100105);
@@ -451,9 +500,10 @@ std::vector<Recording> recordings() {
     constexpr std::uint64_t kEpisodes = 3;
     for (const Profile profile : {Profile::primary, Profile::small}) {
         for (std::uint64_t episode = 0; episode < kEpisodes; ++episode) {
-            list.push_back(
-                {std::format("random-{}-{}-{}", name(profile), kSeed, episode),
-                 [=](const Make& make) { return random_episode(make, profile, kSeed, episode); }});
+            add(std::format("random-{}-{}-{}", name(profile), kSeed, episode),
+                [=](const Setup& setup) {
+                    return random_episode(setup.make, profile, kSeed, episode);
+                });
         }
     }
     return list;
