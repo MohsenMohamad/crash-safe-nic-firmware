@@ -4,6 +4,7 @@
 #include <compare>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <vector>
 
 #include "adapter/memory_table.hpp"
@@ -36,8 +37,16 @@ struct Arrival {
 
 /// A frame in classification. Its start decided everything but the end time.
 struct Classification {
-    std::uint32_t bank = 0;    ///< Held until the end.
+    std::uint32_t bank = 0;    ///< Held until the frame is dropped or its chain ends.
     std::uint32_t result = 0;  ///< As `classify_end` has it.
+    std::vector<std::uint8_t> bytes;
+};
+
+/// A frame that has just got its queue pair, before the look at the ring.
+struct ClassifiedFrame {
+    ReceivedFrame frame;
+    std::uint32_t pair = 0;
+    std::vector<std::uint8_t> bytes;
 };
 
 /// Everything that changes after power-on, so that one copy holds all of it.
@@ -77,6 +86,15 @@ struct State {
 
     MemoryTable memory;  ///< Where the guest memory is. Its bytes are no part of the state.
     std::array<VirtQueue, 9> queues{};  ///< Every profile has the room of the largest one.
+    std::uint64_t fetched = 0;          ///< Chains fetched, which is the number of the next one.
+    std::array<std::uint32_t, COUNTERS> counters{};
+    std::optional<std::uint32_t> sender;  ///< The TX queue whose frame is on the wire.
+    std::uint64_t sent_ns = 0;            ///< When that frame has left.
+    std::uint32_t next_sending_pair = 0;  ///< The first one that the wire asks, by DEV-09.
+
+    // What the firmware has read last, for the races R11 and R13.
+    std::optional<std::uint32_t> seen_host_state;
+    bool reset_since_seen = false;  ///< RESET_REQ was raised after that read.
 
     /// Packets use the active bank. The other one is the shadow while a transaction is
     /// open, and otherwise the bank of the generation before.
@@ -89,7 +107,8 @@ struct State {
     std::uint64_t frames = 0;  ///< Frames sent, which is the number of the next one.
     std::map<Due, Arrival> arrivals;
     std::map<Due, Classification> classifications;
-    /// Frames in classification for each bank. Two are enough for all generations,
+    std::vector<ClassifiedFrame> classified;
+    /// Frames that hold each bank. Two are enough for all generations,
     /// because TBL-03 allows no new one while an old one is held.
     std::array<std::uint32_t, 2> holders{};
 

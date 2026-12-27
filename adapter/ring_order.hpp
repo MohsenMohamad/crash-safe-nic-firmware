@@ -25,8 +25,8 @@ inline void write_used_index(std::uint16_t& index, std::uint16_t value) {
     return std::atomic_ref{flags}.load(std::memory_order_relaxed);
 }
 
-/// The used index at START. The device is its only writer and writes nothing then, so it needs
-/// no order.
+/// The used index, read once at START. The driver has set it up before the message that enabled
+/// the queue, and only the device writes it since. So it needs no order.
 [[nodiscard]] inline std::uint16_t read_used_index(std::uint16_t& index) {
     return std::atomic_ref{index}.load(std::memory_order_relaxed);
 }

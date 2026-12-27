@@ -1,5 +1,6 @@
 # The device model. It links without firmware. Its rings are those of the adapter.
-add_library(model STATIC classifier.cpp device.cpp hardware.cpp queues.cpp settings.cpp)
+add_library(model STATIC chains.cpp classifier.cpp device.cpp hardware.cpp limiter.cpp queues.cpp
+                         settings.cpp)
 target_include_directories(model PUBLIC ${CMAKE_SOURCE_DIR})
 target_link_libraries(model PUBLIC project_flags adapter)
 

@@ -8,11 +8,15 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <utility>
 
 #include "interface/registers.h"
 #include "interface/settings.h"
 #include "model/classifier.hpp"
+#include "model/device_bits.hpp"
+#include "model/limiter.hpp"
 #include "model/settings.hpp"
+#include "model/virtqueue.hpp"
 
 namespace nic {
 namespace {
@@ -21,14 +25,17 @@ struct Parameters {
     Sizes sizes;
     std::uint32_t link_rate_kbit = 0;
     std::uint32_t ring_entries = 0;
+    std::uint32_t transmit_places = 0;  // By DEV-07.
 };
 
 constexpr Parameters kPrimary{.sizes = {.pairs = 4, .unicast_entries = 16, .multicast_entries = 32},
                               .link_rate_kbit = 10'000'000,
-                              .ring_entries = 256};
+                              .ring_entries = 256,
+                              .transmit_places = 8};
 constexpr Parameters kSmall{.sizes = {.pairs = 2, .unicast_entries = 2, .multicast_entries = 2},
                             .link_rate_kbit = 1'000'000,
-                            .ring_entries = 8};
+                            .ring_entries = 8,
+                            .transmit_places = 2};
 
 constexpr std::uint32_t kHwId = 0x4E494331;
 constexpr std::uint8_t kInterfaceVersion = 1;
@@ -42,15 +49,10 @@ constexpr std::uint32_t kPanic = 3;
 
 constexpr std::uint32_t kFwStateFailed = 2;  // The last listed value.
 constexpr std::uint32_t kLinkUp = 1;
-constexpr std::uint32_t kResetReq = 1U << 0U;
-constexpr std::uint32_t kDriverOk = 1U << 1U;
 constexpr std::uint32_t kErrStickyBits = 0x1F;
-constexpr std::uint32_t kSettingsMisuse = 1U << 1U;
-constexpr std::uint32_t kCommandMisuse = 1U << 3U;
 constexpr std::uint32_t kSlotFull = 1U << 0U;
 constexpr std::uint32_t kCommandTruncated = 1U << 1U;
 constexpr std::uint32_t kSlotBytesShift = 16;
-constexpr std::uint32_t kQueueDisabled = 0;
 
 constexpr std::size_t kLargestFrame = 65'535;   // That a test can send.
 constexpr std::uint32_t kCtrlVlan = 1U << 19U;  // In the low word of FEAT_DRIVER.
@@ -77,16 +79,13 @@ constexpr std::size_t kLargestRequest = 256;
 constexpr std::uint32_t kRegisterBytes = 0x1000;
 constexpr std::uint32_t kSettingsWindowBytes = 0x1000;
 constexpr std::uint32_t kSequenceBits = 0xFFFF;  // Of CC_DONE.
+constexpr std::uint32_t kStatusShift = 16;
 constexpr std::uint64_t kAccessNs = 100;
 constexpr std::uint64_t kNsPerUs = 1'000;
 constexpr std::uint64_t kNsPerS = 1'000'000'000;
 constexpr std::uint64_t kWatchdogNs = 100'000'000;
 
 constexpr std::uint32_t bit(std::uint32_t number) { return std::uint32_t{1} << number; }
-
-constexpr std::uint32_t queue_register(std::uint32_t queue, std::uint32_t offset) {
-    return REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + offset;
-}
 
 constexpr std::uint32_t hw_caps(const Sizes& sizes, std::uint8_t version) {
     return sizes.pairs | (std::uint32_t{version} << 8U) | (sizes.unicast_entries << 16U) |
@@ -96,7 +95,7 @@ constexpr std::uint32_t hw_caps(const Sizes& sizes, std::uint8_t version) {
 }  // namespace
 
 Hardware::Hardware(Profile profile, const PowerOn& options, Observer& observer)
-    : observer_{&observer} {
+    : observer_{&observer}, timing_{options.timing}, wire_{options.wire} {
     const Parameters& parameters = profile == Profile::primary ? kPrimary : kSmall;
     fixed_ = {
         .hw_id = options.hw_id.value_or(kHwId),
@@ -105,6 +104,7 @@ Hardware::Hardware(Profile profile, const PowerOn& options, Observer& observer)
         .sizes = parameters.sizes,
         .queue_count = (2 * parameters.sizes.pairs) + 1,
         .ring_entries = parameters.ring_entries,
+        .transmit_places = parameters.transmit_places,
         .first_time_us = options.time_us,
     };
     state_.link_rate = parameters.link_rate_kbit;
@@ -140,13 +140,12 @@ std::uint64_t Hardware::next_due_ns() const {
         due = std::min(
             due, ticks == 0 ? state_.now_ns : ((state_.now_ns / kNsPerUs) + ticks) * kNsPerUs);
     }
-    if (!state_.classifications.empty()) {
-        due = std::min(due, state_.classifications.begin()->first.time_ns);
-    }
     if (!state_.arrivals.empty()) {
         due = std::min(due, state_.arrivals.begin()->first.time_ns);
     }
-    return due;
+    due = std::min({due, next_completion_ns(), next_release_ns()});
+    // Something that had to wait for its turn can have been due before.
+    return work_waiting() ? state_.now_ns : std::max(due, state_.now_ns);
 }
 
 void Hardware::advance_to(std::uint64_t time_ns) {
@@ -160,8 +159,12 @@ void Hardware::advance_to(std::uint64_t time_ns) {
 
 /// The order of BEH-01.
 void Hardware::settle() {
-    end_classifications();
+    complete();
     fire_timer_if_reached();
+    while (next_release_ns() <= state_.now_ns) {
+        release_held_chains();
+        complete();
+    }
     if (state_.watchdog_due_ns <= state_.now_ns) {
         start_cpu(kWatchdog);
     }
@@ -201,6 +204,26 @@ void Hardware::take_effect(Access& access) {
     record(Observed::read, access.address, access.value);
     if (!value) {
         fault(access.address);
+    }
+    note_read(access.address, access.value);
+}
+
+/// Remembers what decides later whether a race explains a refused queue command.
+void Hardware::note_read(std::uint32_t address, std::uint32_t value) {
+    const std::uint32_t offset = address - REGISTER_BASE;
+    if (offset == REG_HOST_STATE) {
+        state_.seen_host_state = value;
+        state_.reset_since_seen = false;
+        return;
+    }
+    const std::uint32_t queue = (offset - REG_QUEUE_BASE) / REG_QUEUE_STRIDE;
+    if (offset < REG_QUEUE_BASE || queue >= fixed_.queue_count) {
+        return;
+    }
+    if (offset == queue_register(queue, REG_Q_STATE)) {
+        state_.queues.at(queue).seen_state = value;
+    } else if (offset == queue_register(queue, REG_Q_HOST)) {
+        state_.queues.at(queue).seen_host = value;
     }
 }
 
@@ -293,23 +316,17 @@ std::optional<std::uint32_t> Hardware::load_register(std::uint32_t offset) const
         case REG_TBL_OLDEST:
             return oldest_generation();
         default:
-            return load_queue_register(offset);
+            break;
     }
-}
-
-std::optional<std::uint32_t> Hardware::load_queue_register(std::uint32_t offset) const {
+    if (offset >= REG_COUNTER_BASE &&
+        offset - REG_COUNTER_BASE < COUNTERS * sizeof(std::uint32_t)) {
+        return state_.counters.at((offset - REG_COUNTER_BASE) / sizeof(std::uint32_t));
+    }
     const std::uint32_t queue = (offset - REG_QUEUE_BASE) / REG_QUEUE_STRIDE;
     if (offset < REG_QUEUE_BASE || queue >= fixed_.queue_count) {
         return std::nullopt;
     }
-    switch ((offset - REG_QUEUE_BASE) % REG_QUEUE_STRIDE) {
-        case REG_Q_STATE:
-            return kQueueDisabled;  // Q_CMD does not exist before stage 3.
-        case REG_Q_HOST:
-            return host_enabled(queue) ? 1 : 0;
-        default:
-            return std::nullopt;
-    }
+    return load_queue_register(queue, (offset - REG_QUEUE_BASE) % REG_QUEUE_STRIDE);
 }
 
 bool Hardware::store_register(std::uint32_t offset, std::uint32_t value) {
@@ -363,9 +380,31 @@ bool Hardware::store_register(std::uint32_t offset, std::uint32_t value) {
         case REG_TBL_CTL:
             control_table(value);
             return true;
+        case REG_RESET_DONE:
+            if (value == 1) {
+                finish_reset();
+            }
+            return true;
         default:
-            return false;
+            break;
     }
+    const std::uint32_t queue = (offset - REG_QUEUE_BASE) / REG_QUEUE_STRIDE;
+    if (offset < REG_QUEUE_BASE || queue >= fixed_.queue_count) {
+        return false;
+    }
+    return store_queue_register(queue, (offset - REG_QUEUE_BASE) % REG_QUEUE_STRIDE, value);
+}
+
+/// RESET_DONE, by QUE-05.
+void Hardware::finish_reset() {
+    const bool stopped = std::ranges::all_of(
+        state_.queues, [](const VirtQueue& queue) { return queue.state == QueueState::disabled; });
+    if ((state_.host_state & RESET_REQ) == 0 || !stopped) {
+        change_misuse(state_.err_sticky | RESET_MISUSE);
+        return;
+    }
+    state_.host_state &= ~RESET_REQ;
+    level_changed(EVENT_HOST);
 }
 
 std::uint32_t Hardware::ev_pending() const {
@@ -404,7 +443,7 @@ bool Hardware::store_setting(std::uint32_t offset, std::uint32_t value) {
     if (state_.transaction_open) {
         shadow().word(offset) = value & *bits;
     } else {
-        change_misuse(state_.err_sticky | kSettingsMisuse);
+        change_misuse(state_.err_sticky | SETTINGS_MISUSE);
     }
     return true;
 }
@@ -419,7 +458,7 @@ void Hardware::control_table(std::uint32_t command) {
                              ? !state_.transaction_open && oldest_generation() == state_.tbl_gen
                              : state_.transaction_open;
     if (!allowed) {
-        change_misuse(state_.err_sticky | kSettingsMisuse);
+        change_misuse(state_.err_sticky | SETTINGS_MISUSE);
         return;
     }
     if (command == kBegin) {
@@ -446,23 +485,36 @@ std::uint32_t Hardware::load_command(std::uint32_t offset) const {
     return word;
 }
 
-/// CC_DONE. The record of the write shows the status byte to the host.
+bool Hardware::slot_full() const { return (state_.cc_state & kSlotFull) != 0; }
+
+/// `bytes` is what the window shows of the command.
+void Hardware::fill_slot(std::span<const std::uint8_t> bytes, bool truncated) {
+    std::ranges::copy(bytes, state_.command.begin());
+    ++state_.cc_seq;
+    state_.cc_state = (static_cast<std::uint32_t>(bytes.size()) << kSlotBytesShift) | kSlotFull |
+                      (truncated ? kCommandTruncated : 0);
+    record_register(Observed::level, REG_CC_SEQ, state_.cc_seq);
+    record_register(Observed::level, REG_CC_STATE, state_.cc_state);
+    level_changed(EVENT_CTRL);
+}
+
+/// CC_DONE. The status byte of an injected command is only in the record of the write.
 void Hardware::finish_command(std::uint32_t value) {
-    if ((state_.cc_state & kSlotFull) == 0 ||
-        (value & kSequenceBits) != (state_.cc_seq & kSequenceBits)) {
-        change_misuse(state_.err_sticky | kCommandMisuse);
+    if (!slot_full() || (value & kSequenceBits) != (state_.cc_seq & kSequenceBits)) {
+        change_misuse(state_.err_sticky | SLOT_MISUSE);
         return;
     }
     state_.cc_state = 0;
     state_.command.fill(kUndefinedByte);
     level_changed(EVENT_CTRL);
+    finish_control_chain(static_cast<std::uint8_t>(value >> kStatusShift));
 }
 
 // --- Received frames
 
 void Hardware::start_frames() {
     while (!state_.arrivals.empty() && state_.arrivals.begin()->first.time_ns <= state_.now_ns) {
-        const auto frame = state_.arrivals.extract(state_.arrivals.begin());
+        auto frame = state_.arrivals.extract(state_.arrivals.begin());
         const std::uint64_t number = frame.key().frame;
         // RXC-02: this moment decides everything about the frame.
         const std::uint32_t result =
@@ -471,25 +523,43 @@ void Hardware::start_frames() {
                       .vlan_negotiated = (state_.features_negotiated[0] & kCtrlVlan) != 0});
         state_.classifications.emplace(
             Due{.time_ns = state_.now_ns + frame.mapped().classify_ns, .frame = number},
-            Classification{.bank = state_.active_bank, .result = result});
+            Classification{.bank = state_.active_bank,
+                           .result = result,
+                           .bytes = std::move(frame.mapped().bytes)});
         ++state_.holders.at(state_.active_bank);
+        count(Counter::rx_received);
         record(Observed::classify_begin, static_cast<std::uint32_t>(number), state_.tbl_gen);
         // BEH-01: an end at this time comes before the next arrival.
-        end_classifications();
+        complete();
     }
 }
 
 void Hardware::end_classifications() {
     while (!state_.classifications.empty() &&
            state_.classifications.begin()->first.time_ns <= state_.now_ns) {
-        const auto frame = state_.classifications.extract(state_.classifications.begin());
-        const std::uint32_t oldest = oldest_generation();
-        --state_.holders.at(frame.mapped().bank);
-        record(Observed::classify_end, static_cast<std::uint32_t>(frame.key().frame),
-               frame.mapped().result);
-        oldest_generation_moved(oldest);
+        auto frame = state_.classifications.extract(state_.classifications.begin());
+        const std::uint64_t number = frame.key().frame;
+        Classification& own = frame.mapped();
+        record(Observed::classify_end, static_cast<std::uint32_t>(number), own.result);
+        if (own.result >= DROP_BASE) {
+            ++state_.counters.at(own.result - DROP_BASE);
+            release_generation(own.bank);
+            continue;
+        }
+        state_.classified.push_back({.frame = {.number = number, .bank = own.bank},
+                                     .pair = own.result,
+                                     .bytes = std::move(own.bytes)});
     }
 }
+
+/// A frame is dropped or its chain has ended.
+void Hardware::release_generation(std::uint32_t bank) {
+    const std::uint32_t oldest = oldest_generation();
+    --state_.holders.at(bank);
+    oldest_generation_moved(oldest);
+}
+
+void Hardware::count(Counter counter) { ++state_.counters.at(std::to_underlying(counter)); }
 
 /// The level of TABLE is whether TBL_OLDEST equals TBL_GEN, not the value of the register.
 void Hardware::oldest_generation_moved(std::uint32_t before) {
@@ -620,7 +690,7 @@ void Hardware::set_host_enable(std::uint32_t queue, bool enabled) {
 
 void Hardware::set_driver_ok(std::uint64_t negotiated_features) {
     // FEAT_DRIVER changes only when DRIVER_OK rises.
-    if ((state_.host_state & (kResetReq | kDriverOk)) != 0) {
+    if ((state_.host_state & (RESET_REQ | DRIVER_OK)) != 0) {
         fault();
         return;
     }
@@ -634,33 +704,28 @@ void Hardware::set_driver_ok(std::uint64_t negotiated_features) {
         state_.features_negotiated[1] = high;
         record_register(Observed::level, REG_FEAT_DRIVER_HIGH, high);
     }
-    state_.host_state |= kDriverOk;
+    state_.host_state |= DRIVER_OK;
     record_register(Observed::level, REG_HOST_STATE, state_.host_state);
     level_changed(EVENT_HOST);
 }
 
 void Hardware::request_reset() {
-    if ((state_.host_state & kResetReq) != 0) {
+    if ((state_.host_state & RESET_REQ) != 0) {
         return;
     }
-    state_.host_state = kResetReq;  // DEV-02: DRIVER_OK is cleared by the same change.
+    state_.host_state = RESET_REQ;  // DEV-02: DRIVER_OK is cleared by the same change.
+    state_.reset_since_seen = true;
     record_register(Observed::level, REG_HOST_STATE, state_.host_state);
     level_changed(EVENT_HOST);
 }
 
 void Hardware::post_command(std::span<const std::uint8_t> bytes) {
-    if ((state_.cc_state & kSlotFull) != 0 || bytes.size() < kSmallestCommand) {
+    if (slot_full() || bytes.size() < kSmallestCommand) {
         fault();
         return;
     }
     const std::size_t stored = std::min(bytes.size(), state_.command.size());
-    std::ranges::copy(bytes.first(stored), state_.command.begin());
-    ++state_.cc_seq;
-    state_.cc_state = (static_cast<std::uint32_t>(stored) << kSlotBytesShift) | kSlotFull |
-                      (bytes.size() > stored ? kCommandTruncated : 0);
-    record_register(Observed::level, REG_CC_SEQ, state_.cc_seq);
-    record_register(Observed::level, REG_CC_STATE, state_.cc_state);
-    level_changed(EVENT_CTRL);
+    fill_slot(bytes.first(stored), bytes.size() > stored);
 }
 
 void Hardware::post_request(std::span<const std::uint8_t> bytes) {
@@ -784,14 +849,16 @@ void Hardware::record_register(Observed kind, std::uint32_t offset, std::uint32_
     record(kind, REGISTER_BASE + offset, value);
 }
 
-void Hardware::record(Observed kind, std::uint32_t address, std::uint32_t value) const {
+void Hardware::record(Observed kind, std::uint32_t address, std::uint32_t value,
+                      std::uint64_t guest) const {
     // A use after the end must not look like a complete record.
     const Observed recorded = state_.closed ? Observed::fault : kind;
     observer_->observe({.number = state_.entries,
                         .time_ns = state_.now_ns,
                         .address = address,
                         .value = value,
-                        .kind = recorded});
+                        .kind = recorded,
+                        .guest = guest});
     ++state_.entries;
 }
 

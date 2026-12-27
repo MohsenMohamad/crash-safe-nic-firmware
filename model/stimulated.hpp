@@ -46,6 +46,7 @@ class Stimulated : public Interface {
     [[nodiscard]] std::uint32_t peek(std::uint32_t offset) const final {
         return hardware_.peek(offset);
     }
+    void finish_dma(std::uint64_t chain, DmaStep step) final { hardware_.finish_dma(chain, step); }
     void hold_old_generation(bool on) final { hardware_.hold_old_generation(on); }
     void set_misuse(std::uint32_t bits) final { hardware_.set_misuse(bits); }
     void raise_event(std::uint32_t event) final { hardware_.raise_event(event); }
