@@ -238,8 +238,8 @@ sends nothing as long as notifications are suppressed (V). Counting a chain when
 used, and not making up for a withheld notification later, are choices (D). Linux looks
 at the used ring again after it has allowed notifications (L).
 
-Between RESET_REQ and ABORT a queue is still in RUN, so it may notify. Nothing does after
-RESET_DONE (RST-02).
+Between RESET_REQ and ABORT a queue is still in RUN, so it notifies by COA-01 and COA-02.
+Nothing does after RESET_DONE (RST-02).
 
 ## Reset
 
@@ -310,7 +310,9 @@ valid until the adapter removes it, so DMA in flight is harmless until the reset
 completes within the bound of RST-05.
 
 DRIVER_OK stays set over a ring stop, so after a pause each queue resumes as
-soon as it is host-enabled.
+soon as it is host-enabled. RESUME with the kept indices is right there: the
+device does not offer VIRTIO_F_RING_RESET, so a driver cannot reset a single
+queue, and QEMU hands back the index of VHU-04. A new base counts only at START.
 
 In a start sequence of QEMU 10.2 the control queue comes last, and every enable
 follows all base and kick messages (L). VHU-03 treats a started but disabled
