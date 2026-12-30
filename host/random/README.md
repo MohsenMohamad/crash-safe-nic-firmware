@@ -38,12 +38,18 @@ The last line is the result, and the exit code says the same.
 | --- | ---: | --- |
 | PASS | 0 | Every seed ran to its end, no check failed, and all counts reach the plan |
 | FAIL | 1 | A check failed, a process crashed, or a step took longer than 10 s. `replay` gives it also for a failure that was expected |
-| ERROR | 2 | No verdict: an empty bin, too little activity, no step, an episode with something open, a mistake or an exception of the test bench, the time limit of a whole seed, or a damaged replay file |
+| ERROR | 2 | No verdict: an empty bin, too little activity, no step, an episode with something open, a mistake or an exception of the test bench, the time limit of a whole seed, a damaged replay file, or one with queues for a card without them |
 | NOT_RUN | 2 | Firmware or device model are not there for stage 2 |
 
 A single seed has too few drops for the minimums, so it ends with ERROR. Its own line
 still says PASS if no check failed. A failure ends its seed early, so missing counts say
 nothing in that run and the result is FAIL. An ERROR of another seed does not change that.
+
+The minimums are those of the qualification set. On a card [with queues](#queues), a
+smaller set needs the same share of commands, resets, forced stops and drops as it has of
+the 4,000,000 steps, and at least one of each. The bins of the queues count only from
+4,000,000 steps on. 25 bins need a wrong firmware and are left out: an illegal command that
+no race can explain.
 
 The deadlines come from [docs/automation.md](../../docs/automation.md#timeouts-and-hangs),
 and `NICT_TIME_SCALE` scales both. Nobody can tell from outside whether the card or the
@@ -82,8 +88,41 @@ the card.
   if another operation is removed.
 - **One command at a time.** A command waits for an empty slot. If an old generation is
   held then, it is released first.
+- **What a driver cannot do does nothing.** A reset during a reset, a chain without free
+  descriptors, or the end of a DMA operation that is over has no effect. So an episode stays
+  legal when operations are removed from it.
 - **Same failure.** Two failures are the same if check, rule and field are equal. Decimal
   numbers and hashes in the field are left out, because they count frames and passes.
+
+## Queues
+
+Queues that stop, reset and recover need part 2 of stage 3 in firmware, device model and
+machine. [real_card.hpp](real_card.hpp) reads the property `NIC_PART` of the three targets.
+Below part 2 a run is the one of stage 2, with the same operations and the same hashes.
+With part 2 a run has these operations too, and nothing has to be switched on by hand.
+
+| Point | How it is done |
+| --- | --- |
+| Rings | Equal in length for all queues of an episode, 4 to 256 entries, 4 or 8 in the small profile. The first index is near the wrap in the seeds that begin near one |
+| Descriptors | Each has a buffer of 2,048 bytes, filled with a pattern. It is free again when its chain is in the used ring, whatever the length there says |
+| Damage | The last chain of an offer gets one fault, which the operation names by its cause. The ring gets nothing more until it is repaired at rest, or until a reset |
+| Start | New rings at the same guest addresses. The old ones stay as they were, so a late access to them is seen |
+| Latencies | A function of the seed, the number of the chain and the step. One operation at most is stuck, until it is ended by hand or the shutdown |
+| Rare orders | Some operations are aimed at the first accesses of a pass near a deadline, a stop or a reset, because the plan asks for these races |
+| Shutdown | All TX queues are disabled. Half of the stuck operations are ended, the others wait for FORCE |
+
+Where the rules leave an order open, the driver does not go. Each line has a legal neighbor
+that it does.
+
+| Left out | Reason |
+| --- | --- |
+| The available index is too large while a TX frame waits | Whether a doorbell makes a queue read it that waits for tokens is open |
+| The same on the control queue while a command is not over | A command that was given up then never ends, but its time limit still runs |
+| A TX chain without a doorbell | The device may see it all the same. What Q_THROTTLED shows if the limiter then holds it is open |
+| The control queue is disabled with a command older than 40 ms | Its time limit begins again with the queue and also counts the time of a held old generation |
+| An operation ends by hand in a pass at most 100 µs before a deadline of the reconciler | The checks count this pass as one behind the deadline |
+| An operation ends by hand and makes room for a TX frame that waits | The device may look at that frame a moment later at the same time |
+| A link rate of 2³² − 1 kbit/s | The rates that the firmware gave before cannot fit a lower rate at once |
 
 ## Replay file
 
@@ -92,7 +131,7 @@ that it would write itself.
 
 | Line | Fields |
 | --- | --- |
-| Header | `replay`: format version, 2 for a card with queues and otherwise 1. `commit`, with a `+` if the source had local changes. `build`: build ID. `profile`. `seed` |
+| Header | `replay`: format version, 2 on a card with [queues](#queues) and otherwise 1. `commit`, with a `+` if the source had local changes. `build`: build ID. `profile`. `seed` |
 | Episode | `features`: 16 hexadecimal digits. `time_us`, `tbl_gen`, `cc_seq`: the first values. In version 2 also `ring_entries`, `ring_base`: the first index, and `latencies`: a number that gives all of them, 0 for 1 µs each |
 | Operation | `id`. `run_ns`: how long the card runs then. `before_access` or `after_access`, if it acts inside a pass. `op` and its values |
 | End of an episode | `steps`. `hash`: final state hash |
@@ -125,8 +164,8 @@ every entry of the record and the active settings at the end. A FNV-1a checksum 
 damage. It does not protect against a person, so all values are checked too.
 
 The same commit gives the same operations and hashes with every compiler. Only `build`
-differs. A file of another commit is refused, because its record cannot be promised. Files of version
-1 stay readable, also on a card with queues.
+differs. A file of another commit is refused, because its record cannot be promised.
+Files of version 1 stay readable, also on a card with queues.
 After a crash or an expired step, the file ends with the operation in which it happened,
 and with `crash`.
 
@@ -156,4 +195,6 @@ At a failure it prints a replay file for `random_host` and ends.
 
 `tests/` has a small card and firmware of its own, the stand-in, which can be given one of
 several flaws. It borrows classifier and commands from the reference model, so it says
-nothing about them. `random_rehearsal FLAW run ...` is the command above with that card.
+nothing about them. `random_rehearsal FLAW run ...` is the command above with that card, and
+`random_rehearsal queues/FLAW run ...` the same with queues. `random_rehearsal queues/none`
+shows a run of part 2 before the real card has it.

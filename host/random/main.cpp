@@ -14,6 +14,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     const std::span words{argv, static_cast<std::size_t>(argc)};
-    return nic::random::run_command_line(
-        words.subspan(1), {.make = nic::make_machine, .start = {nic::random::kThisProgram}});
+    return nic::random::run_command_line(words.subspan(1), {.make = nic::make_machine,
+                                                            .start = {nic::random::kThisProgram},
+                                                            .queues = nic::random::kCardHasQueues});
 }

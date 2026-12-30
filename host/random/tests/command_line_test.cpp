@@ -71,12 +71,16 @@ class CommandLine : public testing::Test {
     }
     void TearDown() override { std::filesystem::remove_all(directory_); }
 
-    static Result command(Flaw flaw, std::vector<std::string> words) {
+    static Result command(Flaw flaw, std::vector<std::string> words, bool queues = false) {
         const std::vector<std::string_view> arguments{words.begin(), words.end()};
         std::ostringstream out;
         Result result;
         result.code = run_command_line(
-            arguments, {.make = with(flaw), .start = {RANDOM_REHEARSAL, name_of(flaw)}}, out);
+            arguments,
+            {.make = with(flaw, queues),
+             .start = {RANDOM_REHEARSAL, (queues ? "queues/" : "") + name_of(flaw)},
+             .queues = queues},
+            out);
         result.output = out.str();
         return result;
     }
@@ -252,6 +256,29 @@ TEST_F(CommandLine, ComparesNothingWithAnotherProgram) {
     // After a repair, the old file passes.
     EXPECT_EQ(command(Flaw::none, {"replay", path, "--other-program"}).code, 0);
     EXPECT_EQ(command(Flaw::sticky_overflow, {"replay", path, "--other-program"}).code, 1);
+}
+
+/// Only a card with queues has the operations of version 2, and it still reads version 1.
+TEST_F(CommandLine, AsksForACardWithQueues) {
+    const std::vector<std::string> words = {
+        "run",     "--profile", "small",   "--output", file("queues", ""),
+        "--seeds", "17",        "--steps", "300",      "--record"};
+    const Result result = command(Flaw::none, words, true);
+    EXPECT_TRUE(result.says("PASS seed 17 small")) << result.output;
+    const std::filesystem::path path = file("queues", "small-17") / kRecordFile;
+    EXPECT_EQ(command(Flaw::none, {"replay", path}, true).code, 0);
+    const Result refused = command(Flaw::none, {"replay", path});
+    EXPECT_EQ(refused.code, 2);
+    EXPECT_TRUE(refused.says("the file needs a card with part 2")) << refused.output;
+
+    (void)run(Flaw::none, {"--seeds", "17", "--steps", "300", "--record"});
+    const std::filesystem::path old = file("small-17", kRecordFile);
+    EXPECT_TRUE(read(old).starts_with(R"({"replay":1,)"));
+    auto replay = parse_replay(read(old));
+    ASSERT_TRUE(replay) << replay.error();
+    replay->identity = {.commit = "0123", .build = "4567"};
+    write(old, to_text(*replay));
+    EXPECT_EQ(command(Flaw::none, {"replay", old, "--other-program"}, true).code, 0);
 }
 
 TEST_F(CommandLine, RefusesAFileForAnotherProfileAndNoFile) {
