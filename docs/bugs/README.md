@@ -11,10 +11,10 @@ comes about and why it stays hidden:
 
 | Part | Mistakes |
 | --- | ---: |
-| Specification and plans | 12 |
-| Simulated card and stand-in device | 3 |
+| Specification and plans | 14 |
+| Simulated card and stand-in device | 4 |
 | Firmware | 0 in what it does |
-| Tests and checks | 18 |
+| Tests and checks | 22 |
 | Tools and CI | 5 |
 
 Most of them were in the specification and in the tests. Those in the specification were
@@ -41,6 +41,8 @@ Wrong numbers in texts and slips that an author corrected right away are left ou
 | Clang was expected to warn about a forgotten `break`. It needs an extra flag for that | A test of the compiler | [6cce03e](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/6cce03e) |
 | The plan reloaded the network driver by removing a module. In the Ubuntu kernel it is built in | Building the guest image | [34b7a2f](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/34b7a2f) |
 | A comment in a shared header contradicted the specification on packets that arrive at the same time | Reading, by the author of the card model | [baf5985](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/baf5985) |
+| After a recovery from a stuck transfer, a queue would not have fetched the buffers it had given up again. Each recovery would have taken up to 8 send buffers from Linux, until none were left | A second, independent reading of the rules | [36f647e](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/36f647e), decision 84 |
+| If the link changed during a reset, nobody told Linux. It would have shown the wrong link state until the next change | The same reading | [36f647e](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/36f647e), decision 85 |
 
 ## Simulated card and stand-in device
 
@@ -49,6 +51,7 @@ Wrong numbers in texts and slips that an author corrected right away are left ou
 | The simulated card let the host report *driver ready* twice, and took over new features the second time | Reading the code against the specification | [84cbede](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/84cbede) |
 | The small stand-in device of the Linux test ran in an endless loop if it was given a pipe with a closed end in place of an event counter | Its author, while planting mistakes by hand | [3ebb33a](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/3ebb33a). It was fixed before that commit, so the faulty version is not in the history |
 | [BUG-004](BUG-004.md): if an arriving packet raised an event, the simulated card woke the firmware too late | The first run of the queue tests on the real card model | [01d0606](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/01d0606) |
+| If a transfer ended at the very moment the firmware accessed a register, the simulated card worked out the consequences only after that access. The firmware could then still throw away a packet that was already through | The first run of the firmware that stops queues, then comparing with the specification | [4662ce7](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/4662ce7), and the comment that left the order open in [917d146](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/917d146) |
 
 ## Firmware
 
@@ -84,6 +87,10 @@ mention them. The history does not show them.
 | Some descriptions of planted mistakes contradicted each other or named the wrong place | Running the planted mistakes | [d956b2f](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/d956b2f), [e0eeeb7](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/e0eeeb7) |
 | If the card crashed in a random run, the result was *no verdict* instead of *failed* | Comparing with the documentation | [20c7df4](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/20c7df4) |
 | A random run was repeated to show that it always gives the same result, but both runs had the same memory layout. A dependence on addresses could not show | The final check of stage 2 | [6209ecb](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/6209ecb) |
+| A check chose the queue of a packet too early if another packet had just been returned, and a command without any bytes ended the test program | Writing the checks for the next part | [68e16ee](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/68e16ee) |
+| In several rare orders of events the checks refused a card or firmware that was right, for example if a queue had stopped by itself just before its deadline | The first random runs with packet queues | [00a1d65](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/00a1d65) |
+| One test could start a transfer only between two passes of the firmware, so with the real firmware the transfer had the wrong age. Another one used a delay that the card never has | The first run on the real firmware, then reading | [8900903](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/8900903) |
+| The check of the driver reload took other commands of Linux for a second change of the MAC address | The first driver reload in Linux with the real firmware | [b440666](https://github.com/MohsenMohamad/crash-safe-nic-firmware/commit/b440666) |
 
 ## Tools and CI
 
