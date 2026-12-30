@@ -19,6 +19,7 @@ snapshot = "20261224T000000Z"
 "CTest" = { version = "4.2.3", probe = "ctest --version" }
 "Ninja" = { version = "1.13.2", probe = "ninja --version" }
 "GoogleTest" = { version = "1.17.0", probe = "pkg-config --modversion gtest" }
+"GDB" = { version = "17.1", probe = "gdb --version" }
 "CBMC" = { version = "6.6.0", probe = "cbmc --version" }
 "ccache" = { version = "4.12.3", probe = "ccache --version" }
 "ctcache" = { version = "c56963d2ae8f", probe = "sha256sum /usr/local/bin/clang-tidy-cache" }
@@ -59,6 +60,7 @@ ethtool = "1:6.19-1"
 "g++-15" = "15.2.0-16ubuntu1"
 gcc-15 = "15.2.0-16ubuntu1"
 gcc-riscv64-unknown-elf = "14.2.0+19"
+gdb = "17.1-2ubuntu1"
 git = "1:2.53.0-1ubuntu1.2"
 iproute2 = "6.19.0-1ubuntu1.1"
 kmod = "34.2-2ubuntu2"
