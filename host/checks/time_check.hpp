@@ -74,6 +74,8 @@ class TimeCheck final : public Check {
     /// When a command came into the slot whose status is not visible yet, and the queues
     /// that were stopped since.
     std::optional<std::uint64_t> command_ns_;
+    /// When the host switched the control queue on last.
+    std::uint64_t control_on_ns_ = 0;
     std::uint32_t control_stops_ = 0;
     std::uint32_t other_stops_ = 0;
     std::uint32_t deadlines_ = 0;

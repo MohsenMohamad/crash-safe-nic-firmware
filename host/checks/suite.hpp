@@ -59,8 +59,8 @@ class Suite final : public Observer {
     /// A frame has come out of the cable.
     void sent(std::uint64_t time_ns, std::span<const std::byte> frame);
     /// The registers and answers that no entry announces. Needed after each call and around
-    /// each access.
-    void show_registers(const Stimulus& card);
+    /// each access. At an access everything that is due at this time has happened.
+    void show_registers(const Stimulus& card, bool at_access);
     /// The guest clock lets the card go on until `to_ns`.
     void step(std::uint64_t from_ns, std::uint64_t to_ns);
     /// The active bank as it is now. Needed at power-on, after each COMMIT and before

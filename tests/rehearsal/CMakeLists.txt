@@ -168,6 +168,15 @@ finds_life(M-61 W_RNG_31.Resume "CHK-COUNT . DEV-08" W_RNG_31.NeighborStart)
 finds_life(M-63 W_RAC_01.Frames "CHK-COUNT . BEH-03" W_RAC_01.FiveChains)
 finds_life(M-65 W_RNG_33.FirstChain "CHK-RING . DEV-07" W_RNG_33.Neighbor)
 finds_life(R-06 W_QUE_05.StuckChain "CHK-HARNESS . R-06" W_RAC_01.NeighborNothing)
+# What a stimulus makes due just before an access comes before it (BEH-01).
+finds_life("completion behind the access" W_RAC_10.StoppingEndsAt "CHK-DMA . DEV-10"
+    W_RAC_10.StoppingEndsBefore)
+# A stimulus must not depend on the place of a read in its pass.
+finds_life("late recovery" W_QUE_22.One "CHK-QUEUE . QRC-01" W_QUE_22.Neighbor)
+add_test(NAME freedom.life.ages_behind_the_states
+    COMMAND rehearse_life "--freedom=ages behind the states" --gtest_filter=W_QUE_22.*)
+set_tests_properties(freedom.life.ages_behind_the_states PROPERTIES
+    FAIL_REGULAR_EXPRESSION "0 tests from 0")
 # CHK-RING sees the wrong index, or the look at the ring, before the chain is late or there.
 set_tests_properties(defect.life.M-11 defect.life.M-11.neighbor
     defect.life.M-31 defect.life.M-31.neighbor PROPERTIES

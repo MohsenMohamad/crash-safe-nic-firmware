@@ -57,14 +57,15 @@ class ReconcilerView {
             return time_us ? std::optional{*time_us + spec::kDeadlineUs} : std::nullopt;
         }
     };
-    /// One visit of STOPPING or ABORTING. Behind a command the firmware may forget its
-    /// deadline at once, or call the reconciler once more for it. So a TIMER pass can begin
-    /// the next visit, and nobody sees whether its read of the state was a call or the sweep.
+    /// One visit of STOPPING or ABORTING. Behind a command, or a read that may have been a call,
+    /// the firmware may forget its deadline at once, or call the reconciler once more for it. So a
+    /// TIMER pass can begin the next visit, and nobody sees whether its read of the state was a
+    /// call or the sweep.
     struct Visit {
         std::uint32_t state = 0;
         Start first;             ///< The first read that may have been a call.
         Start certain;           ///< The first one that was a call.
-        bool commanded = false;  ///< It had its command.
+        bool commanded = false;  ///< It had its command, or may be over.
     };
 
     void read(const Observation& entry, const DeviceView& device, const PassView& cpu);

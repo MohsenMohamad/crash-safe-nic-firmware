@@ -290,24 +290,34 @@ class W_QUE_22 : public LifeRow {
   protected:
     static constexpr std::uint32_t kAge = spec::queue_reg(kTx, REG_Q_AGE_US);
 
-    static void stick(RingDriver& driver, std::uint64_t begin_ns) {
-        driver.latencies().set(kTx, 0, DmaStep::data, kStuck);
+    /// The element of the chain is stuck. It begins when the data has taken `data_ns` and the frame
+    /// has left, so at any time, also in the middle of a pass.
+    static void stick(RingDriver& driver, std::uint64_t data_ns) {
+        driver.latencies().set(kTx, 0, DmaStep::data, data_ns);
+        driver.latencies().set(kTx, 0, DmaStep::element, kStuck);
         driver.offer(kTx, numbered_frame(60, 0));
-        driver.run_to(begin_ns);
+        driver.run_to(kMillisecond);
         driver.doorbell(kTx);
     }
-    /// The first read of the age after 25 ms, seen in a run whose chain is not old then.
-    static std::uint64_t time_of_the_read() {
+    /// The latency of the data with which the sweep finds an operation that is `old_ns` old. The
+    /// time of its read is that of a run whose chain is not old then.
+    static std::uint64_t data_for(std::uint64_t old_ns) {
+        constexpr std::uint64_t kData = 14 * kMillisecond;
         RingDriver driver;
-        stick(driver, 15 * kMillisecond);
+        stick(driver, kData);
         driver.run_to(34 * kMillisecond);
-        std::uint64_t found = 0;
+        std::uint64_t read_ns = 0;
         for (const std::uint64_t time_ns : driver.record().times(Observed::read, kAge)) {
-            found = found == 0 && time_ns > 25 * kMillisecond ? time_ns : found;
+            read_ns = read_ns == 0 && time_ns > 25 * kMillisecond ? time_ns : read_ns;
         }
-        driver.finish_dma(kTx, 0, DmaStep::data);
+        const auto begins = driver.record().times(Observed::dma_begin, kTx);
+        driver.finish_dma(kTx, 0, DmaStep::element);
         driver.finish();
-        return found;
+        if (begins.size() != 3 || read_ns < old_ns) {
+            ADD_FAILURE() << "no sweep that reads the age of a chain";
+            return 0;
+        }
+        return kData + read_ns - old_ns - begins[1];
     }
     /// The pass that reads this age for the first time.
     static std::optional<PassRecord> pass_with_age(const RingDriver& driver, std::uint32_t age) {
@@ -321,16 +331,15 @@ class W_QUE_22 : public LifeRow {
 };
 
 TEST_F(W_QUE_22, OneMicrosecondTooOld) {
-    const std::uint64_t read_ns = time_of_the_read();
-    ASSERT_GT(read_ns, 20'001 * kMicrosecond);
+    const std::uint64_t data_ns = data_for(20'001 * kMicrosecond);
     RingDriver driver;
-    stick(driver, read_ns - (20'001 * kMicrosecond));
-    driver.run_to(read_ns + (100 * kMicrosecond));
+    stick(driver, data_ns);
+    driver.run_to(31 * kMillisecond);
     const auto pass = pass_with_age(driver, 20'001);
     trigger(pass.has_value(), "a sweep that reads an age of 20,001");
     EXPECT_EQ(pass.value_or(PassRecord{}).event, EVENT_TIMER);
     EXPECT_EQ(commands_in(pass.value_or(PassRecord{}), kTx), (Values{kStop}));
-    driver.finish_dma(kTx, 0, DmaStep::data);
+    driver.finish_dma(kTx, 0, DmaStep::element);
     driver.run_for(kMillisecond);
     // The recovery ends with the queue at rest, and the host still wants it to run.
     EXPECT_EQ(commands(driver, kTx), (Values{kStop, kResume}));
@@ -340,13 +349,12 @@ TEST_F(W_QUE_22, OneMicrosecondTooOld) {
 }
 
 TEST_F(W_QUE_22, NeighborJustOldEnough) {
-    const std::uint64_t read_ns = time_of_the_read();
-    ASSERT_GT(read_ns, 20'001 * kMicrosecond);
+    const std::uint64_t data_ns = data_for((20'001 * kMicrosecond) - 1);
     RingDriver driver;
-    stick(driver, read_ns - (20'001 * kMicrosecond) + 1);
-    driver.run_to(read_ns + (100 * kMicrosecond));
+    stick(driver, data_ns);
+    driver.run_to(31 * kMillisecond);
     trigger(pass_with_age(driver, 20'000).has_value(), "a sweep that reads an age of 20,000");
-    driver.finish_dma(kTx, 0, DmaStep::data);
+    driver.finish_dma(kTx, 0, DmaStep::element);
     driver.run_for(kMillisecond);
     EXPECT_EQ(commands(driver, kTx), Values{});
     driver.finish();

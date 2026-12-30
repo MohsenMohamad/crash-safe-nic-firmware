@@ -94,7 +94,7 @@ void Program::trace(std::uint32_t code, std::uint32_t argument, std::uint32_t qu
 void Program::arm() {
     std::uint32_t due = sweep_due_;
     for (const auto& visit : visits_) {
-        const std::uint32_t end = visit ? visit->start_us + kDeadlineUs : due;
+        const std::uint32_t end = visit ? deadline_of(*visit) : due;
         if (!reached(end, due) && !has("timer for sweeps only")) {
             due = end;
         }
@@ -293,6 +293,12 @@ void Program::command_queue(std::uint32_t queue, std::uint32_t command) {
     }
 }
 
+std::uint32_t Program::deadline_of(const Visit& visit) const {
+    const bool early =
+        has("F-14") || (has("early end of ABORTING") && visit.state == spec::kAborting);
+    return visit.start_us + (early ? 10'000 : kDeadlineUs);
+}
+
 /// DEV-01, for the visit of this state.
 bool Program::deadline_is_over(std::uint32_t queue, std::uint32_t state) {
     read_time();
@@ -301,7 +307,7 @@ bool Program::deadline_is_over(std::uint32_t queue, std::uint32_t state) {
     if (!visit || visit->state != state) {
         visit = Visit{.state = state, .start_us = now};
     }
-    const std::uint32_t deadline = visit->start_us + (has("F-14") ? 10'000 : kDeadlineUs);
+    const std::uint32_t deadline = deadline_of(*visit);
     return has("F-12") ? now >= deadline : reached(now, deadline);
 }
 
@@ -497,11 +503,27 @@ void Program::serve_timer() {
     arm();
 }
 
+/// HLT-01, for these queues.
+std::uint32_t Program::too_old(std::uint32_t queues) {
+    std::uint32_t old = 0;
+    for (std::uint32_t queue = 0; queue < card_->numbers().queues(); ++queue) {
+        if ((queues & (1U << queue)) != 0 &&
+            read(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_AGE_US) >
+                (has("late recovery") ? 50'000 : kDeadlineUs)) {
+            old |= 1U << queue;
+        }
+    }
+    return old;
+}
+
 /// Returns the queues that a stuck operation has put under recovery.
 std::uint32_t Program::sweep() {
     std::uint32_t stuck = 0;
     std::uint32_t different = 0;
     std::uint32_t different_queues = 0;
+    std::uint32_t running = 0;
+    // The place of a read in its pass is free.
+    const bool ages_last = habits_.freedom == "ages behind the states" || habits_.seed % 3 == 2;
     const auto compare = [&](std::uint32_t event, bool differs) {
         different |= differs ? 1U << event : 0U;
     };
@@ -514,12 +536,17 @@ std::uint32_t Program::sweep() {
         const bool state = now != last_.queue_state.at(queue);
         const bool runs = now == spec::kRun || now == spec::kError;
         if (habits_.part >= 2 && runs && host_state != spec::kResetRequest &&
-            !has("no look at the age") &&
-            read(base + REG_Q_AGE_US) > (has("late recovery") ? 50'000 : kDeadlineUs)) {
-            stuck |= 1U << queue;
+            !has("no look at the age")) {
+            running |= 1U << queue;
+        }
+        if (!ages_last) {
+            stuck |= too_old(running & (1U << queue));
         }
         const bool host = read(base + REG_Q_HOST) != last_.queue_host.at(queue);
         different_queues |= state || host ? 1U << queue : 0U;
+    }
+    if (ages_last) {
+        stuck = too_old(running);
     }
     compare(EVENT_CTRL, read(REG_CC_STATE) != last_.command);
     compare(EVENT_CTRL, read(REG_CC_SEQ) != last_.command_number);
@@ -545,12 +572,22 @@ void Program::serve_command() {
     last_.command = read(REG_CC_STATE);
     last_.command_number = read(REG_CC_SEQ);
     if ((last_.command & 1U) == 0) {
+        if (has("an empty slot drops the command")) {
+            execution_.reset();
+        }
         return;
     }
     if (execution_ && execution_->number == last_.command_number && !has("F-117")) {
         return;
     }
+    std::optional<Execution> old;
+    if (has("a wrong command drops nothing")) {
+        old = execution_;
+    }
     begin_execution(last_.command_number);
+    if (old && !execution_) {
+        execution_ = std::move(old);
+    }
 }
 
 void Program::serve_table() {

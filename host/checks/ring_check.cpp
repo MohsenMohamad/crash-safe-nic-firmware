@@ -260,7 +260,10 @@ void RingCheck::check_fetch(const Observation& entry, const Timeline& before) {
     }
     sampled();
     const auto& queue = before.rings.queues()[entry.address];
-    const auto found = look_at(*before.rings.memory(), queue.rings, queue.direction, queue.next);
+    // The device keeps what it has read of a chain that waits for tokens.
+    const auto found =
+        queue.waiting ? before.rings.look(entry.address)
+                      : look_at(*before.rings.memory(), queue.rings, queue.direction, queue.next);
     if (found.cause != Cause::none) {
         fail(entry, rule_of(found.cause), std::format("ring of queue {}", entry.address),
              std::format("no fetch, cause {}", cause_text(found.cause)),
@@ -595,14 +598,24 @@ bool ends_now(const Observation& entry, const std::optional<RingView::Operation>
     return operation && (!operation->end_ns || *operation->end_ns == entry.time_ns);
 }
 
+/// Behind FORCE, also if the `discard` of the chain follows at the same time.
+bool is_forced(const Timeline& before, const RingView::Chain& chain) {
+    return chain.forced || before.rings.queues()[chain.queue].leaving == RingView::Leaving::force;
+}
+
 /// When this operation of a chain ends, also behind its discard.
 std::optional<std::uint64_t> end_of(const Timeline& before, const RingView::Chain& chain,
                                     DmaStep step) {
-    if (before.rings.chain(chain.queue, chain.number) != nullptr) {
+    if (before.rings.chain(chain.queue, chain.number) != nullptr && !is_forced(before, chain)) {
         return before.rings.visible_ns(chain, step);
     }
     const auto& operation = chain.operation(step);
-    return operation ? operation->own_end_ns : std::nullopt;
+    if (!operation || !operation->own_end_ns || !is_forced(before, chain)) {
+        return operation ? operation->own_end_ns : std::nullopt;
+    }
+    // Behind FORCE it waits for no other one (QUE-04), so what is over already ends right there.
+    const std::uint64_t forced_ns = chain.forced ? chain.discarded_ns : before.rings.now_ns();
+    return std::max(*operation->own_end_ns, forced_ns);
 }
 
 /// The used ring has a check of its own, which knows the order of the chains.
@@ -694,8 +707,7 @@ void DmaCheck::check_operation(const Observation& entry, const Timeline& before,
     if (!operation->end_ns) {
         // What is due at the time of an access comes before the access.
         const bool access = entry.kind == Observed::read || entry.kind == Observed::write;
-        const bool waits = chain.forced && step != DmaStep::data && step != DmaStep::status;
-        const auto due = waits ? std::nullopt : end_of(before, chain, step);
+        const auto due = end_of(before, chain, step);
         if (due && (entry.time_ns > *due || (access && entry.time_ns == *due))) {
             fail(entry, "DEV-10", "end of " + which(), std::format("at {} ns", *due), "later");
         }
@@ -727,6 +739,9 @@ void DmaCheck::check_write(const Observation& entry, const Timeline& before) {
     if (entry.address < before.rings.queues().size() && entry.value != 0) {
         const auto& queue = before.rings.queues()[entry.address];
         for (const RingView::Chain& chain : queue.chains) {
+            if (is_forced(before, chain)) {
+                break;
+            }
             if ((queue.leaving != RingView::Leaving::abort &&
                  writes_used_ring(entry, queue, chain)) ||
                 writes_buffers(entry, chain)) {
@@ -784,10 +799,11 @@ void DmaCheck::check_end(const Observation& entry, const Timeline& before) {
     const std::uint32_t value = entry.value & ~NO_EFFECT;
     const bool returns = value == std::to_underlying(DmaStep::element) ||
                          value == std::to_underlying(DmaStep::index);
+    const bool forced = chain != nullptr && is_forced(before, *chain);
     const bool aborted =
         chain != nullptr &&
         (gone || before.rings.queues()[entry.address].leaving == RingView::Leaving::abort);
-    const bool without = aborted && (chain->forced || returns);
+    const bool without = forced || (aborted && returns);
     if (without != (value != entry.value)) {
         fail(entry, "QUE-04", std::format("end of {}", chain_name(entry.address, entry.guest)),
              without ? "without an effect, behind ABORT or FORCE"
@@ -808,9 +824,7 @@ void DmaCheck::check_end(const Observation& entry, const Timeline& before) {
         return;
     }
     const auto step = static_cast<DmaStep>(value);
-    // An operation that waited for an earlier one may end late behind FORCE.
-    if (const auto due = end_of(before, *chain, step);
-        due && (chain->forced && returns ? entry.time_ns < *due : entry.time_ns != *due)) {
+    if (const auto due = end_of(before, *chain, step); due && entry.time_ns != *due) {
         fail(entry, "DEV-10",
              std::format("end of {} of {}", name(step), chain_name(entry.address, entry.guest)),
              std::format("at {} ns", *due), std::format("at {} ns", entry.time_ns));

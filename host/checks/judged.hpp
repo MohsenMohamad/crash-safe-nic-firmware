@@ -253,14 +253,14 @@ class Judged : public Card {
     /// Shows the registers that no entry announces.
     void show() {
         if (part_ >= 1) {
-            suite_.show_registers(*card_);
+            suite_.show_registers(*card_, false);
         }
     }
 
     /// Shows the bank where CHK-BANK and CHK-CLASS need it.
     void before_access(const nic::Access& access, const Stimulus& card) {
         if (part_ >= 1) {
-            suite_.show_registers(card);
+            suite_.show_registers(card, true);
         }
         if (stage_ >= 2 && completes(access)) {
             suite_.show_bank(card);
@@ -272,7 +272,7 @@ class Judged : public Card {
             suite_.show_bank(card);
         }
         if (part_ >= 1) {
-            suite_.show_registers(card);
+            suite_.show_registers(card, true);
         }
     }
 

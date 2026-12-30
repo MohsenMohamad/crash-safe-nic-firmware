@@ -80,6 +80,7 @@ class Program {
     void serve_fatal();
     void serve_timer();
     [[nodiscard]] std::uint32_t sweep();
+    [[nodiscard]] std::uint32_t too_old(std::uint32_t queues);
 
     void serve_command();
     void serve_table();
@@ -125,6 +126,7 @@ class Program {
         std::uint32_t state = 0;
         std::uint32_t start_us = 0;
     };
+    [[nodiscard]] std::uint32_t deadline_of(const Visit& visit) const;
     std::array<std::optional<Visit>, 9> visits_{};
     std::uint32_t recovering_ = 0;
     /// The queues that have left RUN and were not seen in HALTED since.

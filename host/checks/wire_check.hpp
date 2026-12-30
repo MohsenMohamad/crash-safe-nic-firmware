@@ -49,8 +49,10 @@ class CountCheck final : public Check {
 
     void observe(const Observation& entry, const Timeline& before) override;
     void pass_time(const Observation& at, const Timeline& before) override;
-    /// Compares all registers of the card with the record.
-    void compare(const Observation& last, const Timeline& now, const Stimulus& card);
+    /// Compares all registers of the card with the record. Returns whether that is final: not if
+    /// a queue may still look at its ring at this time, before the next access.
+    bool compare(const Observation& last, const Timeline& now, const Stimulus& card,
+                 bool at_access);
 
   private:
     void report(const Observation& entry, const Timeline& now, std::uint32_t address,

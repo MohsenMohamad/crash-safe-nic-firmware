@@ -247,7 +247,9 @@ void RateCheck::check_write(const Observation& entry, const Timeline& before,
                        : before.device.value(spec::queue_reg(queue, REG_Q_RATE), entry.time_ns)
                              .value_or(0);
         }
-        if (sum > link_rate) {
+        // A start adds at most `f` until the next period (QRC-04), also above a link that has
+        // become slower since the other queues got their rates.
+        if (sum > link_rate && entry.value > link_rate / kFloorDivisor) {
             fail(entry, "QOS-13", "sum of Q_RATE", std::format("{} at most", link_rate),
                  std::to_string(sum));
         }

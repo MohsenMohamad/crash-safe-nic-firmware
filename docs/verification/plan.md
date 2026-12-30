@@ -320,7 +320,7 @@ L3 witness.
 | X-02 | Command × {idle, old generation held, reset raised, restart, control queue stopping} | None |
 | X-03 | Table fill {0, 1, capacity −1, capacity, capacity +1} × {unicast, multicast} | None |
 | X-04 | Queue state × {stop, enable, reset, DMA completion, DMA stuck, restart} × {RX, TX, control} | DMA events in DISABLED and HALTED: nothing is in flight. The same for the control queue in ERROR: it looks at the next chain only when its one chain is back |
-| X-05 | Queue state × six commands | None. 27 of 36 pairs are illegal by state. START and RESUME also run without each guard |
+| X-05 | Queue state × six commands | None. 27 of 36 pairs are illegal by state. A race can lead to (HALTED, ABORT) and (HALTED, FORCE). No correct firmware issues the other 25, so their witness is W-QUE-09, which runs all 36 pairs on the device alone. START and RESUME also run without each guard |
 | X-06 | {disable, enable, reset, automatic HALTED} between the last state read and each queue command (R11, R13) | Enable before START and RESUME: the queue is already enabled. Reset before RELEASE: only a reset leads to it. HALTED before START, STOP, RESUME and RELEASE: the state read is stable |
 | X-07 | Drop reason × {RSS on, off} × {old, new generation} | LENGTH and LINK: decided before settings are used |
 | X-08 | Ring error cause × {RX, TX, control} × {others in flight, none} | Control with others in flight: its limit is one chain (DEV-07) |

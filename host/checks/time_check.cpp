@@ -86,8 +86,9 @@ void TimeCheck::check_lost(const Observation& entry, const Timeline& before) {
             note_service(entry);
         }
     }
-    if (const auto lost = lost_ns_.at(EVENT_TABLE);
-        lost && entry.time_ns > *lost && before.command.waits() && !before.device.table_is_idle()) {
+    if (const auto lost = lost_ns_.at(EVENT_TABLE); lost && entry.time_ns > *lost &&
+                                                    before.command.counts_on_command() &&
+                                                    !before.device.table_is_idle()) {
         // What the lost event told is what the command waits for the end of.
         lost_ns_.at(EVENT_TABLE).reset();
         --waiting_;
@@ -207,8 +208,13 @@ void TimeCheck::follow_queues(const Observation& entry, const Timeline& before) 
 void TimeCheck::follow_stuck_command(const Observation& entry, const Timeline& before) {
     const DeviceView& device = before.device;
     const std::uint32_t control = device.numbers().queues() - 1;
+    if (entry.kind == Observed::level && (entry.value & 1U) != 0 &&
+        entry.address == spec::queue_reg(control, REG_Q_HOST)) {
+        control_on_ns_ = entry.time_ns;
+    }
     if (const auto& command = before.host.command(); command && !command_ns_) {
-        command_ns_ = command->posted_ns;
+        // While the host keeps the queue off, no recovery starts it again.
+        command_ns_ = std::max(command->posted_ns, control_on_ns_);
         control_stops_ = 0;
         other_stops_ = 0;
     }
@@ -220,7 +226,10 @@ void TimeCheck::follow_stuck_command(const Observation& entry, const Timeline& b
          entry.value == std::to_underlying(DmaStep::status)) ||
         // A command that the test has put into the slot has no chain.
         (device.completes_command(entry) && before.rings.queues().at(control).chains.empty());
-    const bool given_up = device.reset_requested() || !device.host_enabled(control);
+    // Behind a bad ring the queue stays in ERROR until the host acts (QRC-02), and the next
+    // chain waits for that too.
+    const bool given_up = device.reset_requested() || !device.host_enabled(control) ||
+                          device.queue_state(control) == spec::kError;
     const bool held = before.host.holds_old_generation();
     if (const auto taken = device.accepted(entry); taken && taken->command == spec::kStopQueue) {
         ++(taken->queue == control ? control_stops_ : other_stops_);

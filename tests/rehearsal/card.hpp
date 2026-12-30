@@ -99,6 +99,7 @@ class Card final : private Surroundings {
     // For the firmware, which leaves out the work of a parser.
     [[nodiscard]] const std::vector<std::uint8_t>& command() const { return command_; }
     [[nodiscard]] const nic::checks::spec::Numbers& numbers() const { return numbers_; }
+    [[nodiscard]] bool has(std::string_view defect) const { return habits_.defect == defect; }
 
   private:
     struct Frame {
@@ -114,7 +115,6 @@ class Card final : private Surroundings {
         bool ended = false;
     };
 
-    [[nodiscard]] bool has(std::string_view defect) const { return habits_.defect == defect; }
     void record(nic::Observed kind, std::uint32_t address, std::uint32_t value,
                 std::uint64_t guest) override;
     void record(nic::Observed kind, std::uint32_t address, std::uint32_t value) {

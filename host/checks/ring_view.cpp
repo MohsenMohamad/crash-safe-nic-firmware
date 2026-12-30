@@ -50,6 +50,9 @@ Counter counter_of(RingView::Finding finding) {
     }
 }
 
+/// The device has read an available index that shows the next chain.
+bool covers_next(const RingView::Queue& queue) { return queue.seen && *queue.seen != queue.next; }
+
 }  // namespace
 
 std::uint64_t RingView::Chain::frame_bytes() const {
@@ -110,7 +113,12 @@ void RingView::latency(std::uint64_t chain, DmaStep step, std::uint64_t latency_
     latencies_[{chain, step}] = latency_ns;
 }
 
-void RingView::finish_dma(std::uint64_t chain, DmaStep step) {
+void RingView::finish_dma(std::uint64_t chain, DmaStep step, const DeviceView& device) {
+    for (std::uint32_t queue = 0; queue < queues_.size(); ++queue) {
+        if (std::as_const(*this).chain(queue, chain) != nullptr && throttled(queue, device) != 1U) {
+            finished_ |= 1U << queue;
+        }
+    }
     const auto finish = [&](Chain& open) {
         if (auto& operation = open.operations.at(std::to_underlying(step));
             open.number == chain && operation) {
@@ -153,6 +161,9 @@ reference::Look RingView::look(std::uint32_t queue) const {
     if (at.rings.size == 0) {
         return {};
     }
+    if (at.waiting) {
+        return {.cause = reference::Cause::none, .chain = at.waiting};
+    }
     // The chains of frames that wait for their fetch at this moment come first.
     const auto taken = std::ranges::count(at.frames, Finding::chain, &Frame::finding);
     return look_at(*memory_, at.rings, at.direction, static_cast<std::uint16_t>(at.next + taken));
@@ -172,8 +183,9 @@ bool RingView::fetches(std::uint32_t queue, const DeviceView& device) {
 
 bool RingView::must_look(std::uint32_t queue, const DeviceView& device) const {
     const Queue& at = queues_.at(queue);
-    return at.announced && at.announced != at.next && at.direction != Direction::receive &&
-           at.chains.size() < places(queue) && fetches(queue, device);
+    return (at.waiting || (at.announced && at.announced != at.next)) &&
+           at.direction != Direction::receive && at.chains.size() < places(queue) &&
+           fetches(queue, device);
 }
 
 std::optional<std::uint64_t> RingView::passes_at(std::uint32_t queue,
@@ -310,9 +322,11 @@ std::optional<std::uint32_t> RingView::throttled(std::uint32_t queue,
     if (queues_[queue].throttled || held(queue, device)) {
         return 1;
     }
-    // A chain without a doorbell may be seen already (DEV-11).
-    const bool open =
-        fetches(queue, device) && !must_look(queue, device) && look(queue).chain.has_value();
+    // The device may have seen a chain without a doorbell, but only if it has read an index that
+    // covers it (DEV-11).
+    const Queue& at = queues_[queue];
+    const bool open = fetches(queue, device) && !must_look(queue, device) && covers_next(at) &&
+                      look(queue).chain.has_value();
     return open ? std::nullopt : std::optional{0U};
 }
 
@@ -343,8 +357,22 @@ RingView::QueueValues RingView::queue_values(std::uint32_t queue, std::uint64_t 
 void RingView::settle(const DeviceView& device) {
     sending_ = sending(device);
     for (const std::uint32_t queue : spec::SetBits{busy_}) {
-        queues_[queue].throttled |=
-            queues_[queue].direction == Direction::transmit && held(queue, device);
+        if (must_look(queue, device)) {
+            note_waiting(queue, device);
+        }
+    }
+}
+
+/// The device has looked at the next chain, and the limiter holds it.
+void RingView::note_waiting(std::uint32_t queue, const DeviceView& device) {
+    Queue& at = queues_[queue];
+    if (at.direction != Direction::transmit || at.waiting || !fetches(queue, device) ||
+        at.chains.size() >= places(queue)) {
+        return;
+    }
+    if (const auto found = look(queue); found.chain && passes_at(queue, *found.chain) != now_ns_) {
+        at.waiting = found.chain;
+        at.throttled = true;
     }
 }
 
@@ -354,6 +382,7 @@ void RingView::advance(std::uint64_t now_ns, const DeviceView& device) {
     }
     settle(device);
     now_ns_ = now_ns;
+    finished_ = 0;
     for (const std::uint32_t queue : spec::SetBits{busy_}) {
         // What FORCE has fenced can still end, and a frame on the wire leaves.
         std::erase_if(queues_[queue].discarded, [&](const Chain& chain) {
@@ -393,6 +422,9 @@ void RingView::apply(const Observation& entry, const DeviceView& device, const H
         case Observed::available_index:
             if (entry.address < queues_.size()) {
                 queues_[entry.address].seen = static_cast<std::uint16_t>(entry.value);
+                if (covers_next(queues_[entry.address])) {
+                    note_waiting(entry.address, device);
+                }
             }
             break;
         case Observed::fetch:
@@ -440,8 +472,8 @@ void RingView::note_busy() {
     for (std::uint32_t queue = 0; queue < queues_.size(); ++queue) {
         const Queue& at = queues_[queue];
         const bool busy = !at.chains.empty() || !at.frames.empty() || !at.ending.empty() ||
-                          (at.announced && at.announced != at.next) || at.found_error ||
-                          at.told_error || at.report.time_ns == now_ns_ ||
+                          (at.announced && at.announced != at.next) || at.waiting ||
+                          at.found_error || at.told_error || at.report.time_ns == now_ns_ ||
                           at.leaving != Leaving::none || at.halted_ns == now_ns_ ||
                           !at.discarded.empty();
         busy_ |= busy ? 1U << queue : 0U;
@@ -484,7 +516,7 @@ void RingView::write(const Observation& entry, const DeviceView& device) {
     } else if (written->offset == REG_Q_BURST) {
         queue.bucket.set_depth(entry.time_ns, entry.value);
     } else if (written->offset == REG_Q_THROTTLED && (entry.value & 1U) != 0) {
-        queue.throttled = false;
+        queue.throttled = queue.waiting.has_value();
     }
 }
 
@@ -518,6 +550,7 @@ void RingView::run(std::uint32_t queue, bool resumes) {
     started.new_base = false;
     started.seen.reset();
     started.announced.reset();
+    started.waiting.reset();
     if (started.direction != Direction::receive) {
         started.announced = memory_->load16(setup.available + 2);
     }
@@ -538,6 +571,7 @@ void RingView::leave(std::uint32_t queue, Leaving how, const DeviceView& device)
     at.left_ns = now_ns_;
     at.halted_ns.reset();
     at.announced.reset();
+    at.waiting.reset();
     note_halted(queue, device);
 }
 
@@ -582,6 +616,7 @@ void RingView::discard(const Observation& entry, const DeviceView& device) {
     Chain gone = std::move(*found);
     queue.chains.erase(found);
     gone.forced = queue.leaving == Leaving::force;
+    gone.discarded_ns = now_ns_;
     if (gone.operation(DmaStep::index)) {
         queue.last_used_ns = now_ns_;
     }
@@ -673,7 +708,11 @@ void RingView::fetch(const Observation& entry, const DeviceView& device) {
         chain.frame = std::move(*waiting);
         queue.frames.erase(waiting);
     }
-    if (auto found = look_at(*memory_, queue.rings, queue.direction, queue.next); found.chain) {
+    if (queue.waiting) {
+        chain.content = std::move(*queue.waiting);
+        queue.waiting.reset();
+    } else if (auto found = look_at(*memory_, queue.rings, queue.direction, queue.next);
+               found.chain) {
         chain.content = std::move(*found.chain);
     }
     chain.index = queue.next;
@@ -703,6 +742,9 @@ void RingView::fetch(const Observation& entry, const DeviceView& device) {
     queue.chains.push_back(std::move(chain));
     remember_used_ring(entry.address);
     choose_frames(entry.address, device);
+    if (covers_next(queue)) {
+        note_waiting(entry.address, device);
+    }
 }
 
 void RingView::add_pieces(Chain& chain) {
@@ -785,8 +827,9 @@ void RingView::end(const Observation& entry, const DeviceView& device) {
     }
     note_end(*ended);
     const auto step = static_cast<DmaStep>(value);
-    // Nothing follows in ABORTING.
-    if (!ended->operation(step) || queue.leaving == Leaving::abort) {
+    // Nothing follows in ABORTING, and nothing behind FORCE.
+    if (!ended->operation(step) || queue.leaving == Leaving::abort ||
+        queue.leaving == Leaving::force) {
         return;
     }
     const Direction direction = queue.direction;

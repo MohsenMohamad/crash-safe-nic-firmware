@@ -185,6 +185,30 @@ TEST_F(W_RNG_24, HeldFrame) {
     finish(device);
 }
 
+/// DEV-11: the queue does not look at its ring while a frame waits for tokens.
+TEST_F(W_RNG_24, BrokenRingBehindTheHeldFrame) {
+    RingDevice device;
+    for (std::uint8_t i = 0; i < 3; ++i) {
+        offer(device, 1, i, 1'518);
+    }
+    device.start(1, kFloor);
+    trigger_start(device, 1, "three frames of 1,518 bytes");
+    device.run_to(1'000);
+    device.memory().set_available(1, 303);
+    device.card().ring_doorbell(1);
+    const auto look = [&device](std::uint32_t offset) {
+        return device.card().peek(REG_QUEUE_BASE + REG_QUEUE_STRIDE + offset);
+    };
+    EXPECT_EQ(look(REG_Q_STATE), 1U);
+    EXPECT_EQ(device.read(1, REG_Q_THROTTLED), 1U);
+    device.run_to(1'300'000);
+    EXPECT_EQ(look(REG_Q_STATE), 5U);
+    EXPECT_EQ(look(REG_Q_ERR), 1U);
+    EXPECT_EQ(device.record().times(Observed::fetch, 1), (Times{0, 0, 1'243'626}));
+    EXPECT_EQ(device.memory().used(1), 3U);
+    finish(device);
+}
+
 TEST_F(W_RNG_24, NeighborTwoFrames) {
     RingDevice device;
     for (std::uint8_t i = 0; i < 2; ++i) {

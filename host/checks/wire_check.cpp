@@ -280,9 +280,11 @@ void CountCheck::report(const Observation& entry, const Timeline& now, std::uint
          std::to_string(expected), std::to_string(actual));
 }
 
-void CountCheck::compare(const Observation& last, const Timeline& now, const Stimulus& card) {
+bool CountCheck::compare(const Observation& last, const Timeline& now, const Stimulus& card,
+                         bool at_access) {
     // This runs behind every write, so it does nothing else as long as all values agree.
     sampled();
+    bool final = true;
     Observation at = last;
     at.time_ns = card.now_ns();
     const auto check = [&](std::uint32_t offset, std::uint32_t expected) {
@@ -299,11 +301,14 @@ void CountCheck::compare(const Observation& last, const Timeline& now, const Sti
         const auto expected = now.rings.queue_values(queue, at.time_ns, now.device);
         check(base + REG_Q_INFLIGHT, expected.in_flight);
         check(base + REG_Q_BYTES, expected.bytes);
-        if (expected.throttled) {
+        const bool later = !at_access && now.rings.may_still_look(queue, at.time_ns);
+        final = final && !later;
+        if (expected.throttled && !later) {
             check(base + REG_Q_THROTTLED, *expected.throttled);
         }
         check(base + REG_Q_AGE_US, expected.age_us);
     }
+    return final;
 }
 
 }  // namespace nic::checks
