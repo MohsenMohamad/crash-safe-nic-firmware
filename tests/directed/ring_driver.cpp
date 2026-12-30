@@ -166,6 +166,23 @@ RingRecord RingDriver::record_from_start(std::uint32_t queue) const {
     return RingRecord{bench_.entries(), start_ns(queue).value_or(0)};
 }
 
+void RingDriver::connect_again(const Setup& setup) {
+    for (std::uint32_t queue = 0; queue <= control_; ++queue) {
+        card().set_host_enable(queue, false);
+    }
+    heads_.clear();
+    connect(card(), memory_, setup, control_ + 1);
+}
+
+std::uint64_t RingDriver::chain(std::uint32_t queue, std::size_t place) const {
+    const auto fetched = RingRecord{bench_.entries()}.of(Observed::fetch, queue);
+    if (place >= fetched.size()) {
+        ADD_FAILURE() << "queue " << queue << " has fetched " << fetched.size() << " chains";
+        return ~std::uint64_t{0};
+    }
+    return fetched[place].guest;
+}
+
 void RingDriver::mark() { marked_ns_ = card().now_ns(); }
 
 void RingDriver::offer(std::uint32_t queue, const Bytes& frame) {
@@ -210,6 +227,7 @@ void RingDriver::finish(Chains chains) {
         run_for(kMillisecond / 10);
     }
     EXPECT_EQ(card().unfinished(), "") << "at the end of the row";
+    card().expect_shutdown();
     if (chains == Chains::none) {
         bench_.finish({CheckId::harness, CheckId::registers, CheckId::loop, CheckId::time,
                        CheckId::trace, CheckId::host, CheckId::queue});

@@ -7,8 +7,8 @@ existed. The rows themselves are in [witnesses](witnesses.md) and
 [detectors](detectors.md). A later change of a value names its cause and a rule. The
 notation and the values of [stage 1](stage-1.md) and [stage 2](stage-2.md) hold here too.
 
-This page has part 1, the first working queue. Parts 2 and 3 follow with their rows. The
-target property `NIC_PART` of firmware, device model and adapter decides which rows run. A
+This page has part 1, the first working queue, and [part 2](#part-2-life-of-a-queue), the
+life of a queue. Part 3 follows with its rows. The target property `NIC_PART` of firmware, device model and adapter decides which rows run. A
 row of a part that one of them does not have is `NOT_RUN`.
 
 ## Limits of the stimuli
@@ -258,7 +258,125 @@ R-04 has level L4 and CHK-DRAIN as its check, so it belongs to part 2.
 
 | Not shown | Where |
 | --- | --- |
-| STOP, ABORT, FORCE, RESUME, RELEASE and a reset with queues that were started | Part 2 |
+| STOP, ABORT, FORCE, RESUME, RELEASE and a reset with queues that were started | [Part 2](#part-2-life-of-a-queue) |
 | Coalescing. In part 1 every returned chain is due for a notification | Part 3 |
 | A queue that leaves ERROR | Part 2. Each malformed ring here has its own power-on |
 | Order of memory accesses between two processors | [Review of the order functions](ring-order-review.md) |
+
+## Part 2: life of a queue
+
+Rows of the second part: STOP, ABORT, RESUME, RELEASE, FORCE, their deadlines, recovery from
+stuck DMA, and a reset with queues that were started. Everything above holds here too.
+
+### Notation of part 2
+
+| Item | Meaning |
+| --- | --- |
+| *Stuck* | The operation ends only when the test calls `finish_dma` |
+| `C(x)` | Time of the access that writes command `x` to Q_CMD |
+| `D(state)` | Pass time of the first call that reads this state of the queue. Its deadline is `D` + 20,000 µs |
+| *At the deadline* | From 19,900 to 20,100 µs after `D`. An idle system acts in the TIMER pass at the deadline, and a pass for another event at that time may be earlier or later by one pass |
+| *Refused*, 11 or 13 | State and Q_HOST stay. One `refused` entry with the state of the host. ERR_STICKY bit 0, FATAL, trace record 2, `0x0000FF02`. EVT_HEAD stays 0, BOOT_COUNT stays 1. 11: the reset came between the read and the command. 13: the state or the enable did |
+| *Discarded* | Q_INFLIGHT falls, one `discard`. No used element, no used index, no notification |
+| *Reset S3* | `request_reset` at `t0`. ABORT on every queue in RUN, STOPPING or ERROR, RELEASE on every one that is HALTED, once each. Then BEGIN, DEFAULTS and COMMIT of the bank, then RESET_DONE := 1 once and trace record 6. HOST_STATE 0, every queue DISABLED, ERR_STICKY 0 |
+
+A queue with nothing in flight is HALTED at the access of STOP or ABORT. Two events at one
+time follow BEH-01: a change by the host, the end of an operation, the timer, the access of
+the firmware, the arrival of a frame. So a frame that arrives at the time of a command comes
+behind it, and a classification that began earlier and ends at that time comes before it.
+
+A 60-byte frame of a TX queue in RUN: `fetch` at 0, left at 1,048, used index at 2,048.
+
+### Limits of the stimuli of part 2
+
+| Stimulus | Limit | From | Used here |
+| --- | --- | --- | --- |
+| `set_host_enable` | At any time, also between two accesses of a pass. A queue that is on while DRIVER_OK is set has its rings | VHU-03, VHU-06 | Off, on, off and on at one time, a change every 5 ms |
+| `set_ring` | As in part 1. HALTED is allowed too: `next_fetch` may show the new base or the old index, and RESUME ignores the new base | [Queue states](../spec/device-interface.md#queue-states) | Queues in DISABLED only |
+| `request_reset` | At any time, also between two accesses. Not again before RESET_DONE | HIF-01 | One, and a second one after the first |
+| `set_driver_ok` | Behind RESET_DONE the driver may connect again with new rings | HIF-03 | The same buffers with a new pattern |
+| DMA latency | 1 to 200 µs, or stuck | [Parameters](../spec/behavior.md#parameters) | 1,000, 200,000 and stuck |
+| `finish_dma` | An operation that has started and not ended, also behind FORCE. Never one that has not started | `interface/testbench.hpp` | 100 before a command, at its time and behind it |
+| `hold_old_generation` | On only between passes, off at any time | QUE-08 | A command that waits in step 4 |
+| `lose_next` | Any event. A lost TIMER ends in a CPU restart | LOP-09 | TIMER once, for the neighbor of W-CPU-12 |
+
+### Commands of a queue
+
+| Row | Stimulus | Expected | Neighbor |
+| --- | --- | --- | --- |
+| W-QUE-09, L2 | Every pair of a state and a command on queue 1. STOPPING and ABORTING have a stuck chain, ERROR has 256 in slot 0. The pending bit is cleared before the command | Changed, with the pending bit set and ERR_STICKY 0: DISABLED and START: RUN. RUN, ERROR and STOP: HALTED. RUN, ERROR and ABORT: HALTED. STOPPING and ABORT: ABORTING. HALTED and RESUME: RUN. HALTED and RELEASE: DISABLED. ABORTING and FORCE: HALTED. The other 27: the state and the pending bit stay, ERR_STICKY 1, one `refused` | START and RESUME with host-enable 0, or with DRIVER_OK 0: refused |
+| W-QUE-14, L2 | Queue 1, rate 0, three chains Z(1,518, `i`) before START. At 100,000 Q_THROTTLED is read, cleared and read, then STOP | Two `fetch` at 0. Q_INFLIGHT 0, Q_AGE_US 0. Q_THROTTLED 1, and 1 again behind the clear, also in HALTED. HALTED at STOP. `next_fetch` 2, used index 2. Counters 11: 2, 15: 0 | Rate 9,765: `fetch` at 0, 0 and 1,243,626, left at 2,215, 3,430 and 1,245,841 |
+| W-RNG-31, L2 | Queue 1, rate 9,765, burst 3,036, four chains Z(1,518, `i`). STOP at 5,000. RESUME. 5,000 later a fifth chain and a doorbell | HALTED with Q_THROTTLED 1, `next_fetch` 2. From RESUME: `fetch` of 2 and 3 at 0, Q_THROTTLED 0 until the fifth waits, its `fetch` at 1,243,626. Left at 2,215, 3,430 and 1,245,841. Q_BYTES 7,590 | RELEASE, the rings with base 2, START: the same |
+| W-RNG-33, L2 | Queue 1, rate 10,000,000, chains with heads 1, 2 and 3, Z(100, `i`). Data, element and index of the first 200,000. STOP behind the `fetch` | Frames left at 200,080, 200,160 and 200,240. Used index 1, 2 and 3 at 400,080. Elements 1, 2, 3 in this order. HALTED then, one `notify`. `next_fetch` 3 | 1,000 for all: left at 1,080, 1,160, 1,240, used index at 2,080, 2,160, 2,240, one `notify` at 2,240 |
+| W-RST-03, L2 | Queue 1 HALTED, reset requested, RESET_DONE := 1. Then without a reset | HOST_STATE stays 1 (without a reset 2), ERR_STICKY 4. After RELEASE the same write is accepted: HOST_STATE 0, ERR_STICKY 0 | Every queue DISABLED: accepted. The same write again: refused |
+
+### STOP, deadlines and recovery
+
+| Row | Stimulus | Expected | Neighbor |
+| --- | --- | --- | --- |
+| W-QUE-02 | Queue 1, Z(60, 0), index stuck. The host disables the queue. The index ends at `D(STOPPING)` + 19,899 µs. Unit: the time comparison with elapsed 19,999, 20,000 and 20,001 from 0, 5,000,000, `0xFFFFD8F0`, `0xFFFFB1E0` and `0xFFFFFFFF` | STOP and nothing else. HALTED at the end, used index 1, one `notify`, counter 15: 0. Unit: no, yes, yes | Ends at 20,000 µs: HALTED with ABORT or without. Used index + counter 15 = 1, used index = counter 12 |
+| W-QUE-05 | Queue 1, Z(60, 0), data stuck, disabled 1,000 later | STOP, ABORT and FORCE, once each. ABORT and FORCE at their deadlines: not before 20 and 40 ms, HALTED before 60 ms. Counter 15: 1, used index 0 | Data 200,000: STOP only, used index 1 |
+| W-QUE-06 | Queue 1, Z(60, 0), data 200,000, disabled at 50,000. At 100,000 enabled, Z(60, 1) and a doorbell | STOP, then RESUME once, not before 201,048. The second `fetch` at RESUME. Used index 2, counter 12: 2, RUN | Not enabled: STOP only, HALTED, used index 1 |
+| W-QUE-16 | Host-enable of queue 1 off and on `[clear of the pending bit → read]` | QUEUE_PENDING 2 again. Two passes serve the queue. No command | Off only: STOP, HALTED |
+| W-QUE-20 | Queue 0, first data stuck, Z(60, 0). 1 ms later `02 00 05 00`, whose first status write is stuck too | Queue 0: STOP, ABORT, FORCE, RESUME. Queue 8 the same. CC_DONE 1, then 2. `fetch` of head 0 twice, TBL_GEN 2. One status write before 216 ms, one used element (0, 1), used index 1, one `notify` | Status 1,000: before 121 ms, no command to queue 8, TBL_GEN 1 |
+| W-QUE-22 | Queue 1, Z(60, 0), data stuck, with a doorbell 20,001 µs before the sweep reads Q_AGE_US | The sweep reads 20,001 and writes STOP in its pass. The data ends: used index 1, RESUME once | 1 ns later: it reads 20,000, and no command follows |
+| W-LOP-10 | TIME_US `0xFFFFD8F0` at power-on. Queue 1, Z(60, 0), data stuck, disabled at 5 ms, so 5 ms before the wrap. The data ends 35 ms later | STOP. ABORT at the deadline, which lies behind the wrap. Sweeps 9,900 to 10,100 µs apart. HALTED at the end of the data | TIME_US 0: the same |
+| W-LOP-12 | Start S3 and nothing else for 100 s | 10,000 sweeps, no lost event, EVT_HEAD 0, BOOT_COUNT 1, no command, nine queues in RUN | An RSS command 3 µs before a sweep is due: the sweep is more than 5 µs late, and nothing else |
+| W-CPU-12 | 20,000 requests of `mt19937_64` with seed 17, 30% of them illegal, 0 to 5 µs apart. Illegal are the seven ring errors on the TX and control queues, 256 in the slot of queue 0, and a VLAN above 4,094. Behind an ERROR the host disables the queue, repairs the ring and enables it | Q_ERR takes the values 1 to 7. BOOT_COUNT 1, FW_STATE 1 | `lose_next(TIMER)`, no request: one restart within 130 ms, cause 1 |
+| W-SET-10 | Queue 0, frame of 64 bytes, one run for each fault, and for pairs of faults | LENGTH 2 (13 bytes), LINK 3, MODE 4 (other address), VLAN 5, QUEUE 6 (HALTED or reset requested), NO_BUFFER 7 (empty ring). For a pair the lower number. Counter 0: 1, and one of 1 to 10: 1. No `fetch` | No fault: counter 1, `frame_end` 0 |
+
+W-QUE-22 finds the time of the read in a first run, because the specification leaves the place
+of a read in its pass open. The doorbell of the second run is counted back from it.
+
+W-QUE-20 needs both stuck operations, so its limit is the sum of two recoveries and the way of
+a command, from CCX-05.
+
+### Races of a queue
+
+| Row | Stimulus | Expected | Neighbor |
+| --- | --- | --- | --- |
+| W-RAC-03, R3 | Queue 1, Z(60, 0), data 200,000, disabled at 50,000. (a) Chains 1 and 2 with doorbells at 100,000 and 110,000, enabled at 300,000. (b) Chain 1 and a doorbell at `C(STOP)` − 100, and as a host write at `C(STOP)`. (c) The same behind STOP. (d) Three chains Z(1,518, `i`) | (a) No look at the ring before RESUME. Used index 1 and HALTED at 201,048, one `notify`. At RESUME `fetch` of 1 and 2, which leave 1,048 and 1,096 later. (b) `fetch` at the doorbell, used index 2 at 201,096, one `notify` for both, TX_DISCARD 0. (c) As (a). (d) Two `fetch`, `next_fetch` 2, the third at RESUME | Chains 1 and 2 behind RESUME: `fetch` at their doorbells |
+| W-RAC-13, R13 | Queue 1 with one waiting chain. The host disables it `[read of Q_HOST → START]`, and at the time of START. The same with RESUME. (e) A bad head and a doorbell `[read of RUN → STOP]` | Refused, 13. No look at the ring. No command until the next enable, then START or RESUME once. (e) ERROR with Q_ERR 2, STOP is legal, HALTED at it | Disabled behind the command: RUN, one `fetch` at the command, STOP, used index 1, one `notify` |
+| W-RAC-18, R14 | Queue 0, Z(64, 0), index stuck, disabled. The index ends 5,000,000 later at `E`. Enabled at `E` − 1,000, at `E`, at `E` + 1,000 | STOP and RESUME, once each. Used index 1 at `E`, one `notify`, DISCARD 0. Then Z(64, 1): used index 2 | Not enabled: HALTED, no RESUME |
+| W-RAC-19, R15, L2 | Queue 0, 200,000 for each operation, a frame of 64 bytes, STOP at `C`. The classification ends at `C` − 100, `C`, `C` + 100. Or the frame arrives at `C` with classification 0. Then the same with RESET_REQ at `C` and ABORT 1,000 later | STOP, end `e` ≤ `C`: `fetch` at `e`, used index 1 and `notify` at `e` + 400,000, counter 1. Else counter 6, `frame_end` `0x106`, no `fetch`, HALTED at `C`. RESET_REQ, `e` = `C` − 100: bytes visible, `discard` at `e` + 200,000, counter 9, `0x109`. Else counter 6, also at `C` | No command, a second frame at `C` + 100: both delivered |
+| RESUME, R16 | W-RAC-20 with RESUME in place of START. Queue 1 HALTED, one chain, doorbell 100 before RESUME, at its time, 100 behind it. Then chain and doorbell together 100 behind it | One `fetch`, at RESUME. Then: at the doorbell | No doorbell: one `fetch` at RESUME |
+
+### What stays free in part 2
+
+- in which place of a pass the firmware reads the time, before the state of the queue or behind it
+- one more call of the reconciler in a TIMER pass that comes from an older deadline of the queue
+- one more QUEUE pass behind each command, because every new state sets the pending bit
+- the `level` entry for a HALTED at the access of STOP or ABORT, in front of the write or behind it
+- when a fenced element or index ends whose queue waits for an earlier chain: not before its own latency
+- ABORT or no ABORT, and FORCE or no FORCE, for an operation that ends at the deadline
+- the order of the queues, and which of several waiting commands a pass writes first
+- more than one `available_index` at one look at the ring
+
+### Defects of part 2
+
+| ID | Test and trigger | Check, rule and entry | Neighbor |
+| --- | --- | --- | --- |
+| F-12 | W-LOP-10 | CHK-QUEUE, QRC-01: ABORT at the wrap | TIME_US 0 |
+| F-14 | W-QUE-02 | CHK-QUEUE, QRC-01: ABORT after 10 ms | W-QUE-16, nothing in flight |
+| F-18, F-88 | W-QUE-01 | CHK-RATE, QRC-04: START without the write before it | W-CTL-01, no queue is started |
+| F-94 | W-QUE-06 | CHK-QUEUE, QRC-01: no RESUME in a call that reads HALTED and the enable | W-RAC-18, enabled in HALTED |
+| F-107 | W-QUE-20 | CHK-ACK, CCX-03: the number of the first run | Queue 0 stuck only |
+| M-02 | W-QUE-02 | CHK-NOTIFY, COA-05: HALTED with a returned chain and no `notify` | W-QUE-05, nothing returned |
+| M-10 | W-RAC-03 | CHK-CHAIN, DEV-11: RESUME without a look at the ring | W-QUE-02, no RESUME |
+| M-30 | W-RST-03 | CHK-REG, DEV-04: HOST_STATE behind RESET_DONE | All DISABLED |
+| M-37 | W-QUE-16 | CHK-REG, DEV-04: pending bit 0 after a change of the enable | W-CTL-01, no change of an enable |
+| M-38 | W-QUE-09 | CHK-REG, DEV-04: Q_STATE behind STOP in HALTED | STOP in RUN |
+| M-48 | W-QUE-20 | CHK-COUNT, queue registers: Q_AGE_US of a command that waits | W-QUE-02, no command |
+| M-61 | W-RNG-31 | CHK-COUNT, DEV-08: Q_THROTTLED behind RESUME | START after RELEASE |
+| M-65 | W-RNG-33 | CHK-RING, DEV-07: element of the second chain first | 1,000 for all |
+| R-04 | A run whose last used element is missing | CHK-DRAIN, SYS-06: a fetched chain that never came back | Complete record |
+
+### Limits of the rows of part 2
+
+| Not shown | Where |
+| --- | --- |
+| A reset with queues that were started, and its races | They follow with their own values |
+| Recovery of RX and TX chains and a link change during a reset: W-QUE-03, 04, 07, 12, 13 and 21, W-RST-07, ABORT and FORCE in W-RAC-13, ABORT without a reset in W-RAC-19, F-13 | They follow with their own values |
+| Coalescing across STOP and ABORT, W-RAC-05 and W-RAC-16 | Part 3 |
+| CPU restart in any state of a queue | Stage 4 |
+| The order of memory accesses between two processors | [Review of the order functions](ring-order-review.md) |

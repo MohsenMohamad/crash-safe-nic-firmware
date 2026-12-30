@@ -92,6 +92,8 @@ class Bench final : public Hooks, public nic::Observer, public nic::Scheduler {
     /// All entries, from a call to `keep_entries` on.
     [[nodiscard]] const std::vector<nic::Observation>& entries() const { return entries_; }
     void keep_entries() { keep_entries_ = true; }
+    /// For a long run: no entry and no pass from here on, only what the checks need.
+    void keep_counters_only();
     /// The number of commands that have entered the slot.
     [[nodiscard]] std::size_t commands() const { return commands_; }
     /// The values written to CC_DONE, and the times of the COMMITs.

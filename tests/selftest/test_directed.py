@@ -254,11 +254,13 @@ def test_the_sources_name_every_row():
         assert row.startswith("GATE") or re.search(rf"\({suite}, Neighbor", text), row
 
 
-def test_the_rows_of_part_1_are_frozen():
+@pytest.mark.parametrize("part", [1, 2])
+def test_the_rows_of_a_part_are_frozen(part):
     """Each of them has its expected results in the document of the stage."""
     text = (jobs.ROOT / "docs/verification/stage-3.md").read_text()
+    text = text.split("\n## Part 2")[part - 1]
     frozen = re.findall(r"^\| (W-[A-Z]{3}-\d{2})[ ,]", text, re.M)
-    assert set(directed.PARTS_OF_STAGE_3[1]) == set(frozen)
+    assert set(directed.PARTS_OF_STAGE_3[part]) == set(frozen)
     listed = tables.rows(3, "witnesses.md", core_only=False, directory=jobs.ROOT / VERIFICATION)
     closed = tables.rows(2, "witnesses.md", core_only=False, directory=jobs.ROOT / VERIFICATION)
     assert set(frozen) <= set(listed) - set(closed)

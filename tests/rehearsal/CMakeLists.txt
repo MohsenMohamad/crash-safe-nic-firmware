@@ -34,6 +34,15 @@ target_link_libraries(rehearse_rings PRIVATE
 gtest_discover_tests(rehearse_rings TEST_PREFIX rehearsal.rings.
     TEST_FILTER "-W_LOP_03.QueueAndMbox*:W_LOP_07.*:GATE_01.*")
 
+# The rows on the card whose queues stop. Most of those without rings run above only.
+add_executable(rehearse_life ../directed/stage.cpp $<TARGET_OBJECTS:rehearse_objects>)
+target_compile_definitions(rehearse_life PRIVATE BUILT_STAGE=2 BUILT_PART=2)
+target_link_libraries(rehearse_life PRIVATE
+    directed_objects directed_objects_2 directed_objects_3a directed_objects_3b rehearsal)
+set(without_rings W_CTL_* Header/* Event/* Input/* Sizes/* Profile/* W_LOP_0* GATE_01.*)
+string(JOIN ":" without_rings ${without_rings})
+gtest_discover_tests(rehearse_life TEST_PREFIX rehearsal.life. TEST_FILTER "-${without_rings}")
+
 # The defects of docs/verification/stage-2.md: the row that must find each one, and the
 # check and the rule of the first violation. The trigger must be there with the defect
 # too. F-112 needs a build with sanitizers and
@@ -124,3 +133,24 @@ finds_on(rehearse_rings defect.rings.arrivals_before_the_wake "arrivals before t
 # CHK-REG sees the wrong TBL_OLDEST at once. The row shows the damage behind it.
 set_tests_properties(defect.rings.M-07 defect.rings.M-07.neighbor PROPERTIES
     ENVIRONMENT "NICT_CHECK_OFF=CHK-REG")
+
+# The defects of docs/verification/stage-3.md, part 2. R-04 is a
+# sample of life_sample_test.cpp.
+function(finds_life defect)
+  string(REPLACE " " "_" name ${defect})
+  finds_on(rehearse_life defect.life.${name} ${defect} ${ARGN})
+endfunction()
+finds_life(F-12 W_LOP_10.Deadline "CHK-QUEUE . QRC-01" W_LOP_10.Neighbor)
+finds_life(F-14 W_QUE_02.EndsBefore "CHK-QUEUE . QRC-01" W_QUE_16.NeighborOff)
+finds_life(F-18 W_QUE_01.Three "CHK-RATE . QRC-04" W_CTL_01.Worked)
+finds_life(F-88 W_QUE_01.Three "CHK-RATE . QRC-04" W_CTL_01.Worked)
+finds_life(F-94 W_QUE_06.Enabled "CHK-QUEUE . QRC-01" W_RAC_18.EnableAfter)
+finds_life(F-107 W_QUE_20.Status "CHK-ACK . CCX-03" W_QUE_20.Neighbor)
+finds_life(M-02 W_QUE_02.EndsBefore "CHK-NOTIFY . COA-05" W_QUE_05.StuckChain)
+finds_life(M-10 W_RAC_03.StopFirst "CHK-CHAIN . DEV-11" W_QUE_02.EndsBefore)
+finds_life(M-30 W_RST_03.OneQueue "CHK-REG . DEV-04" W_RST_03.NeighborAll)
+finds_life(M-37 W_QUE_16.OffAndOn "CHK-REG . DEV-04" W_CTL_01.Worked)
+finds_life(M-38 W_QUE_09.Pair/StopInHalted "CHK-REG . DEV-04" W_QUE_09.Pair/NeighborStopInRun)
+finds_life(M-48 W_QUE_20.Status "CHK-COUNT . queue registers" W_QUE_02.EndsBefore)
+finds_life(M-61 W_RNG_31.Resume "CHK-COUNT . DEV-08" W_RNG_31.NeighborStart)
+finds_life(M-65 W_RNG_33.FirstChain "CHK-RING . DEV-07" W_RNG_33.Neighbor)
