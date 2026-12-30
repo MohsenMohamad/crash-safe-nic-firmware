@@ -30,7 +30,7 @@ target_link_libraries(directed_objects_3a PUBLIC checks GTest::gtest)
 
 # The rows of part 2: queues that stop, reset and recover.
 add_library(directed_objects_3b OBJECT queue_command_test.cpp queue_life_test.cpp queue_load_test.cpp
-    queue_reset_test.cpp)
+    queue_reset_test.cpp recovery_test.cpp)
 target_link_libraries(directed_objects_3b PUBLIC checks GTest::gtest)
 
 option(DIRECTED_TESTS "Links the witnesses and lists them as tests" OFF)
