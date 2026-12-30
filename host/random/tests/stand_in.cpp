@@ -245,14 +245,13 @@ void Program::serve_command() {
     slot_ = get(REG_CC_STATE);
     number_ = get(REG_CC_SEQ);
     const bool full = (slot_ & 1U) != 0;
-    if (full && waits_ != Step::none && waiting_number_ == number_) {
+    const bool known = waits_ != Step::none && waiting_number_ == number_;
+    if (!full || known) {
+        // A command that waits does so until a TABLE pass, also if its slot is empty.
         return;
     }
-    // The command that has waited is gone.
+    // Another one has taken its place.
     waits_ = Step::none;
-    if (!full) {
-        return;
-    }
     execute(slot_);
 }
 
