@@ -14,6 +14,8 @@ from nict.results import InfrastructureError, Result, State
 
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 HEADING = re.compile(r"^#+\s+(.*)$")
+# The only condition of a job, for those that ci/jobs.txt marks as `code` (AUT-50).
+SHORT_RUN = "github.event_name != 'pull_request' || needs.image.outputs.passed != 'true'"
 CODE_FENCE = re.compile(r"^(```|~~~).*?^\1\s*$", re.MULTILINE | re.DOTALL)
 
 
@@ -56,7 +58,9 @@ def run_lint(_: Sequence[str]) -> list[Result]:
             Path("docs/spec/device-interface.md").read_text(encoding="utf-8"),
         ),
         "workflow jobs": lambda: workflow_problems(
-            Path(".github/workflows/ci.yml").read_text(encoding="utf-8"), tables.listed_jobs()
+            Path(".github/workflows/ci.yml").read_text(encoding="utf-8"),
+            tables.listed_jobs(),
+            tables.code_jobs(),
         ),
     }
     for name, problems_of in checks.items():
@@ -250,8 +254,11 @@ def _differences(header: str, specified: Mapping[str, int]) -> Iterator[str]:
             yield f"{name}: header {value:#x}, specification {specified[name]:#x}"
 
 
-def workflow_problems(workflow: str, jobs: Sequence[str]) -> Iterator[str]:
-    """Every listed job runs through ci/run.sh, and `gate` waits for all of them."""
+def workflow_problems(
+    workflow: str, jobs: Sequence[str], code_jobs: Sequence[str] = ()
+) -> Iterator[str]:
+    """Every listed job runs through ci/run.sh, and `gate` waits for all of them. Only the
+    condition of the short run can skip a job, and only one that needs no documents."""
     parsed = yaml.safe_load(workflow)
     defined = parsed["jobs"]
     for job in [*jobs, "gate"]:
@@ -264,7 +271,8 @@ def workflow_problems(workflow: str, jobs: Sequence[str]) -> Iterator[str]:
         steps = [defined[job], *defined[job]["steps"]]
         if any(step.get("continue-on-error") for step in steps):
             yield f"{job}: continue-on-error hides a failure"
-        if job != "gate" and "if" in defined[job]:
+        allowed = SHORT_RUN if job in code_jobs else None
+        if job != "gate" and defined[job].get("if") not in (None, allowed):
             yield f"{job}: a condition can skip it"
     gate = defined.get("gate", {})
     if missing := set(jobs) - set(gate.get("needs", [])):

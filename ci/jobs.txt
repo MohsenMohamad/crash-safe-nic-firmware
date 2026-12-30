@@ -2,22 +2,24 @@
 # them succeeded. A step adds its jobs here when it builds them. The files that
 # clang-tidy checks are shared among all jobs `tidy-<n>` of this list, and the
 # bounded checks among all jobs `cbmc-<n>`.
+# A job marked `code` reads no documents. A pull request skips it if the same code has
+# passed before (AUT-50).
 lint
 selftest
-capability
-gcc
-clang
-tidy-1
-tidy-2
-tidy-3
-tidy-4
-tidy-5
-tidy-6
-cbmc-1
-cbmc-2
-sanitize-1
-sanitize-2
+capability code
+gcc code
+clang code
+tidy-1 code
+tidy-2 code
+tidy-3 code
+tidy-4 code
+tidy-5 code
+tidy-6 code
+cbmc-1 code
+cbmc-2 code
+sanitize-1 code
+sanitize-2 code
 static
-rv32
+rv32 code
 trace
-guest-smoke
+guest-smoke code

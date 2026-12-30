@@ -12,6 +12,9 @@ cd "$(dirname "$0")/.."
 if [[ -z "${NICT_IN_CONTAINER:-}" ]]; then
     command -v docker >/dev/null || { echo "ERROR: docker is missing" >&2; exit 2; }
     image=$(ci/image.sh) || { echo "ERROR: the project image is not available" >&2; exit 2; }
+    if [[ -n "${GITHUB_ACTIONS:-}" ]] && grep -qx "${1:-} code" ci/jobs.txt; then
+        ci/code.sh strip
+    fi
     # Whatever a job stores for the next run is of use with the same image only.
     cache="build/cache/${image#nict:}"
     mkdir -p "$cache"
@@ -22,8 +25,8 @@ if [[ -z "${NICT_IN_CONTAINER:-}" ]]; then
     code=0
     docker run --rm --init --network none \
         --user "$(id -u):$(id -g)" --env HOME=/tmp --env USER=nict \
-        --env NICT_IN_CONTAINER=1 --env NICT_NEEDS --env NICT_SUMMARY=build/summary.md \
-        --env GITHUB_ACTIONS --env "NICT_CACHE=/work/$cache" \
+        --env NICT_IN_CONTAINER=1 --env NICT_NEEDS --env NICT_PASSED \
+        --env NICT_SUMMARY=build/summary.md --env GITHUB_ACTIONS --env "NICT_CACHE=/work/$cache" \
         --env "CCACHE_DIR=/work/$cache/ccache" --env CCACHE_MAXSIZE=500M \
         --volume "$PWD:/work" "$image" /work/ci/run.sh "$@" || code=$?
     # Docker reports its own failures as 125 and more.

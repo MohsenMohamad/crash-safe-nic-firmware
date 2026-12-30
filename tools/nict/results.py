@@ -1,7 +1,7 @@
 """Result states, and the verdict of a job (AUT-02 to AUT-04, AUT-30 to AUT-32)."""
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -110,14 +110,22 @@ def pytest_id(node_id: str) -> str:
     return f"{'.'.join([module, *classes])}::{name}{bracket}{parameters}"
 
 
-def job_verdicts(jobs: Iterable[str], needs: Mapping[str, Mapping[str, object]]) -> list[Result]:
-    """The `gate` rule (AUT-40): every listed job must have succeeded."""
+def job_verdicts(
+    jobs: Iterable[str],
+    needs: Mapping[str, Mapping[str, object]],
+    may_skip: Collection[str] = (),
+) -> list[Result]:
+    """The `gate` rule (AUT-40): every listed job must have succeeded. `may_skip` names those
+    that passed before with the same code (AUT-50)."""
     results = []
     for job in jobs:
         outcome = str(needs[job].get("result", "")) if job in needs else "missing"
         match outcome:
             case "success":
                 results.append(Result(test=job, state=State.PASS))
+            case "skipped" if job in may_skip:
+                note = f"{job}: skipped, the same code has passed before"
+                results.append(Result(test=job, state=State.PASS, note=note))
             case "failure":
                 results.append(Result(test=job, state=State.FAIL, reason=outcome))
             case _:

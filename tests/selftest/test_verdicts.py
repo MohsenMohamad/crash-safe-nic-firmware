@@ -166,6 +166,40 @@ def test_slf_08_gate(outcomes, code):
     assert exit_code(job_verdicts(["job0", "job1"], needs)) == code
 
 
+@pytest.mark.parametrize(
+    ("job", "outcome", "passed", "code"),
+    [
+        ("gcc", "skipped", "true", 0),
+        ("gcc", "skipped", "false", 2),
+        ("gcc", "skipped", "", 2),
+        ("gcc", "cancelled", "true", 2),
+        ("gcc", "failure", "true", 1),
+        ("gcc", "", "true", 2),
+        ("gcc", None, "true", 2),
+        ("lint", "skipped", "true", 2),
+    ],
+)
+def test_the_gate_accepts_only_the_jobs_of_a_short_run_as_skipped(
+    monkeypatch, job, outcome, passed, code
+):
+    """AUT-50. The other jobs succeed."""
+    needs = {name: {"result": "success"} for name in tables.listed_jobs()}
+    del needs[job]
+    if outcome is not None:
+        needs[job] = {"result": outcome}
+    monkeypatch.setenv("NICT_NEEDS", json.dumps(needs))
+    monkeypatch.setenv("NICT_PASSED", passed)
+    assert exit_code(jobs.run_gate([])) == code
+
+
+def test_a_failed_job_hides_behind_no_mark(monkeypatch):
+    needs = {name: {"result": "skipped"} for name in tables.listed_jobs()}
+    monkeypatch.setenv("NICT_NEEDS", json.dumps(needs))
+    monkeypatch.setenv("NICT_PASSED", "true")
+    bad = [result.test for result in jobs.run_gate([]) if result.state is not State.PASS]
+    assert bad == ["lint", "selftest", "static", "trace"]
+
+
 def test_gate_without_any_input_is_an_error(monkeypatch):
     monkeypatch.delenv("NICT_NEEDS", raising=False)
     assert exit_code(jobs.run_gate([])) == 2
@@ -193,12 +227,13 @@ def test_no_result_is_an_error():
 
 def test_job_list_may_not_be_empty_or_repeat(tmp_path):
     listing = tmp_path / "jobs.txt"
-    for content in ("# nothing\n", "lint\nlint\n"):
+    for content in ("# nothing\n", "lint\nlint\n", "gcc\ngcc code\n", "gcc cod\n"):
         listing.write_text(content)
         with pytest.raises(InfrastructureError):
             tables.listed_jobs(listing)
-    listing.write_text("# comment\nlint\n\ngcc\n")
+    listing.write_text("# comment\nlint\n\ngcc code\n")
     assert tables.listed_jobs(listing) == ["lint", "gcc"]
+    assert tables.code_jobs(listing) == ["gcc"]
 
 
 def test_pytest_id_matches_the_report_name():
