@@ -341,6 +341,40 @@ a command, from CCX-05.
 | W-RAC-19, R15, L2 | Queue 0, 200,000 for each operation, a frame of 64 bytes, STOP at `C`. The classification ends at `C` − 100, `C`, `C` + 100. Or the frame arrives at `C` with classification 0. Then the same with RESET_REQ at `C` and ABORT 1,000 later | STOP, end `e` ≤ `C`: `fetch` at `e`, used index 1 and `notify` at `e` + 400,000, counter 1. Else counter 6, `frame_end` `0x106`, no `fetch`, HALTED at `C`. RESET_REQ, `e` = `C` − 100: bytes visible, `discard` at `e` + 200,000, counter 9, `0x109`. Else counter 6, also at `C` | No command, a second frame at `C` + 100: both delivered |
 | RESUME, R16 | W-RAC-20 with RESUME in place of START. Queue 1 HALTED, one chain, doorbell 100 before RESUME, at its time, 100 behind it. Then chain and doorbell together 100 behind it | One `fetch`, at RESUME. Then: at the doorbell | No doorbell: one `fetch` at RESUME |
 
+### Reset
+
+Every row but the L2 ones ends as Reset S3 says, with the reset values of the bank and the
+address that MAC_ADDR_SET set last. RESET_DONE comes before `t0` + 40 ms.
+
+| Row | Stimulus | Expected | Neighbor |
+| --- | --- | --- | --- |
+| W-RST-01 | Ten frames. `00 00 01`, `00 01 01`, MT(2, 3), `02 00 05 00`, VLAN 4,094, A, R, both coalescing commands with 8 and 100. Link 1,000,000. Reset. The same again | Reset values, address A. LINK_RATE 1,000,000, counters 0 and 1: 10. TBL_GEN 9, then 10. The second reset: no command to a queue, the same bank | No command before it: the same values |
+| W-RST-02 | A frame with classification 200,000. (a) `02 00 05 00` and then the reset, so that the frame holds the generation before. (b) Reset at once | (a) 9 RELEASE, TBL_CTL 1, 2, then no BEGIN before 200,000, then 1, 3, 2. (b) TBL_CTL 1, 3, 2 before it, RESET_DONE not before 200,000. Both: done within 100,000 of the end, `frame_end` `0x106` | No frame: done within 100,000 of `t0` |
+| W-RST-06 | Nine queues, data stuck in each, reset | 9 ABORT, 9 FORCE, 9 RELEASE, no STOP. Each FORCE and its RELEASE in one pass. Counters 9: 4, 15: 4 | One stuck chain, also with a change of the enable of queue 3 every 5 ms: one FORCE at its deadline |
+| W-RST-08 | A, reset, the driver connects again. F1 to A, then F1 to D | The driver reads A in the configuration space, before and after. F1 to A in virtqueue 0, F1 to D dropped | Power-on: `02 4e 49 43 00 01`. |
+| W-RST-09 | RESET_REQ `[COMMIT → CC_DONE]` of `02 00 05 00`, and of A | CC_DONE 1 before the ABORT of queue 8, status `00`, ERR_STICKY 0. No byte for the driver behind RESET_DONE. After A the address is A | Held in step 4 at the reset: no CC_DONE, status `ff`, old address |
+| W-RST-11 | W-RST-06 with every event raised again behind each clear, and a frame with classification 200,000 right before DEFAULTS | 9 FORCE. RESET_DONE not before the frame has ended, and before 40 ms | No event raised again and no frame |
+
+### Races with a reset
+
+| Row | Stimulus | Expected | Neighbor |
+| --- | --- | --- | --- |
+| W-RAC-01, R1 | PAIRS 4. Data 200,000. F1 (queue 0), F2 (queue 4), Z(60, 0) in 1 and 3, `02 00 05 00`. Reset at 50,000 | HOST pass: 9 ABORT, no RELEASE. Next QUEUE pass: RELEASE of 2, 5, 6 and 7. At 200,000: bytes of both frames visible, five `discard`, the pass reads QUEUE_PENDING `0x11B`, RELEASE of the others, bank, RESET_DONE. TBL_GEN 2. Nothing for the driver after `t0`. Used index 0, 0, 0, 0 and 1. Counters 9: 2, 11: 2, 15: 2, 1 and 12: 0. `frame_end` `0x109` | Nothing in flight: the same commands, RELEASE of all in the next QUEUE pass |
+| | F1 at `t0`, at `t0` + 100,000 and behind RESET_DONE | `0x106`, counter 6, no `fetch` | |
+| | A new TX chain and a doorbell, or a bad head and a doorbell `[RESET_REQ → ABORT]` | No `available_index`, no `fetch`, Q_ERR 0, never ERROR | |
+| | One chain in queue 0, 1 or 8. Its index ends between two accesses of the HOST pass | Up to the time of ABORT: used index + 1, `available_flags` and `notify`, returned. Behind it: `dma_end` with NO_EFFECT, `discard`, HALTED then, counter 9 or 15 | |
+| | L2: two chains Z(1,518, `i`) at 10,000,000, ABORT at 1,500. In another run FORCE 100 behind it | The second is discarded at ABORT. The first leaves at 2,215 and is discarded then, HALTED then. With FORCE: HALTED at FORCE, and it still leaves at 2,215. Counters 11: 2, 12: 0, 15: 2, used index 0 | STOP: both leave, at 2,215 and 3,430 |
+| W-RAC-02, R2 | Queue 1, Z(60, 0), data stuck, reset. The data ends (a) never, (b) behind FORCE or behind RESET_DONE, (c) `[read of ABORTING → FORCE]` | FORCE at the deadline. The same pass: RELEASE, bank, RESET_DONE. (b) `dma_end` with NO_EFFECT and nothing else. (c) FORCE refused, 13, and the same pass goes on in the same way. Counters 11: 1, 12: 0, 15: 1, one `discard`, used index 0 | Ends at `D(ABORTING)` + 19,800 µs: no FORCE, RESET_DONE in the pass at this time |
+| W-RAC-04, R4 | Queues 0 and 1, data stuck, reset with FORCE. The driver connects again with the same buffers, which hold `ee`. New chains with data 200,000. The old data ends 5,000 behind START, or before START | `dma_end` with NO_EFFECT, no `guest_write`. The buffer holds `ee` until the new frame. Q_INFLIGHT 1, used index 0, then 1. Counters 9: 1, 15: 1 | Ends 5,000 before FORCE: the old bytes are written, `discard`, no FORCE for this queue |
+| W-RAC-06, R6 | `02 00 05 00` that waits for a frame of the old settings, reset. (a) Behind COMMIT, (b) before BEGIN | CC_STATE 0 at the ABORT of queue 8, `discard` at it. No CC_DONE, no status byte, used index 0, VLAN filter empty. (a) TBL_GEN 2. (b) No BEGIN before the frame has ended, TBL_GEN 1 | Used index before the reset: status `00`, one `notify`. CC_DONE before ABORT: accepted |
+| W-RAC-10, R10 | PAIRS 4. Queue 2 ABORTING, 0 STOPPING, 1 HALTED, 3 ERROR, 4 DISABLED, 5 to 8 RUN. Reset 10 ms after `D(ABORTING, 2)` | HOST pass: ABORT on 0, 3, 5, 6, 7, 8, RELEASE on 1, nothing for 2 and 4. FORCE of 2 at its own deadline, of 0 at its new one, each with RELEASE. 6 ABORT, 8 RELEASE, 2 FORCE. DISCARD 2. Q_ERR of 3 stays 2. If the chain of queue 0 ends at ABORT: refused, 13. If it ends before the reset: delivered, no ABORT | No reset: ABORT of 0 and FORCE of 2 at their deadlines, nothing else |
+| W-RAC-11, R11 | Queue 1 with one waiting chain. Reset `[read of HOST_STATE → START]`. The same with RESUME | Refused, 11. No look at the ring, no second try. START: 8 ABORT, 8 RELEASE. RESUME: 8 ABORT, 9 RELEASE | Reset behind the command: `fetch` at it, 9 ABORT, 9 RELEASE. Empty ring: no `fetch`, also at a later doorbell |
+| W-RAC-14 | `02 00 05 00` in the slot at `T`, CTRL raised again behind each clear. (a) Reset at `T`, HOST first. (b) Reset `[EV_PENDING → clear of CTRL]` | (a) No CC_DONE, TBL_GEN + 1. (b) CC_DONE 1 is accepted, TBL_GEN + 2. Both: the bank is committed behind the last RELEASE and before RESET_DONE | Command over before the reset: the same bank |
+| W-RAC-21, R6 | `02 00 05 00`, (a) status 200,000, reset 50,000 behind CC_DONE. (b) Status stuck, no reset, ends 5 ms after ABORTING is read. (c) ABORT with the command in the slot, then on, off and on before RESUME | (a) `00` is written, `discard` and HALTED then. No used element, never fetched again. (b) STOP by the sweep, ABORT, RESUME. The same head again at RESUME, CC_DONE 1 and 2, TBL_GEN + 2, two status writes, one used element. (c) No RELEASE, no START, one RESUME, one status byte | ABORT behind the used index: returned, not fetched again |
+
+In W-RAC-10 the count of ABORT and RELEASE starts at the reset. In W-RAC-02 the second pass that
+a refused command causes is no fault: it writes the trace record and serves an early sweep.
+
 ### What stays free in part 2
 
 - in which place of a pass the firmware reads the time, before the state of the queue or behind it
@@ -356,26 +390,43 @@ a command, from CCX-05.
 
 | ID | Test and trigger | Check, rule and entry | Neighbor |
 | --- | --- | --- | --- |
+| F-09 | W-RAC-06, a command that waits | CHK-ACK, CCX-03: CC_DONE for an empty slot | Command over before the reset |
 | F-12 | W-LOP-10 | CHK-QUEUE, QRC-01: ABORT at the wrap | TIME_US 0 |
 | F-14 | W-QUE-02 | CHK-QUEUE, QRC-01: ABORT after 10 ms | W-QUE-16, nothing in flight |
+| F-15 | W-RST-02 (b) | CHK-BANK, HRS-01: RESET_DONE while a frame holds the old settings | No frame |
+| F-16 | W-RAC-14 (a) | CHK-BANK, HRS-01: DEFAULTS with a queue that is not DISABLED | W-RAC-10 without a reset |
+| F-17 | W-RST-01 | CHK-BANK, RST-03: one coalescing word | Bank unchanged |
 | F-18, F-88 | W-QUE-01 | CHK-RATE, QRC-04: START without the write before it | W-CTL-01, no queue is started |
+| F-55 | W-RST-06, a change every 5 ms | CHK-TIME, LOP-05: no FORCE 100 µs after the deadline | One stuck queue |
+| F-92 | W-RAC-10 | CHK-QUEUE, QRC-01: no ABORT in a call that reads STOPPING and RESET_REQ | No reset |
 | F-94 | W-QUE-06 | CHK-QUEUE, QRC-01: no RESUME in a call that reads HALTED and the enable | W-RAC-18, enabled in HALTED |
 | F-107 | W-QUE-20 | CHK-ACK, CCX-03: the number of the first run | Queue 0 stuck only |
 | M-02 | W-QUE-02 | CHK-NOTIFY, COA-05: HALTED with a returned chain and no `notify` | W-QUE-05, nothing returned |
+| M-03 | W-RAC-04 | CHK-DMA, RNG-05: `guest_write` without a chain | Ends before FORCE |
+| M-06 | W-RAC-11 | CHK-REG: DRIVER_OK behind the request | W-RAC-10 without a reset |
 | M-10 | W-RAC-03 | CHK-CHAIN, DEV-11: RESUME without a look at the ring | W-QUE-02, no RESUME |
+| M-11 | W-RAC-21 (b). CHK-RING masked | CHK-CHAIN, DEV-11: the command is not fetched again | W-QUE-20, no ABORT of queue 8 |
 | M-30 | W-RST-03 | CHK-REG, DEV-04: HOST_STATE behind RESET_DONE | All DISABLED |
+| M-31 | W-RAC-01, a new chain. CHK-RING masked | CHK-CHAIN, QUE-06: `fetch` behind the request | No new chain |
 | M-37 | W-QUE-16 | CHK-REG, DEV-04: pending bit 0 after a change of the enable | W-CTL-01, no change of an enable |
 | M-38 | W-QUE-09 | CHK-REG, DEV-04: Q_STATE behind STOP in HALTED | STOP in RUN |
+| M-39 | W-RAC-01 | CHK-REG: TBL_OLDEST behind the `discard` | W-RAC-02, a TX chain |
 | M-48 | W-QUE-20 | CHK-COUNT, queue registers: Q_AGE_US of a command that waits | W-QUE-02, no command |
+| M-55 | W-RST-08 | CHK-NOTIFY, HIF-04: `config_notify` while DRIVER_OK is clear | W-RST-03, no change of the status |
 | M-61 | W-RNG-31 | CHK-COUNT, DEV-08: Q_THROTTLED behind RESUME | START after RELEASE |
+| M-63 | W-RAC-01, a frame at `t0` + 100,000 | CHK-COUNT, BEH-03: counter 7 in place of 6 | No frame behind `t0` |
 | M-65 | W-RNG-33 | CHK-RING, DEV-07: element of the second chain first | 1,000 for all |
 | R-04 | A run whose last used element is missing | CHK-DRAIN, SYS-06: a fetched chain that never came back | Complete record |
+| R-06 | W-QUE-05, a clock that stands still in STOPPING | CHK-HARNESS: fewer than two judged deadlines | Nothing in flight |
+
+M-11 and M-31 need the mask, because CHK-RING rejects the missing or the forbidden look at the
+ring before the chain is judged. M-39 shows itself in a register first. A changed record shows
+that CHK-CHAIN, QUE-08, sees a generation without an owner as well.
 
 ### Limits of the rows of part 2
 
 | Not shown | Where |
 | --- | --- |
-| A reset with queues that were started, and its races | They follow with their own values |
 | Recovery of RX and TX chains and a link change during a reset: W-QUE-03, 04, 07, 12, 13 and 21, W-RST-07, ABORT and FORCE in W-RAC-13, ABORT without a reset in W-RAC-19, F-13 | They follow with their own values |
 | Coalescing across STOP and ABORT, W-RAC-05 and W-RAC-16 | Part 3 |
 | CPU restart in any state of a queue | Stage 4 |

@@ -61,8 +61,8 @@ decide.
 | F-12 | C | 3 | QRC-01, DEV-01 | Deadline test `TIME_US >= deadline` without sign rule | W-LOP-10 | CHK-QUEUE: ABORT too early | L1, L3 | Same stop at TIME_US 1,000,000 | CHK-CHAIN |
 | F-13 | C | 3 | QRC-01, QRC-03 | STOPPING with wanted RUN has no deadline | W-QUE-07 | CHK-TIME | L3, L5 | W-QUE-06 | CHK-DRAIN at the end of the run |
 | F-14 | E | 3 | QRC-01 | ABORT after 10 ms | W-QUE-02, released at 19,899 | CHK-QUEUE: ABORT at 10 ms | L3, L4 | Released at 5,000 | CHK-CHAIN |
-| F-15 | E | 3 | HRS-01 | RESET_DONE without the TBL_OLDEST condition | W-RST-02 | CHK-REG | L3 | W-RST-01 | CHK-DMA |
-| F-16 | C | 3 | RST-03, HRS-01 | DEFAULTS committed before the control queue is aborted | W-RAC-14 | CHK-BANK at RESET_DONE | L3, L5 | Reset with an empty slot | CHK-ACK |
+| F-15 | E | 3 | HRS-01 | RESET_DONE without the TBL_OLDEST condition | W-RST-02 | CHK-BANK: RESET_DONE | L3 | W-RST-01 | CHK-DMA |
+| F-16 | C | 3 | RST-03, HRS-01 | DEFAULTS committed before the control queue is aborted | W-RAC-14 | CHK-BANK at DEFAULTS | L3, L5 | Reset with an empty slot | CHK-ACK |
 | F-17 | C | 3 | RST-03 | Reset clears each field itself and forgets coalescing of virtqueue 7 | W-RST-01 | CHK-BANK: one field | L3, L4 | Coalescing of virtqueue 7 already 0, 0 | CHK-NOTIFY |
 | F-18 | E | 3 | QRC-04 | START before Q_RATE is written | W-QUE-01 | CHK-RATE | L3 | RX queue start | CHK-ALLOC |
 | F-19 | C | 6 | QOS-14 | Rates written in index order | W-QOS-17 | CHK-RATE at the first write | L3, L4 | Reverse change of W-QOS-17 | CHK-PERF |
@@ -140,7 +140,7 @@ decide.
 | F-91 | E | 6 | QOS-13, LNK-02 | LINK_RATE is read again before step 4 | W-QOS-24, drop between the reads | CHK-ALLOC | L3 | Constant rate | CHK-RATE |
 | F-92 | C | 3 | QRC-01, R10 | In a reset a STOPPING queue waits for its 20 ms deadline | W-RAC-10 | CHK-QUEUE: no ABORT | L3, L5 | Reset with all queues in RUN | CHK-TIME |
 | F-93 | C | 3 | CCX-06 | Step 5 is skipped for commands that do not reduce the pair count | W-SET-20, VLAN_ADD | CHK-ACK: TBL_OLDEST differs at CC_DONE | L3, L4 | VQ_PAIRS_SET 1 | CHK-CLASS stays silent for most frames |
-| F-94 | C | 3 | QRC-01, SYS-02 | An enable that arrives in STOPPING is ignored, and HALTED does not look at the wanted state again | W-QUE-06 | CHK-REACH | L5, L4 | Enable that arrives in HALTED | CHK-DRAIN |
+| F-94 | C | 3 | QRC-01, SYS-02 | An enable that arrives in STOPPING is ignored, and HALTED does not look at the wanted state again | W-QUE-06 | CHK-QUEUE: no RESUME | L3, L4, L5 | Enable that arrives in HALTED | CHK-DRAIN |
 | F-95 | E | 2 | CTL-13, HIF-02 | A MAC_TABLE_SET longer than the window returns OK without CTRL_RX | W-CTL-31 neighbor | CHK-ACK | L3, L6 | CTRL_RX negotiated | CHK-BANK |
 | F-96 | E | 2 | CTL-13 | The same command keeps the two lists | W-CTL-31 | CHK-BANK: counts 2 and 2 | L3 | Both lists empty | CHK-CLASS stays silent, because overflow accepts all |
 | F-97 | E | 4 | HLT-04 | A difference of exactly 10 counts as within the window | W-HLT-03 neighbor | CHK-EVENT: FW_STATE 2 | L3 | Difference 9 | None |
@@ -175,7 +175,7 @@ decide.
 | ID | Set | Stage | Rules | Change | Trigger | Detector | Level | Neighbor, defect active | Wrong alarm |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | M-01 | E | 3 | COA-02 | Timer is not cancelled when the count is reached | W-COA-01, fourth chain at 30 | CHK-NOTIFY: extra at 100 | L2, L4 | Timer case without a fourth chain | None |
-| M-02 | E | 3 | COA-05 | HALTED drops the waiting notification after STOPPING | W-COA-08 | CHK-NOTIFY: missing | L2, L4, L5 | Nothing waiting | CHK-DRAIN |
+| M-02 | E | 3 | COA-05 | HALTED drops the waiting notification after STOPPING | W-QUE-02, W-COA-08 | CHK-NOTIFY: missing | L2, L4, L5 | Nothing waiting | CHK-DRAIN |
 | M-03 | C | 3 | QUE-04, SYS-05, R4 | FORCE does not fence late DMA | W-RAC-04 | CHK-DMA | L2, L4, L5 | DMA ends before FORCE | CHK-CHAIN |
 | M-04 | E | 3 | RNG-02 | Used index written before the element | W-RNG-04 | CHK-RING | L2, L4 | Both complete at one timestamp and in the right order | CHK-CHAIN |
 | M-05 | C | 3 | RNG-01, RNG-10 | Pending count without 16-bit reduction | W-RNG-01 | CHK-RING: cause 1 | L2, L4 | next_fetch 0 | CHK-QUEUE |
@@ -184,7 +184,7 @@ decide.
 | M-08 | E | 2 | RXC-01 | VLAN filter also applies in promiscuous mode | W-SET-11 | CHK-CLASS | L2, L4 | Promiscuous off | CHK-COUNT |
 | M-09 | C | 2 | RXC-02, CTL-03 | Bank is read again at delivery for the RSS table | W-SET-21 | CHK-CLASS | L2, L4, L5 | Same table in both banks | CHK-DMA |
 | M-10 | C | 3 | QUE-03, R3 | RUN without reading the available index | W-RAC-03 | CHK-CHAIN: chain never fetched | L2, L5 | Doorbell after START | CHK-DRAIN |
-| M-11 | C | 3 | QUE-07 | Aborted control chain is not fetched again | W-QUE-13 | CHK-CHAIN | L3, L5 | Control queue halted while empty | CHK-TIME |
+| M-11 | C | 3 | QUE-07 | Aborted control chain is not fetched again | W-RAC-21, W-QUE-13 | CHK-CHAIN, with CHK-RING masked | L3, L5 | Control queue halted while empty | CHK-TIME |
 | M-12 | E | 6 | QOS-20 | Q_THROTTLED does not read 1 again while a frame is still held | Frame waits longer than one period at rate `f` | CHK-REG | L2, L9 | Frame arrives after the clear | CHK-PERF |
 | M-13 | E | 3 | COA-03, TBL-02 | COMMIT does not re-evaluate waiting notifications | W-COA-04 | CHK-NOTIFY: late | L2, L4 | Nothing waiting at COMMIT | None |
 | M-14 | C | 3 | BEH-03 | BUFFER_SIZE also increments delivered | W-RNG-07 | CHK-COUNT | L2, L4 | Exact buffer size | CHK-CLASS |
@@ -204,7 +204,7 @@ decide.
 | M-28 | E | 2 | CTL-23 | Address hash used before the port hash | F4 with types `0x3F`: pair 1 instead of 2 | CHK-CLASS | L2, L4 | F2: pair 2 both ways | None |
 | M-29 | E | 3 | COA-01 | Packet value 0 means "no count limit" | W-COA-03, (0, 100) | CHK-NOTIFY | L2, L4 | (0, 0) | CHK-DRAIN |
 | M-30 | E | 3 | QUE-05, RST-01 | RESET_DONE accepted while a queue is ABORTING | W-RST-03 | CHK-REG | L2, L5 | All DISABLED | CHK-DMA |
-| M-31 | C | 3 | QUE-06, RST-02, R1 | RUN fetches while RESET_REQ is set | W-RAC-01 with a new chain `[RESET_REQ → ABORT]` | CHK-DMA | L2, L5 | No new chain in this interval | CHK-CHAIN |
+| M-31 | C | 3 | QUE-06, RST-02, R1 | RUN fetches while RESET_REQ is set | W-RAC-01 with a new chain `[RESET_REQ → ABORT]` | CHK-CHAIN, with CHK-RING masked | L2, L5 | No new chain in this interval | CHK-CHAIN |
 | M-32 | E | 5 | VHU-02 | Features answered while FW_STATE is 0 at power-on | W-VHU-02 | CHK-HOST | L3 | Later CPU restart | None |
 | M-33 | E | 5 | VHU-03 | Enable 1 without a kick descriptor enables the queue | W-VHU-03, enable first | CHK-HOST | L3 | Kick first | CHK-QUEUE |
 | M-34 | E | 5 | VHU-05 | The base of the first queue decides the reset | W-VHU-06, control queue base 39 | CHK-HOST: RESET_REQ | L3, L8 | All bases 0 | CHK-RESTART |
@@ -212,7 +212,7 @@ decide.
 | M-36 | E | 4 | DEV-06 | A CPU start does not set the queue bits | W-CPU-03 | CHK-REG | L2 | Power-on start with no enabled queue | CHK-TIME |
 | M-37 | E | 3 | QUE-01 | A host-enable change does not set the pending bit | W-QUE-16 | CHK-REG | L2, L5 | State change | CHK-EVENT: LOST_EVENT |
 | M-38 | E | 3 | QUE-02 | STOP is accepted in HALTED | W-QUE-09 | CHK-REG | L2 | STOP in RUN | CHK-QUEUE |
-| M-39 | E | 3 | QUE-08 | FORCE keeps the generation of the discarded packet | W-QUE-12 | CHK-CHAIN: generation without an owner | L2, L5 | TX chain, which holds no generation | CHK-TIME |
+| M-39 | E | 3 | QUE-08 | FORCE keeps the generation of the discarded packet | W-RAC-01, W-QUE-12 | CHK-REG: TBL_OLDEST. CHK-CHAIN with a changed record | L2, L5 | TX chain, which holds no generation | CHK-TIME |
 | M-40 | E | 2 | BEH-01 | Packet arrival is applied before the firmware pass | W-SET-02 | CHK-REG: order of same-time events | L2, L4 | Arrival one step earlier | CHK-DIFF stays silent, because the order is repeatable |
 | M-41 | E | 5 | VHU-01 | CONFIGURE_MEM_SLOTS (bit 15) is offered | W-VHU-01 | CHK-HOST | L3 | Front end that masks the bit | None |
 | M-42 | E | 3 | RNG-06 | `used.flags` is 1 while the queue is busy | W-RNG-22 | CHK-RING | L2, L4 | Idle queue | CHK-CHAIN: missing kick |
@@ -221,20 +221,20 @@ decide.
 | M-45 | E | 3 | DEV-07 | An RX queue fetches one chain in advance | W-RNG-23 | CHK-CHAIN: fetch without a frame | L2, L4 | Ring without a posted chain | CHK-EVENT: DMA_STUCK |
 | M-46 | E | 3 | DEV-08, BEH-04 | TX_LENGTH frames need tokens | W-RNG-21, 5,000 bytes | CHK-CHAIN: never returned | L2, L4 | 1,519 bytes with a full bucket | CHK-DRAIN |
 | M-47 | E | 3 | DEV-09 | The wire always prefers the lowest queue | W-RNG-25 | CHK-REG: order | L2 | One queue ready | CHK-PERF |
-| M-48 | E | 3 | CCX-05, HLT-01 | Q_AGE_US counts from the fetch of a waiting control chain | W-QUE-12 | CHK-REG: age not 0 | L2, L3 | Command that needs no wait | CHK-EVENT: DMA_STUCK for the control queue |
+| M-48 | E | 3 | CCX-05, HLT-01 | Q_AGE_US counts from the fetch of a waiting control chain | W-QUE-20, W-QUE-12 | CHK-COUNT: age not 0 | L2, L3 | Command that needs no wait | CHK-EVENT: DMA_STUCK for the control queue |
 | M-49 | C | 3 | COA-05 | ABORTING drops the waiting notification without a reset | W-RAC-16 | CHK-NOTIFY: missing | L2, L4, L5 | Same abort with RESET_REQ | CHK-DRAIN |
 | M-50 | C | 5 | VHU-04 | GET_VRING_BASE returns the kept index after a new SET_VRING_BASE | W-VHU-05: 57 instead of 0 | CHK-HOST | L3 | Pause of a running queue | CHK-RING, later, with cause 1 |
 | M-51 | E | 4 | TBL-03, CTL-03 | BEGIN is accepted while an old generation is held | W-SET-17 neighbor | CHK-REG | L2, L5 | No frame held | CHK-CLASS |
 | M-52 | E | 2 | RXC-01 | Without RSS every frame goes to pair 0 | W-CTL-27, 4 pairs | CHK-CLASS | L2, L4, L8 | 1 pair | None |
 | M-53 | C | 3 | COA-02, COA-05, R5 | Count and timer still notify in STOPPING | W-RAC-05: notification at 100 | CHK-NOTIFY: extra | L2, L4, L5 | Timer that is due after HALTED | CHK-DRAIN |
 | M-54 | C | 3 | RNG-03 | Chains of a suppressed notification stay unreported | W-COA-10: notification at 100 | CHK-NOTIFY | L2, L4 | Flag 0 | None |
-| M-55 | E | 3 | HIF-04, RST-02 | HOST_STATUS notifies while DRIVER_OK is clear | W-RST-07 | CHK-NOTIFY | L2, L4 | DRIVER_OK set | None |
+| M-55 | E | 3 | HIF-04, RST-02 | HOST_STATUS notifies while DRIVER_OK is clear | W-RST-08, W-RST-07 | CHK-NOTIFY | L2, L4 | DRIVER_OK set | None |
 | M-56 | E | 2 | RXC-01 | A frame of 14 to 17 bytes with type `0x8100` counts as tagged | W-SET-19 | CHK-CLASS | L2, L4 | 18 bytes | CHK-MEM: read behind the frame |
 | M-57 | E | 6 | MBX-01, MBX-03 | Closing the connection empties the request slot | W-MBX-18 | CHK-MBX: request lost | L3 | Close with an empty slot | CHK-EVENT: MISUSE with bit 4 |
 | M-58 | E | 3 | DEV-08 | A lower Q_BURST keeps the stored tokens | W-RNG-29 | CHK-REG: third frame too early | L2 | Depth unchanged | CHK-PERF |
 | M-59 | E | 3 | RNG-13 | The address of a zero-length descriptor is checked | W-RNG-27 | CHK-RING: ERROR without a cause | L2, L4 | Address inside a region | CHK-DRAIN |
 | M-60 | E | 3 | RNG-10, DEV-07 | An RX ring is checked at the doorbell | W-RNG-28 | CHK-RING: ERROR before the first frame | L2, L4 | TX ring with the same index | CHK-COUNT |
-| M-61 | E | 3 | DEV-08 | RESUME keeps the old tokens and Q_THROTTLED | W-RNG-31 | CHK-REG | L2 | START after power-on | CHK-ALLOC |
+| M-61 | E | 3 | DEV-08 | RESUME keeps the old tokens and Q_THROTTLED | W-RNG-31 | CHK-COUNT | L2 | START after power-on | CHK-ALLOC |
 | M-62 | E | 3 | BEH-04 | TX link state is taken when the frame reaches the limiter | W-RNG-32 | CHK-COUNT | L2, L4 | Constant link | None |
 | M-63 | E | 3 | BEH-03, QUE-06 | A frame after RESET_REQ counts as NO_BUFFER | W-RAC-01 | CHK-COUNT | L2, L4 | Queue HALTED | None |
 | M-64 | E | 5 | VHU-06 | A ring stop clears DRIVER_OK | W-VHU-13 | CHK-HOST | L3, L8 | Stop followed by a reload | CHK-QUEUE: no RESUME |
