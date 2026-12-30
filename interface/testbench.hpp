@@ -193,11 +193,13 @@ struct Access {
 /// Is asked around every firmware access, so that a test can place an event
 /// between any two. For an access at time t the order is:
 ///  1. Everything that is due up to t, by BEH-01, except frames that arrive at t.
-///  2. before(). A CPU restart here means that the access does not happen.
+///  2. before(). A CPU restart here means that the access does not happen. Otherwise
+///     everything that before() has made due at t follows, as in 1.
 ///  3. The access takes effect.
 ///  4. after(), still at time t. A CPU restart here follows the access. It is
 ///     also called for a write that restarts the CPU itself.
-///  5. Frames that arrive at t, also those sent in before() or after().
+///  5. Everything that 3 and 4 have made due at t, by BEH-01. The frames that arrive at t
+///     come last, also those sent in before() or after().
 ///  6. Time moves to t + 100 ns, also if the CPU has restarted.
 /// A test therefore writes `[x → y]` as after(x) or as before(y).
 class Scheduler {

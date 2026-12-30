@@ -118,9 +118,12 @@ events that fall due by themselves. A packet that arrives at the time of an acce
 therefore comes after that access, and packets of one time arrive in the order in
 which they were sent. An event that another one makes due at the same time comes
 next if its place in the order has passed. So a classification that takes no time
-ends before the next packet arrives. The wire chooses its next frame, and a queue looks
-for its next chain, when all completions of the same time are applied. A CPU restart may be injected at any device access, and in
-the RV32 build also between any two instructions. The test chooses its start cause. The default is 2.
+ends before the next packet arrives. If the scheduler ends a DMA operation just before an
+access, everything that this makes due at the same time comes before the access too. The
+wire chooses its next frame, and a queue looks for its next chain, when all completions of
+the same time are applied. A CPU restart may be injected at any device access, and in the
+RV32 build also between any two instructions. The test chooses its start cause. The
+default is 2.
 
 Every deadline in this specification assumes that no CPU restart happens inside
 it. After a restart the deadline starts again.
