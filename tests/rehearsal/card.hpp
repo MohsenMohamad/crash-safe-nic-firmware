@@ -122,7 +122,7 @@ class Card final : private Surroundings {
     }
     [[nodiscard]] bool link_up() const override { return link_ == 1; }
     [[nodiscard]] std::uint32_t link_rate() const override { return rate_; }
-    [[nodiscard]] bool reset_requested() const override { return host_state_ == 1; }
+    [[nodiscard]] bool reset_requested() const override { return (host_state_ & 1U) != 0; }
     void queue_changed(std::uint32_t queue, const std::vector<Level>& levels) override {
         changed(EVENT_QUEUE, levels, queue);
     }
@@ -140,6 +140,7 @@ class Card final : private Surroundings {
     /// Whether the address can be written.
     bool store(std::uint32_t address, std::uint32_t value);
     bool store_queue(std::uint32_t offset, std::uint32_t value);
+    [[nodiscard]] bool is_legal(std::uint32_t queue, std::uint32_t command) const;
     void command_queue(std::uint32_t queue, std::uint32_t value);
     bool store_settings(std::uint32_t offset, std::uint32_t value);
     void control_table(std::uint32_t value);

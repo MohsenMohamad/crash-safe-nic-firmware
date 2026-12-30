@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <ranges>
 #include <span>
 
 #include "card.hpp"
+#include "host/checks/spec.hpp"
 #include "interface/observation.hpp"
+#include "interface/registers.h"
 #include "interface/testbench.hpp"
 #include "program.hpp"
 
@@ -64,6 +67,8 @@ class WithCard : public Base {
     }
     void finish_dma(std::uint64_t chain, nic::DmaStep step) override {
         card_.engine().finish_dma(chain, step);
+        // It ends now, so before the access that follows at this time.
+        card_.settle();
     }
     void expire_coalescing(std::uint32_t /*queue*/) override {}
 
@@ -105,7 +110,9 @@ class Machine final : public WithCard<nic::Machine> {
   public:
     Machine(nic::Profile profile, const nic::PowerOn& options, nic::Observer& observer,
             nic::Scheduler& scheduler, const Habits& habits)
-        : WithCard{profile, options, observer, habits}, program_{card(), habits} {
+        : WithCard{profile, options, observer, habits},
+          program_{card(), habits},
+          stands_still_{habits.defect == "R-06"} {
         card().watch(scheduler, *this);
         card().power_on();
     }
@@ -118,6 +125,9 @@ class Machine final : public WithCard<nic::Machine> {
     }
     void run_until(std::uint64_t time_ns) override {
         while (now_ns() < time_ns) {
+            if (waits_ && stands_still_ && stops()) {
+                return;
+            }
             if (waits_ && !sleep_until(time_ns)) {
                 return;
             }
@@ -130,6 +140,14 @@ class Machine final : public WithCard<nic::Machine> {
     }
 
   private:
+    /// Whether a queue is STOPPING.
+    [[nodiscard]] bool stops() const {
+        return std::ranges::any_of(
+            std::views::iota(0U, card().numbers().queues()), [&](std::uint32_t queue) {
+                return card().peek(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_STATE) ==
+                       nic::checks::spec::kStopping;
+            });
+    }
     /// Whether an event ended the wait before this time.
     bool sleep_until(std::uint64_t time_ns) {
         if (note_restart()) {
@@ -180,6 +198,7 @@ class Machine final : public WithCard<nic::Machine> {
     }
 
     Program program_;
+    bool stands_still_;  ///< The planted defect of the bench.
     bool starting_ = true;
     bool waits_ = false;
 };

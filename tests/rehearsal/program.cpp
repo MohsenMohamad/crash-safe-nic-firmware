@@ -25,6 +25,7 @@ using nic::reference::Verdict;
 
 namespace {
 
+constexpr std::uint32_t kDeadlineUs = 20'000;
 constexpr std::uint32_t kPeriodUs = 10'000;
 constexpr std::uint32_t kSweepAgeUs = 50'000;
 constexpr std::uint32_t kLargestCopy = 312;
@@ -89,8 +90,16 @@ void Program::trace(std::uint32_t code, std::uint32_t argument, std::uint32_t qu
     card_->write(spec::kTraceCountAddress, count + 1);
 }
 
+/// For the next sweep or an earlier deadline.
 void Program::arm() {
-    write(REG_TIMER_CMP, sweep_due_);
+    std::uint32_t due = sweep_due_;
+    for (const auto& visit : visits_) {
+        const std::uint32_t end = visit ? visit->start_us + kDeadlineUs : due;
+        if (!reached(end, due) && !has("timer for sweeps only")) {
+            due = end;
+        }
+    }
+    write(REG_TIMER_CMP, due);
     write(REG_TIMER_ON, 1);
 }
 
@@ -103,7 +112,11 @@ void Program::start() {
     last_ = {};
     sweep_requested_ = false;
     execution_.reset();
+    visits_ = {};
+    recovering_ = 0;
+    leaving_ = 0;
     defaults_done_ = false;
+    reset_waits_ = false;
     pass_time_.reset();
     const std::uint32_t identity = read(REG_HW_ID);
     const std::uint32_t sizes = read(REG_HW_CAPS);
@@ -236,100 +249,216 @@ void Program::serve_host() {
     }
 }
 
-void Program::start_queue(std::uint32_t queue) {
+void Program::write_rate(std::uint32_t queue) {
     const std::uint32_t base = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE);
-    const bool transmits = queue % 2 == 1;
-    if (transmits) {
-        if (!pass_rate_) {
-            pass_rate_ = read(REG_LINK_RATE);
-        }
-        const std::uint32_t link_rate = *pass_rate_;
-        const bool burst_first = maybe();
-        if (burst_first) {
-            write(base + REG_Q_BURST, spec::kStartBurst);
-        }
-        if (has("rate above the link")) {
-            write(base + REG_Q_RATE, link_rate + 1);
-        }
-        if (!has("no rate")) {
-            write(base + REG_Q_RATE, (link_rate / 1024) + (has("wrong floor") ? 1 : 0));
-        }
-        if (!burst_first) {
-            write(base + REG_Q_BURST, spec::kStartBurst + (has("wrong burst") ? 1 : 0));
-        }
+    if (!pass_rate_) {
+        pass_rate_ = read(REG_LINK_RATE);
     }
-    const bool trace_first = maybe();
-    if (trace_first) {
-        trace(spec::kTraceQueueCommand, spec::kStartQueue, queue);
+    const std::uint32_t link_rate = *pass_rate_;
+    const bool burst_first = maybe();
+    if (burst_first) {
+        write(base + REG_Q_BURST, spec::kStartBurst);
     }
-    write(base + REG_Q_CMD, spec::kStartQueue);
-    if (!trace_first && !has("no record of a command")) {
-        trace(spec::kTraceQueueCommand, spec::kStartQueue, queue);
+    if (has("rate above the link")) {
+        write(base + REG_Q_RATE, link_rate + 1);
+    }
+    if (!has("no rate")) {
+        write(base + REG_Q_RATE, (link_rate / 1024) + (has("wrong floor") ? 1 : 0));
+    }
+    if (!burst_first && !has("F-88")) {
+        write(base + REG_Q_BURST, spec::kStartBurst + (has("wrong burst") ? 1 : 0));
     }
 }
 
-void Program::reconcile(std::uint32_t queues, std::uint32_t host_state) {
-    for (std::uint32_t queue = 0; queue < card_->numbers().queues(); ++queue) {
-        if (((queues >> queue) & 1U) == 0) {
-            continue;
-        }
-        const std::uint32_t base = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE);
-        const std::uint32_t state = read(base + REG_Q_STATE);
-        const std::uint32_t enabled = read(base + REG_Q_HOST);
-        if (has("HOST_STATE behind Q_STATE") && queue == 0) {
-            read(REG_HOST_STATE);
-        }
-        if (served_ == EVENT_QUEUE) {
-            last_.queue_state.at(queue) = state;
-            last_.queue_host.at(queue) = enabled;
-        }
-        if (has("F-64") && state == spec::kError && read(base + REG_Q_ERR) == 3) {
-            write(REG_PANIC, 1);
-        }
-        if (state == spec::kDisabled && host_state == spec::kDriverOk && !has("no START") &&
-            (enabled == 1 || has("START of a queue that is off"))) {
-            start_queue(queue);
-            if (has("second START")) {
-                start_queue(queue);
+void Program::command_queue(std::uint32_t queue, std::uint32_t command) {
+    const std::uint32_t base = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE);
+    const bool rated = queue % 2 == 1 && (command == spec::kStartQueue ||
+                                          (command == spec::kResumeQueue && !has("RESUME bare")));
+    if (rated && !has("F-18")) {
+        write_rate(queue);
+    }
+    const bool trace_first = maybe();
+    if (trace_first) {
+        trace(spec::kTraceQueueCommand, command, queue);
+    }
+    write(base + REG_Q_CMD, command);
+    if (!trace_first && !has("no record of a command")) {
+        trace(spec::kTraceQueueCommand, command, queue);
+    }
+    if (rated && has("F-18")) {
+        write_rate(queue);
+    }
+    if (command == spec::kResumeQueue && queue + 1 == card_->numbers().queues()) {
+        old_number_ = last_.command_number;
+    }
+}
+
+/// DEV-01, for the visit of this state.
+bool Program::deadline_is_over(std::uint32_t queue, std::uint32_t state) {
+    read_time();
+    const std::uint32_t now = pass_time_.value_or(0);
+    auto& visit = visits_.at(queue);
+    if (!visit || visit->state != state) {
+        visit = Visit{.state = state, .start_us = now};
+    }
+    const std::uint32_t deadline = visit->start_us + (has("F-14") ? 10'000 : kDeadlineUs);
+    return has("F-12") ? now >= deadline : reached(now, deadline);
+}
+
+std::uint32_t Program::decide(std::uint32_t queue, std::uint32_t state, bool enabled,
+                              std::uint32_t host_state) {
+    const std::uint32_t bit = 1U << queue;
+    const bool reset = (host_state & spec::kResetRequest) != 0;
+    if (state != spec::kStopping && state != spec::kAborting) {
+        visits_.at(queue).reset();
+    }
+    if (state == spec::kHalted) {
+        recovering_ &= ~bit;
+    }
+    const bool wanted = (enabled || has("START of a queue that is off")) &&
+                        host_state == spec::kDriverOk && (recovering_ & bit) == 0;
+    if (state == spec::kDisabled) {
+        return wanted && !has("no START") ? spec::kStartQueue : 0;
+    }
+    return habits_.part < 2 ? 0 : decide_running(queue, state, wanted, reset);
+}
+
+/// The rows of a queue that was started.
+std::uint32_t Program::decide_running(std::uint32_t queue, std::uint32_t state, bool wanted,
+                                      bool reset) {
+    const std::uint32_t bit = 1U << queue;
+    switch (state) {
+        case spec::kRun:
+        case spec::kError:
+            if (reset) {
+                return spec::kAbortQueue;
             }
+            leaving_ |= wanted ? 0 : bit;
+            return wanted ? 0 : spec::kStopQueue;
+        case spec::kStopping:
+            if (reset && !has("F-92")) {
+                return spec::kAbortQueue;
+            }
+            return !(wanted && has("F-13")) && deadline_is_over(queue, state) ? spec::kAbortQueue
+                                                                              : 0;
+        case spec::kAborting:
+            return deadline_is_over(queue, state) ? spec::kForceQueue : 0;
+        case spec::kHalted: {
+            const bool forgets = has("F-94") && (leaving_ & bit) != 0;
+            leaving_ &= ~bit;
+            if (reset) {
+                return spec::kReleaseQueue;
+            }
+            return wanted && !forgets ? spec::kResumeQueue : 0;
+        }
+        default:
+            return 0;
+    }
+}
+
+bool Program::call(std::uint32_t queue, std::uint32_t host_state) {
+    const std::uint32_t base = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE);
+    const std::uint32_t state = read(base + REG_Q_STATE);
+    const std::uint32_t enabled = read(base + REG_Q_HOST);
+    if (has("HOST_STATE behind Q_STATE") && queue == 0) {
+        read(REG_HOST_STATE);
+    }
+    if (served_ == EVENT_QUEUE) {
+        last_.queue_state.at(queue) = state;
+        last_.queue_host.at(queue) = enabled;
+    }
+    if (has("F-64") && state == spec::kError && read(base + REG_Q_ERR) == 3) {
+        write(REG_PANIC, 1);
+    }
+    const std::uint32_t command = decide(queue, state, enabled == 1, host_state);
+    if (command == 0) {
+        return false;
+    }
+    command_queue(queue, command);
+    if (!maybe()) {
+        visits_.at(queue).reset();
+    }
+    if (command == spec::kStartQueue && has("second START")) {
+        command_queue(queue, command);
+    }
+    return command == spec::kForceQueue && !has("one call with FORCE");
+}
+
+void Program::reconcile(std::uint32_t queues, std::uint32_t host_state) {
+    if (has("F-55") && served_ != EVENT_TIMER) {
+        read_time();
+        for (auto& visit : visits_) {
+            if (visit) {
+                visit->start_us = pass_time_.value_or(0);
+            }
+        }
+    }
+    if (has("F-16") && host_state == spec::kResetRequest && !defaults_done_) {
+        commit_defaults();
+    }
+    for (std::uint32_t queue = 0; queue < card_->numbers().queues(); ++queue) {
+        // QRC-06: once more behind FORCE.
+        while (((queues >> queue) & 1U) != 0 && call(queue, host_state)) {
         }
     }
     if (host_state == spec::kResetRequest) {
         step_reset();
     } else {
         defaults_done_ = false;
+        reset_waits_ = false;
+    }
+}
+
+void Program::commit_defaults() {
+    defaults_done_ = true;
+    if (has("no defaults")) {
+        return;
+    }
+    for (int round = 0; round < (has("defaults twice") ? 2 : 1); ++round) {
+        const std::uint32_t seventh = SET_COALESCING + (7 * SET_COALESCING_STRIDE);
+        const std::uint32_t packets = card_->active_word(seventh + SET_MAX_PACKETS);
+        write(REG_TBL_CTL, kBegin);
+        write(REG_TBL_CTL, kDefaults);
+        if (has("F-17")) {
+            card_->write(SETTINGS_BASE + seventh + SET_MAX_PACKETS, packets);
+        }
+        if (has("changed defaults")) {
+            write(std::uint32_t{SETTINGS_BASE} - REGISTER_BASE + SET_RX_MODE, 1);
+        }
+        write(REG_TBL_CTL, kCommit);
     }
 }
 
 /// Steps 2 and 3 of the host reset.
 void Program::step_reset() {
+    reset_waits_ = false;
     for (std::uint32_t queue = 0; queue < card_->numbers().queues(); ++queue) {
         if (read(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_STATE) != spec::kDisabled) {
             return;
         }
     }
-    if (read(REG_TBL_OLDEST) != read(REG_TBL_GEN)) {
+    const auto waits = [&] {
+        reset_waits_ = read(REG_TBL_OLDEST) != read(REG_TBL_GEN);
+        return reset_waits_;
+    };
+    if (waits()) {
         return;
     }
-    if (!defaults_done_ && !has("no defaults")) {
-        for (int round = 0; round < (has("defaults twice") ? 2 : 1); ++round) {
-            write(REG_TBL_CTL, kBegin);
-            write(REG_TBL_CTL, kDefaults);
-            if (has("changed defaults")) {
-                write(std::uint32_t{SETTINGS_BASE} - REGISTER_BASE + SET_RX_MODE, 1);
-            }
-            write(REG_TBL_CTL, kCommit);
-        }
-        defaults_done_ = true;
-        if (read(REG_TBL_OLDEST) != read(REG_TBL_GEN) && !has("RESET_DONE too early")) {
+    if (!defaults_done_) {
+        commit_defaults();
+        if (waits() && !has("F-15")) {
             return;
         }
+    }
+    if (has("no end of the reset")) {
+        return;
     }
     write(REG_RESET_DONE, 1);
     if (!has("no record of the reset")) {
         trace(spec::kTraceResetDone, 0);
     }
     defaults_done_ = false;
+    reset_waits_ = false;
 }
 
 void Program::serve_queues(std::uint32_t queues) {
@@ -349,9 +478,17 @@ void Program::serve_queues(std::uint32_t queues) {
 void Program::serve_timer() {
     read_time();
     const bool due = reached(pass_time_.value_or(0), sweep_due_);
+    std::uint32_t queues = 0;
+    for (std::uint32_t queue = 0; queue < card_->numbers().queues(); ++queue) {
+        const auto& visit = visits_.at(queue);
+        queues |= visit && deadline_is_over(queue, visit->state) ? 1U << queue : 0U;
+    }
     if (due || sweep_requested_) {
-        sweep();
+        queues |= sweep();
         sweep_requested_ = false;
+    }
+    if (queues != 0) {
+        reconcile(queues, read(REG_HOST_STATE));
     }
     if (due) {
         last_sweep_ = pass_time_.value_or(0);
@@ -360,17 +497,27 @@ void Program::serve_timer() {
     arm();
 }
 
-void Program::sweep() {
+/// Returns the queues that a stuck operation has put under recovery.
+std::uint32_t Program::sweep() {
+    std::uint32_t stuck = 0;
     std::uint32_t different = 0;
     std::uint32_t different_queues = 0;
     const auto compare = [&](std::uint32_t event, bool differs) {
         different |= differs ? 1U << event : 0U;
     };
     compare(EVENT_FATAL, read(REG_ERR_STICKY) != 0);
-    compare(EVENT_HOST, read(REG_HOST_STATE) != last_.host);
+    const std::uint32_t host_state = read(REG_HOST_STATE);
+    compare(EVENT_HOST, host_state != last_.host);
     for (std::uint32_t queue = 0; queue < card_->numbers().queues(); ++queue) {
         const std::uint32_t base = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE);
-        const bool state = read(base + REG_Q_STATE) != last_.queue_state.at(queue);
+        const std::uint32_t now = read(base + REG_Q_STATE);
+        const bool state = now != last_.queue_state.at(queue);
+        const bool runs = now == spec::kRun || now == spec::kError;
+        if (habits_.part >= 2 && runs && host_state != spec::kResetRequest &&
+            !has("no look at the age") &&
+            read(base + REG_Q_AGE_US) > (has("late recovery") ? 50'000 : kDeadlineUs)) {
+            stuck |= 1U << queue;
+        }
         const bool host = read(base + REG_Q_HOST) != last_.queue_host.at(queue);
         different_queues |= state || host ? 1U << queue : 0U;
     }
@@ -379,7 +526,7 @@ void Program::sweep() {
     const std::uint32_t oldest = read(REG_TBL_OLDEST);
     const bool idle = oldest == read(REG_TBL_GEN);
     // While a command waits, the end of the wait is the news.
-    const bool waits = execution_.has_value() && !has("F-113");
+    const bool waits = (execution_.has_value() || reset_waits_) && !has("F-113");
     compare(EVENT_TABLE, idle != (!waits && last_.table_idle));
     compare(EVENT_MBOX, read(REG_MB_STATE) != last_.mailbox);
     compare(EVENT_LINK, read(REG_LINK_STATE) != last_.link);
@@ -388,6 +535,8 @@ void Program::sweep() {
     const std::uint32_t queues = read(REG_QUEUE_PENDING);
     software_ |= different & ~events;
     software_ |= (different_queues & ~queues) != 0 ? 1U << EVENT_QUEUE : 0U;
+    recovering_ |= stuck;
+    return stuck;
 }
 
 // Control commands
@@ -407,13 +556,15 @@ void Program::serve_command() {
 void Program::serve_table() {
     const std::uint32_t oldest = read(REG_TBL_OLDEST);
     last_.table_idle = oldest == read(REG_TBL_GEN);
+    if (execution_) {
+        go_on_waiting(*execution_);
+    }
     if (habits_.part >= 1 && !execution_ && read(REG_HOST_STATE) == spec::kResetRequest) {
         step_reset();
     }
-    if (!execution_) {
-        return;
-    }
-    Execution& execution = *execution_;
+}
+
+void Program::go_on_waiting(Execution& execution) {
     if (!last_.table_idle && !has("F-81")) {
         return;
     }
@@ -423,7 +574,7 @@ void Program::serve_table() {
             return;
         }
     }
-    if (read(REG_CC_STATE) == 0 || read(REG_CC_SEQ) != execution.number) {
+    if (!has("F-09") && (read(REG_CC_STATE) == 0 || (read(REG_CC_SEQ) != execution.number))) {
         execution_.reset();
         return;
     }
@@ -676,6 +827,9 @@ void Program::edit(const Settings& before, const Settings& wanted) {
 
 void Program::finish(std::uint32_t number, std::uint32_t status) {
     execution_.reset();
+    if (has("F-107") && old_number_) {
+        number = std::exchange(old_number_, std::nullopt).value_or(number);
+    }
     write(REG_CC_DONE, (has("F-114") ? number & 0x1FFFFU : number & 0xFFFFU) | (status << 16U));
     trace(5, status);
     last_.command = 0;

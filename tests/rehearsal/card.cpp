@@ -211,6 +211,10 @@ void Card::set_host_enable(std::uint32_t queue, bool enabled) {
     const std::uint32_t value = enabled ? 1 : 0;
     if (enabled_.at(queue) != value) {
         enabled_.at(queue) = value;
+        if (has("M-37")) {
+            record(Observed::level, spec::queue_reg(queue, REG_Q_HOST), value);
+            return;
+        }
         changed(
             EVENT_QUEUE,
             {{.offset = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_HOST, .value = value}},
@@ -237,7 +241,7 @@ void Card::set_driver_ok(std::uint64_t features) {
 
 void Card::request_reset() {
     if (host_state_ != 1) {
-        host_state_ = 1;
+        host_state_ = has("M-06") ? host_state_ | 1U : 1;
         reset_unseen_ = true;
         changed(EVENT_HOST, {{.offset = REG_HOST_STATE, .value = host_state_}});
     }
@@ -761,14 +765,57 @@ bool Card::store_queue(std::uint32_t offset, std::uint32_t value) {
     }
 }
 
-/// START is the only command of part 1. The caller works out why another one is illegal.
+/// START is the only command of part 1.
+bool Card::is_legal(std::uint32_t queue, std::uint32_t command) const {
+    const std::uint32_t state = engine_.register_value(queue, REG_Q_STATE).value_or(0);
+    const bool may_run = enabled_.at(queue) == 1 && (host_state_ & spec::kDriverOk) != 0;
+    if (habits_.part < (command == spec::kStartQueue ? 1U : 2U)) {
+        return false;
+    }
+    switch (command) {
+        case spec::kStartQueue:
+            return state == spec::kDisabled && may_run;
+        case spec::kStopQueue:
+            return state == spec::kRun || state == spec::kError ||
+                   (has("M-38") && state == spec::kHalted);
+        case spec::kAbortQueue:
+            return state == spec::kRun || state == spec::kStopping || state == spec::kError;
+        case spec::kResumeQueue:
+            return state == spec::kHalted && may_run;
+        case spec::kReleaseQueue:
+            return state == spec::kHalted;
+        case spec::kForceQueue:
+            return state == spec::kAborting;
+        default:
+            return false;
+    }
+}
+
+/// The caller works out why an illegal command came.
 void Card::command_queue(std::uint32_t queue, std::uint32_t value) {
-    const bool legal = habits_.part >= 1 && value == spec::kStartQueue &&
-                       engine_.register_value(queue, REG_Q_STATE) == spec::kDisabled &&
-                       enabled_.at(queue) == 1 && host_state_ == spec::kDriverOk;
-    if (legal) {
+    if (is_legal(queue, value)) {
         set_bit(EVENT_QUEUE, queue);
-        engine_.start(queue);
+        switch (value) {
+            case spec::kStopQueue:
+                engine_.stop(queue);
+                break;
+            case spec::kAbortQueue:
+                if (queue == numbers_.queues() - 1 && slot_ != 0) {
+                    slot_ = 0;
+                    set_bit(EVENT_CTRL);
+                }
+                engine_.abort(queue);
+                break;
+            case spec::kReleaseQueue:
+                engine_.release(queue);
+                break;
+            case spec::kForceQueue:
+                engine_.force(queue);
+                break;
+            default:
+                engine_.run(queue, value == spec::kResumeQueue);
+                break;
+        }
         return;
     }
     if (habits_.part >= 1) {
@@ -784,7 +831,7 @@ void Card::command_queue(std::uint32_t queue, std::uint32_t value) {
 
 /// QUE-05.
 void Card::complete_reset() {
-    if (!reset_requested() || !engine_.all_disabled()) {
+    if (!reset_requested() || (!engine_.all_disabled() && !has("M-30"))) {
         misuse(2);
         return;
     }
@@ -848,7 +895,11 @@ bool Card::store(std::uint32_t address, std::uint32_t value) {
             offered_[1] = value;
             return true;
         case REG_HOST_STATUS:
-            status_ = value & 1U;
+            if (std::exchange(status_, value & 1U) != (value & 1U) &&
+                !has("no notice of the link") && habits_.part >= 2 &&
+                (host_state_ == spec::kDriverOk || has("M-55"))) {
+                record(Observed::config_notify, 0, 0);
+            }
             return true;
         case REG_CC_DONE:
             complete(value);
