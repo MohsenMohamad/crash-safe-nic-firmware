@@ -115,15 +115,54 @@ void ScriptedDevice::misuse(std::uint32_t bit) {
     raise(EVENT_FATAL);
 }
 
-// QUE-02 for an illegal START. The other commands belong to a later part.
+void ScriptedDevice::finish_dma(std::uint32_t queue) {
+    queue_reg(queue, REG_Q_INFLIGHT) = 0;
+    const std::uint32_t state = queue_reg(queue, REG_Q_STATE);
+    if (state == 2 || state == 3) {
+        set_queue_state(queue, 4);
+    }
+}
+
+// STOP and ABORT. Without a chain in flight the queue is HALTED at once.
+void ScriptedDevice::leave(std::uint32_t queue, std::uint32_t state) {
+    set_queue_state(queue, queue_reg(queue, REG_Q_INFLIGHT) == 0 ? 4 : state);
+}
+
+// QUE-07, for ABORT and FORCE of the control queue.
+void ScriptedDevice::empty_slot() {
+    if (reg(REG_CC_STATE) != 0) {
+        reg(REG_CC_STATE) = 0;
+        raise(EVENT_CTRL);
+    }
+}
+
+// The table of commands in docs/spec/device-interface.md, and QUE-02.
 void ScriptedDevice::command_queue(const Access& access) {
     const std::uint32_t queue = (access.address - address_of(REG_QUEUE_BASE)) / REG_QUEUE_STRIDE;
-    if (access.value != 1) {
+    const std::uint32_t state = queue_reg(queue, REG_Q_STATE);
+    const bool may_run = queue_reg(queue, REG_Q_HOST) == 1 && (reg(REG_HOST_STATE) & 2U) != 0;
+    const bool is_control = queue + 1 == queues();
+    if (access.value == 0 || access.value > 6) {
         faults_.push_back(access);
-    } else if (queue_reg(queue, REG_Q_STATE) == 0 && queue_reg(queue, REG_Q_HOST) == 1 &&
-               (reg(REG_HOST_STATE) & 2U) != 0) {
+    } else if ((access.value == 1 && state == 0 && may_run) ||
+               (access.value == 4 && state == 4 && may_run)) {
         queue_reg(queue, REG_Q_ERR) = 0;
         set_queue_state(queue, 1);
+    } else if (access.value == 2 && (state == 1 || state == 5)) {
+        leave(queue, 2);
+    } else if (access.value == 3 && (state == 1 || state == 2 || state == 5)) {
+        leave(queue, 3);
+        if (is_control) {
+            empty_slot();
+        }
+    } else if (access.value == 5 && state == 4) {
+        set_queue_state(queue, 0);
+    } else if (access.value == 6 && state == 3) {
+        queue_reg(queue, REG_Q_INFLIGHT) = 0;
+        set_queue_state(queue, 4);
+        if (is_control) {
+            empty_slot();
+        }
     } else {
         misuse(0);
     }
@@ -244,6 +283,30 @@ int ScriptedDevice::settle() {
         }
     }
     throw std::runtime_error("the firmware does not become idle");
+}
+
+bool ScriptedDevice::run_until(std::uint32_t end) {
+    constexpr std::uint32_t longest_pass = 100;
+    std::uint32_t& now = reg(REG_TIME_US);
+    while (static_cast<std::int32_t>(end - now) > 0) {
+        const auto wait = static_cast<std::int32_t>(reg(REG_TIMER_CMP) - now);
+        if (reg(REG_TIMER_ON) != 0 && wait <= 0) {
+            reg(REG_TIMER_ON) = 0;
+            raise(EVENT_TIMER);
+        }
+        const std::optional<bool> ran_handler = pass();
+        if (!ran_handler) {
+            return false;
+        }
+        if (*ran_handler) {
+            now += longest_pass;
+        } else {
+            // Only the timer can end the wait.
+            const bool is_first = static_cast<std::int32_t>(end - reg(REG_TIMER_CMP)) > 0;
+            now = reg(REG_TIMER_ON) != 0 && is_first ? reg(REG_TIMER_CMP) : end;
+        }
+    }
+    return true;
 }
 
 std::vector<Access> ScriptedDevice::take_accesses() { return std::exchange(accesses_, {}); }

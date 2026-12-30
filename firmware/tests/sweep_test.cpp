@@ -57,8 +57,8 @@ TEST_F(Sweep, ReadsEveryLevelBeforeThePendingBits) {
         reads(REG_EV_PENDING, 1U << EVENT_TIMER),
         reads(REG_TIME_US, period),
         writes(REG_EV_PENDING, 1U << EVENT_TIMER),
-        reads(REG_ERR_STICKY, 0),
         reads(REG_HOST_STATE, 0),
+        reads(REG_ERR_STICKY, 0),
         reads(REG_LINK_STATE, 1),
         reads(REG_LINK_RATE, 10'000'000),
         reads(REG_CC_STATE, 0),
@@ -307,6 +307,81 @@ TEST_F(SweepAndCommand, FindsALostCommandBehindADroppedOne) {
     EXPECT_TRUE(timer_pass(period));
     EXPECT_EQ(device.pass(), true);
     EXPECT_EQ(device.statuses().size(), 1U);
+}
+
+// A command waits until a pass drops it, also when ABORT has emptied its slot. The CTRL pass that
+// finds the slot empty drops nothing. The TABLE pass does, without a write.
+TEST_F(SweepAndCommand, ACommandWithoutItsSlotStillWaits) {
+    for (const bool after_commit : {false, true}) {
+        for (const bool table_served : {false, true}) {
+            SCOPED_TRACE(testing::Message() << after_commit << table_served);
+            begin(0);
+            if (after_commit) {
+                device.hold();
+            } else {
+                device.reg(REG_TBL_OLDEST) = device.reg(REG_TBL_GEN) - 1;
+            }
+            device.post(vlan_add(7));
+            device.settle();
+            lose(EVENT_TABLE);
+            if (table_served) {
+                device.raise(EVENT_TABLE);
+                device.settle();
+            }
+            device.reg(REG_CC_STATE) = 0;
+            device.raise(EVENT_CTRL);
+            EXPECT_EQ(device.settle(), 1);
+            EXPECT_TRUE(timer_pass(period));
+            EXPECT_EQ(device.pass(), false);
+
+            device.release();
+            lose(EVENT_TABLE);
+            EXPECT_TRUE(timer_pass(2 * period));
+            // EV_PENDING, TIME_US, the clear, the generations, the slot, WDOG_FEED.
+            device.take_accesses();
+            EXPECT_EQ(device.pass(), true);
+            const std::vector<Access> accesses = device.take_accesses();
+            EXPECT_EQ(accesses.size(), 8U);
+            EXPECT_EQ(accesses.at(2), writes(REG_EV_PENDING, 1U << EVENT_TABLE));
+            EXPECT_TRUE(device.statuses().empty());
+
+            // Dropped. The next loss is judged by the last service again.
+            EXPECT_TRUE(timer_pass(3 * period));
+            EXPECT_EQ(device.pass(), false);
+        }
+    }
+}
+
+// The next command drops the one before it and is refused, so nothing waits. The sweep compares
+// with the last TABLE pass only, whatever the CTRL pass or an earlier sweep read.
+TEST_F(SweepAndCommand, ARefusedCommandEndsTheWaitOfTheOneBefore) {
+    for (const bool is_served_settled : {false, true}) {
+        for (const bool is_settled : {false, true}) {
+            SCOPED_TRACE(testing::Message() << is_served_settled << is_settled);
+            device.reg(REG_TBL_OLDEST) = device.reg(REG_TBL_GEN);
+            begin(0);  // Its TABLE pass reads two equal generations.
+            device.reg(REG_TBL_OLDEST) = device.reg(REG_TBL_GEN) - 1;
+            device.post(vlan_add(7));
+            device.settle();
+            if (!is_served_settled) {
+                device.raise(EVENT_TABLE);
+                device.settle();
+            }
+            const std::size_t done = device.statuses().size();
+            device.reg(REG_CC_STATE) = 0;
+            device.post(vlan_add(4096));
+            device.settle();
+            EXPECT_EQ(device.statuses().size(), done + 1);
+            if (is_settled) {
+                device.release();
+                lose(EVENT_TABLE);
+            }
+            EXPECT_TRUE(timer_pass(period));
+            EXPECT_EQ(device.settle(), is_settled == is_served_settled ? 0 : 1);
+            EXPECT_TRUE(timer_pass(2 * period));
+            EXPECT_EQ(device.settle(), 0);
+        }
+    }
 }
 
 // The last service of TABLE is what a TABLE pass read last, also in step 5. A CTRL pass

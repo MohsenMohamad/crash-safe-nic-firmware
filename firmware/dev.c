@@ -75,7 +75,7 @@ bool dev_is_reset_requested(uint32_t host) { return (host & RESET_REQUESTED) != 
 /* FEAT_DRIVER is read after HOST_STATE. In the other order, a DRIVER_OK that rises
  * between the reads would come with the features of the driver before it. */
 struct queue_permit dev_read_permit(uint32_t host) {
-    struct queue_permit permit = {0};
+    struct queue_permit permit = {.reset = host & RESET_REQUESTED};
     if ((host & (RESET_REQUESTED | DRIVER_OK)) != DRIVER_OK) {
         return permit;
     }
@@ -126,8 +126,7 @@ void dev_serve_link(struct dev_state* dev) {
     hal_write(REG_HOST_STATUS, dev->link & LINK_UP);
 }
 
-uint32_t dev_changed_events(const struct dev_state* dev) {
-    const uint32_t host = hal_read(REG_HOST_STATE);
+uint32_t dev_changed_events(const struct dev_state* dev, uint32_t host) {
     const uint32_t link = hal_read(REG_LINK_STATE);
     const uint32_t link_rate = hal_read(REG_LINK_RATE);
     uint32_t changed = 0;

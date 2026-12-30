@@ -2,8 +2,9 @@
 
 // A device that answers from a table of words. It knows the bits that a write of 1
 // clears, what a CPU start changes, the settings bank with its transactions, the slot of
-// the control commands, the start of a queue and the end of a host reset. Everything
-// else, such as time and the levels of the other events, changes only when a test says so.
+// the control commands, the states of a queue and the end of a host reset. Everything
+// else, such as time, the end of DMA and the levels of the other events, changes only when
+// a test says so.
 
 #include <cstddef>
 #include <cstdint>
@@ -58,6 +59,10 @@ class ScriptedDevice {
     void set_driver_ok();
     void request_reset();  // DEV-02: clears DRIVER_OK.
     void set_queue_state(std::uint32_t queue, std::uint32_t state);
+
+    // A queue with chains in flight stays in STOPPING or ABORTING until finish_dma.
+    void set_in_flight(std::uint32_t queue) { queue_reg(queue, REG_Q_INFLIGHT) = 1; }
+    void finish_dma(std::uint32_t queue);
     [[nodiscard]] std::uint32_t queues() { return (2 * (reg(REG_HW_CAPS) & 0xFFU)) + 1; }
     // How often RESET_DONE was accepted.
     [[nodiscard]] int resets() const { return resets_; }
@@ -77,7 +82,7 @@ class ScriptedDevice {
     void release();
 
     // Accesses that no test may see: unlisted or unaligned settings and command words,
-    // writes to the command window, and queue commands other than START.
+    // writes to the command window, and queue commands without a code in the table.
     [[nodiscard]] const std::vector<Access>& faults() const { return faults_; }
 
     // A CPU start (DEV-03, DEV-06) with the state structure full of `pattern`, up
@@ -87,6 +92,10 @@ class ScriptedDevice {
     std::optional<bool> pass();
     // Passes until one is idle. Returns how many ran a handler.
     int settle();
+    // Lets time go on up to `end`, less than 2^31 µs from now. The timer fires, and each
+    // pass that runs a handler takes as long as LOP-04 allows. Returns false if the CPU
+    // stopped.
+    bool run_until(std::uint32_t end);
 
     // The CPU stops right after this many more accesses took effect.
     void stop_after(std::size_t accesses) { left_ = accesses; }
@@ -107,6 +116,8 @@ class ScriptedDevice {
     void control_table(std::uint32_t value);
     void complete(std::uint32_t value);
     void command_queue(const Access& access);
+    void leave(std::uint32_t queue, std::uint32_t state);
+    void empty_slot();
     void finish_reset(std::uint32_t value);
     void misuse(std::uint32_t bit);
 
