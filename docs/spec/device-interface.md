@@ -48,7 +48,7 @@ device access.
 | `0x070`, `0x074` | FEAT_DRIVER | R | 0 | Negotiated features. Set when DRIVER_OK rises, and unchanged at any other time |
 | `0x078` | LINK_STATE | R | 1 | Bit 0 up |
 | `0x07C` | LINK_RATE | R | profile | kbit/s. Keeps the last rate while the link is down |
-| `0x080` | HOST_STATUS | RW | 0 | Configuration space `status`. Bit 0 link up, the others are reserved. A changed value notifies the host once if DRIVER_OK is set |
+| `0x080` | HOST_STATUS | RW | 0 | Configuration space `status`. Bit 0 link up, the others are reserved. A changed value notifies the host once if DRIVER_OK is set. Otherwise [HIF-04](host-interface.md#configuration-space) decides |
 | `0x0A0` | CC_STATE | R | 0 | Bit 0 FULL, bit 1 TRUNCATED, 31:16 bytes in the window including class and command |
 | `0x0A4` | CC_SEQ | R | 0 | Number of the command in the slot. Rises by 1 at every fetch into the slot |
 | `0x0A8` | CC_DONE | W | | Bits 15:0 low half of CC_SEQ, 23:16 status byte. Empties the slot: CC_STATE becomes 0, and CC_SEQ stays. Refused for an empty slot or a wrong number. The host gets any status byte as it is |
@@ -199,7 +199,7 @@ with the rate at its beginning.
 - **QUE-04** After FORCE, a late DMA completion writes no guest memory and changes no counter.
 - **QUE-05** RESET_DONE is accepted only if RESET_REQ is set and every queue is DISABLED. It clears RESET_REQ.
 - **QUE-06** While RESET_REQ is set no queue looks at its ring, whatever its state. So none fetches, and none enters ERROR.
-- **QUE-07** ABORT or FORCE of the control queue empties the command slot and sets the next fetch back to the discarded chain, so RESUME fetches it again. Discarded RX and TX chains are not fetched again.
+- **QUE-07** When a queue becomes HALTED after ABORT or FORCE, its next index goes back to the oldest discarded chain. So after RESUME all of them are fetched again, in the same order. ABORT and FORCE of the control queue also empty the command slot.
 - **QUE-08** Discarding a chain cancels its packet and releases the settings generation that the packet held.
 - **QUE-09** ABORT discards at once every chain without an unfinished DMA operation whose frame is not on the wire. The other chains are discarded one by one, each when its last operation has ended or its frame has left.
 
@@ -212,9 +212,15 @@ index is not, the chain counts as discarded.
 A frame that has begun to leave always leaves completely. If its chain is discarded, it
 counts as TX_DISCARD and not as sent. FORCE does not wait for it.
 
-QUE-07 keeps the guest alive: Linux waits for a control command without a time
-limit. Running the command twice is safe by CTL-04. A discarded RX or TX chain
-stays lost to the driver until the next device reset.
+QUE-07 keeps the guest alive. Linux waits for a control command without a time
+limit, and a buffer that never comes back would be lost to it until the next
+device reset. Chains are returned in order, so every chain behind the oldest
+discarded one is discarded too. Running a command twice is safe by CTL-04. A
+TX frame that has left before its chain was discarded leaves a second time, which
+a network has to tolerate. It counts once as TX_DISCARD and once as sent, and takes
+tokens each time. A discarded received frame stays lost. Its buffer takes a later
+one, and old bytes can stay behind the new length. A chain whose DMA sticks each
+time holds up its queue, and each round is one more recovery.
 
 | ERR_STICKY bit | Set by |
 | ---: | --- |
@@ -323,7 +329,7 @@ outcome. Events at the same time come in the order of
 | R1 | Host reset while DMA is in flight | The operation ends before ABORT: the queue goes on as in RUN, but fetches nothing. The chain is returned and notified, as COA-01 and COA-02 say for RUN | ABORT before the end: the bytes of the operation may still reach guest memory, the chain is discarded. Either way RELEASE of every queue follows, then the defaults, then RESET_DONE |
 | R2 | FORCE at the [deadline](firmware.md#queue-reconciler) and the end of a slow DMA operation | The operation ends: the queue is HALTED without FORCE. If the end falls between the read of Q_STATE and FORCE, it is R13 | FORCE: HALTED at once. The late end changes nothing |
 | R3 | A new chain with its doorbell, and STOP | The chain is fetched before STOP: it is finished and returned. If no place or no tokens were left for it, it counts as not fetched | STOP: the chain is served after RESUME, by QUE-03 and without a new doorbell |
-| R4 | The end of a fenced operation and a new START of the same ring | The end: it changes nothing | START: the late end still changes no byte, no index, no counter, no age and no state of the new use |
+| R4 | The end of a fenced operation, and a new START or RESUME of the same ring | The end: it changes nothing | START or RESUME: the late end still changes no byte, no index, no counter, no age and no state of the new use |
 | R5 | Coalescing timer, and STOP or ABORT | The timer: one notification then. HALTED sends another one only if a chain was used in between | STOP or ABORT: nothing when the timer is due. One notification with HALTED for all chains that wait. None if a device reset is requested |
 | R6 | Host reset while a control command is pending | CC_DONE before the ABORT of the control queue: the write is accepted. The status byte may become visible, a used entry only before ABORT | ABORT: it empties the slot. The firmware drops the command by CCX-03, without COMMIT and without CC_DONE. Either way the settings are the reset values at RESET_DONE |
 | R7 | CPU restart and CC_DONE | CC_DONE: the slot is empty and nothing runs again | The restart: the slot stays full and the command runs again |

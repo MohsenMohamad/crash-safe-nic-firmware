@@ -43,7 +43,7 @@ part are merged before you hand over yours.
 - The TIMER pass arms the earliest due time. No other pass writes TIMER_CMP.
 - The reset step reads Q_STATE itself, after the last queue command of the pass.
 - *Defaults committed* is a fact about the present request. It ends with RESET_DONE and with a CPU start. Committing them twice changes nothing.
-- QUE-07 lets the control queue fetch the same command again, with a new CC_SEQ. The rules of stage 2 already treat it as a new one.
+- QUE-07 lets every queue fetch its discarded chains again after RESUME. The firmware does nothing for it. The control queue gets the same command with a new CC_SEQ. The rules of stage 2 already treat it as a new one.
 - The control queue is served like any other. Its age is 0 while a command waits in the slot.
 
 ## Computing time

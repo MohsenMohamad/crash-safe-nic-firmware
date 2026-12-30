@@ -145,7 +145,7 @@ Each fact has one owner. The owner's copy decides after a restart.
 | SYS-03 | A CPU restart causes no device reset, no link change, no change of host settings and no queue command. The failed state of HLT-04 is the only exception: it shows the link down and sets the transmit rates of HLT-06. |
 | SYS-04 | A queue in RUN keeps moving packets during a CPU restart, at its last transmit rate. |
 | SYS-05 | After a reset is reported complete the device writes no guest memory until DRIVER_OK. After a ring stop is reported complete it writes nothing for that queue until its next start. |
-| SYS-06 | Every fetched RX or TX chain is returned exactly once, or counted as discarded by ABORT or FORCE. A control chain discarded without a device reset is fetched again after RESUME. |
+| SYS-06 | Every fetched RX or TX chain is returned exactly once, or counted as discarded by ABORT or FORCE. A chain discarded without a device reset is fetched again after RESUME. |
 | SYS-07 | No host input makes the firmware access memory outside its own objects. |
 | SYS-08 | No host input causes a CPU restart. |
 
