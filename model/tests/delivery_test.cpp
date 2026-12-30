@@ -17,8 +17,6 @@
 namespace nic {
 namespace {
 
-constexpr std::uint32_t kError = 5;
-
 // Counters. DROP_BASE plus the number is also how a dropped frame ends.
 constexpr std::uint32_t kReceived = 0;
 constexpr std::uint32_t kDelivered = 1;

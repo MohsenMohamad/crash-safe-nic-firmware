@@ -81,13 +81,17 @@ void Hardware::set_memory(std::span<const GuestRegion> regions) {
 }
 
 void Hardware::set_ring(std::uint32_t queue, const RingSetup& ring) {
-    if (queue >= fixed_.queue_count || host_enabled(queue) ||
-        state_.queues.at(queue).state != QueueState::disabled || !std::has_single_bit(ring.size) ||
+    if (queue >= fixed_.queue_count || host_enabled(queue) || !std::has_single_bit(ring.size) ||
         ring.size > fixed_.ring_entries || !find_ring(ring, state_.memory)) {
         fault();
         return;
     }
-    state_.queues.at(queue).ring = ring;
+    VirtQueue& own = state_.queues.at(queue);
+    if (own.state != QueueState::disabled && own.state != QueueState::halted) {
+        fault();
+        return;
+    }
+    own.ring = ring;
 }
 
 void Hardware::ring_doorbell(std::uint32_t queue) {
@@ -149,7 +153,8 @@ bool Hardware::store_queue_register(std::uint32_t queue, std::uint32_t offset,
     VirtQueue& own = state_.queues.at(queue);
     switch (offset) {
         case REG_Q_CMD:
-            return command_queue(queue, value);
+            command_queue(queue, value);
+            return true;
         case REG_Q_RATE:
             own.bucket.set_rate(value, state_.now_ns);
             return true;
@@ -178,21 +183,37 @@ std::uint32_t Hardware::queue_age_us(const VirtQueue& queue) const {
 
 // --- Commands and states
 
-/// False for a legal command that this device does not have yet.
-bool Hardware::command_queue(std::uint32_t queue, std::uint32_t command) {
+void Hardware::command_queue(std::uint32_t queue, std::uint32_t command) {
     const VirtQueue& own = state_.queues.at(queue);
     if (!is_legal(command, std::to_underlying(own.state), host_enabled(queue),
                   (state_.host_state & DRIVER_OK) != 0)) {
         record_register(Observed::refused, queue_register(queue, REG_Q_CMD),
                         explain_refusal(own, command));
         change_misuse(state_.err_sticky | COMMAND_MISUSE);  // QUE-02
-        return true;
+        return;
     }
-    if (command != kStart) {
-        return false;
+    switch (command) {
+        case kStart:
+            start_queue(queue);
+            break;
+        case kStop:
+            begin_stop(queue, QueueState::stopping);
+            break;
+        case kAbort:
+            abort_queue(queue);
+            break;
+        case kResume:
+            enter_run(queue);
+            break;
+        case kRelease:
+            // The indices need no change, because START sets them.
+            state_.queues.at(queue).state = QueueState::disabled;
+            queue_level_changed(queue);
+            break;
+        default:
+            force_queue(queue);
+            break;
     }
-    start_queue(queue);
-    return true;
 }
 
 /// The race that made a command illegal which was legal by what the firmware read last, or 0.
@@ -208,17 +229,68 @@ std::uint32_t Hardware::explain_refusal(const VirtQueue& queue, std::uint32_t co
 
 void Hardware::start_queue(std::uint32_t queue) {
     VirtQueue& own = state_.queues.at(queue);
-    own.state = QueueState::run;
-    own.error = 0;
     own.next = own.ring.base;
     const auto ring = find_ring(own.ring, state_.memory);
     own.used = ring ? ring->used_index() : 0;
+    enter_run(queue);
+}
+
+/// START and RESUME.
+void Hardware::enter_run(std::uint32_t queue) {
+    VirtQueue& own = state_.queues.at(queue);
+    own.state = QueueState::run;
+    own.error = 0;
     own.bucket.fill(state_.now_ns);  // DEV-08
     own.throttled = false;
     queue_level_changed(queue);
     if (!is_receive(queue)) {
         look(queue);  // QUE-03
     }
+}
+
+/// To STOPPING or ABORTING. A chain that waits for tokens is forgotten and looked at again
+/// after the next RESUME.
+void Hardware::begin_stop(std::uint32_t queue, QueueState state) {
+    VirtQueue& own = state_.queues.at(queue);
+    own.state = state;
+    own.held.reset();
+    queue_level_changed(queue);
+    // Nothing waits for a notification: each chain that ended before had its own.
+    if (own.chains.empty()) {
+        finish_stop(queue);
+    }
+}
+
+void Hardware::abort_queue(std::uint32_t queue) {
+    if (queue == control_queue()) {
+        give_up_command();
+    }
+    begin_stop(queue, QueueState::aborting);
+    discard_idle_chains(queue);
+}
+
+/// Does not wait for anything. What is in progress goes on without its chain.
+void Hardware::force_queue(std::uint32_t queue) {
+    if (queue == control_queue()) {
+        give_up_command();
+    }
+    discard_all_chains(queue);
+    halt_queue(queue);
+}
+
+/// STOPPING and ABORTING end by themselves when nothing is in flight.
+void Hardware::finish_stop(std::uint32_t queue) {
+    record_register(Observed::level, queue_register(queue, REG_Q_STATE),
+                    std::to_underlying(QueueState::halted));
+    halt_queue(queue);
+}
+
+void Hardware::halt_queue(std::uint32_t queue) {
+    VirtQueue& own = state_.queues.at(queue);
+    own.state = QueueState::halted;
+    // QUE-07. Chains are returned in order, so all behind the oldest discarded one are too.
+    own.next = static_cast<std::uint16_t>(own.next - std::exchange(own.discarded, 0));
+    queue_level_changed(queue);
 }
 
 void Hardware::fail_queue(std::uint32_t queue, RingError cause) {

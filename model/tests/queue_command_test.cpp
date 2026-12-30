@@ -1,4 +1,5 @@
-// START, the refused queue commands and RESET_DONE.
+// START, the refused queue commands and RESET_DONE. The other commands are in
+// queue_stop_test.cpp and queue_abort_test.cpp.
 
 #include <gtest/gtest.h>
 
@@ -13,12 +14,6 @@
 
 namespace nic {
 namespace {
-
-constexpr std::uint32_t kDisabled = 0;
-constexpr std::uint32_t kRun = 1;
-constexpr std::uint32_t kError = 5;
-
-constexpr std::uint32_t kStop = 2;
 
 class QueueCommands : public EachTraffic {
   public:
@@ -95,21 +90,6 @@ TEST_P(QueueCommands, OtherCommandsNeedAQueueThatRuns) {
     look_at(1);
     for (std::uint32_t command = kStop; command <= 6; ++command) {
         EXPECT_EQ(refusal(1, command), 0) << command;
-    }
-}
-
-/// STOP and ABORT are legal, and faults until a later part. All others are refused.
-TEST_P(QueueCommands, CommandsOfAQueueThatRunsOrHasFailed) {
-    t.start(1);
-    t.offer(3, {{.address = 0, .length = 100}});
-    t.start(3);
-    EXPECT_EQ(t.peek(3, REG_Q_STATE), kError);
-    for (const std::uint32_t queue : {1U, 3U}) {
-        look_at(queue);
-        EXPECT_EQ(refusal(queue, kStartCommand), 0);
-        for (std::uint32_t command = kStop; command <= 6; ++command) {
-            EXPECT_EQ(refusal(queue, command), command <= 3 ? 99 : 0) << queue << ' ' << command;
-        }
     }
 }
 

@@ -120,6 +120,7 @@ class Hardware {
     void control_table(std::uint32_t command);
     [[nodiscard]] bool slot_full() const;
     void fill_slot(std::span<const std::uint8_t> bytes, bool truncated);
+    void empty_slot();
     void finish_command(std::uint32_t value);
     void end_classifications();
     void release_generation(std::uint32_t bank);
@@ -134,10 +135,16 @@ class Hardware {
     [[nodiscard]] bool host_enabled(std::uint32_t queue) const;
     [[nodiscard]] bool may_fetch(std::uint32_t queue) const;
     [[nodiscard]] std::uint32_t queue_age_us(const VirtQueue& queue) const;
-    [[nodiscard]] bool command_queue(std::uint32_t queue, std::uint32_t command);
+    void command_queue(std::uint32_t queue, std::uint32_t command);
     [[nodiscard]] std::uint32_t explain_refusal(const VirtQueue& queue,
                                                 std::uint32_t command) const;
     void start_queue(std::uint32_t queue);
+    void enter_run(std::uint32_t queue);
+    void begin_stop(std::uint32_t queue, QueueState state);
+    void abort_queue(std::uint32_t queue);
+    void force_queue(std::uint32_t queue);
+    void finish_stop(std::uint32_t queue);
+    void halt_queue(std::uint32_t queue);
     void fail_queue(std::uint32_t queue, RingError cause);
     [[nodiscard]] std::expected<std::optional<CheckedChain>, RingError> next_chain(
         std::uint32_t queue);
@@ -167,8 +174,21 @@ class Hardware {
     void end_transmission();
     void pass_command();
     void finish_control_chain(std::uint8_t status);
+    void give_up_command();
     void finish_work(std::uint32_t queue, FetchedChain& chain);
     void end_first_chain(std::uint32_t queue);
+    void count_chain(std::uint32_t queue, const FetchedChain& chain);
+    void notify(std::uint32_t queue, const RingParts& ring);
+    void report_used_chains(std::uint32_t queue, const RingParts& ring);
+
+    // Chains that are given up, in discard.cpp.
+    void discard(std::uint32_t queue, const FetchedChain& chain);
+    void discard_idle_chains(std::uint32_t queue);
+    void discard_all_chains(std::uint32_t queue);
+    void fence(std::uint32_t queue, const FetchedChain& chain);
+    [[nodiscard]] bool finish_fenced(std::uint64_t chain, DmaStep step);
+    void end_fenced_operations();
+
     [[nodiscard]] std::uint64_t next_completion_ns() const;
     [[nodiscard]] bool work_waiting() const;
     void complete();

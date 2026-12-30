@@ -18,8 +18,6 @@
 namespace nic {
 namespace {
 
-constexpr std::uint32_t kRun = 1;
-constexpr std::uint32_t kError = 5;
 constexpr std::uint32_t kStatusShift = 16;
 
 class ControlQueue : public EachTraffic {

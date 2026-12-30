@@ -139,9 +139,15 @@ void Hardware::begin_operation(std::uint32_t queue, FetchedChain& chain, DmaStep
     record(Observed::dma_begin, queue, std::to_underlying(step), chain.number);
 }
 
-/// DEV-12: the whole effect happens here. The end of `index` removes the chain.
+/// DEV-12: the whole effect happens here. The end of `index` removes the chain, except in
+/// ABORTING, where no used element or index becomes visible.
 void Hardware::end_operation(std::uint32_t queue, FetchedChain& chain, DmaStep step) {
     chain.operation(step) = {};
+    const bool returns = step == DmaStep::element || step == DmaStep::index;
+    if (returns && state_.queues.at(queue).state == QueueState::aborting) {
+        record(Observed::dma_end, queue, std::to_underlying(step) | NO_EFFECT, chain.number);
+        return;
+    }
     record(Observed::dma_end, queue, std::to_underlying(step), chain.number);
     switch (step) {
         case DmaStep::data:
@@ -175,6 +181,10 @@ void Hardware::finish_data(std::uint32_t queue, FetchedChain& chain) {
     if (is_receive(queue)) {
         write_buffers(queue, chain, with_header(chain.bytes));
         finish_work(queue, chain);
+        return;
+    }
+    if (state_.queues.at(queue).state == QueueState::aborting) {
+        chain.work = Work::done;  // No frame and no command goes further.
         return;
     }
     chain.work = Work::read;
@@ -219,6 +229,9 @@ void Hardware::finish_dma(std::uint64_t chain, DmaStep step) {
         fault();
         return;
     }
+    if (finish_fenced(chain, step)) {
+        return;
+    }
     for (std::uint32_t queue = 0; queue < fixed_.queue_count; ++queue) {
         auto& chains = state_.queues.at(queue).chains;
         const auto found = std::ranges::find(chains, chain, &FetchedChain::number);
@@ -232,6 +245,7 @@ void Hardware::finish_dma(std::uint64_t chain, DmaStep step) {
                              (found == chains.begin() && step == next_return(*found));
         if (in_turn) {
             end_operation(queue, *found, step);
+            discard_idle_chains(queue);
         }
         return;
     }
@@ -268,7 +282,7 @@ const FetchedChain* Hardware::find_frame(std::uint32_t queue, Work work) const {
 
 /// DEV-09: the TX queue whose ready frame the free wire takes.
 std::optional<std::uint32_t> Hardware::next_sender() const {
-    if (state_.sender) {
+    if (state_.sending) {
         return std::nullopt;
     }
     const std::uint32_t pairs = fixed_.sizes.pairs;
@@ -289,29 +303,36 @@ void Hardware::send_next_frame() {
     auto& chains = state_.queues.at(*queue).chains;
     FetchedChain& chain = *std::ranges::find(chains, Work::ready, &FetchedChain::work);
     chain.work = Work::executing;
-    state_.sender = queue;
     state_.next_sending_pair = (*queue / 2) + 1;
     const std::uint64_t bits = kBitsInMillionths * chain.frame_bytes;
     const std::uint64_t rate = state_.link_rate;
     // At a rate of 0, which the specification does not support, no frame ever leaves.
-    state_.sent_ns = rate == 0 ? NEVER : state_.now_ns + ((bits + rate - 1) / rate);
+    state_.sending = {.queue = *queue,
+                      .chain = chain.number,
+                      .frame = std::move(chain.bytes),
+                      .end_ns = rate == 0 ? NEVER : state_.now_ns + ((bits + rate - 1) / rate)};
 }
 
 void Hardware::end_transmission() {
-    if (!state_.sender || state_.sent_ns > state_.now_ns) {
+    if (!state_.sending || state_.sending->end_ns > state_.now_ns) {
         return;
     }
-    const std::uint32_t queue = *state_.sender;
-    state_.sender.reset();
-    auto& chains = state_.queues.at(queue).chains;
-    FetchedChain& chain = *std::ranges::find(chains, Work::executing, &FetchedChain::work);
-    record(Observed::frame_sent, queue, chain.frame_bytes, chain.number);
+    const Transmission sent = std::move(*state_.sending);
+    state_.sending.reset();
+    record(Observed::frame_sent, sent.queue, static_cast<std::uint32_t>(sent.frame.size()),
+           sent.chain);
     if (wire_ != nullptr) {
-        wire_->sent(state_.now_ns, std::as_bytes(std::span{chain.bytes}));
+        wire_->sent(state_.now_ns, std::as_bytes(std::span{sent.frame}));
     }
-    chain.outcome = Counter::tx_sent;
-    finish_work(queue, chain);
-    pass_frames(queue);
+    auto& chains = state_.queues.at(sent.queue).chains;
+    const auto chain = std::ranges::find(chains, sent.chain, &FetchedChain::number);
+    if (chain == chains.end()) {
+        return;  // FORCE has not waited for the frame.
+    }
+    chain->outcome = Counter::tx_sent;
+    finish_work(sent.queue, *chain);
+    pass_frames(sent.queue);
+    discard_idle_chains(sent.queue);
 }
 
 // --- Step 6 of a command
@@ -340,13 +361,28 @@ void Hardware::finish_control_chain(std::uint8_t status) {
     pass_command();
 }
 
+/// ABORT and FORCE of the control queue empty the slot (QUE-07).
+void Hardware::give_up_command() {
+    if (!slot_full()) {
+        return;
+    }
+    empty_slot();
+    auto& chains = state_.queues.at(control_queue()).chains;
+    if (!chains.empty() && chains.front().work == Work::executing) {
+        chains.front().work = Work::done;
+    }
+}
+
 // --- Return
 
 /// Steps 5 and 6 are over.
 void Hardware::finish_work(std::uint32_t queue, FetchedChain& chain) {
     chain.work = Work::done;
-    // DEV-10: a chain waits until the one before it has started its return.
     VirtQueue& own = state_.queues.at(queue);
+    if (own.state == QueueState::aborting) {
+        return;  // No operation starts there.
+    }
+    // DEV-10: a chain waits until the one before it has started its return.
     for (FetchedChain& next : own.chains) {
         if (next.returning) {
             continue;
@@ -368,11 +404,20 @@ void Hardware::end_first_chain(std::uint32_t queue) {
     own.chains.pop_front();
     own.look_again = !is_receive(queue);
 
-    const std::uint16_t flags = chain.ring.available_flags();  // RNG-03
-    record(Observed::available_flags, queue, flags);
-    if ((flags & virtio::kNoInterrupt) == 0) {
-        record(Observed::notify, queue);
+    if (own.state == QueueState::stopping) {
+        ++own.unreported;
+    } else {
+        notify(queue, chain.ring);
     }
+    count_chain(queue, chain);
+    if (own.state == QueueState::stopping && own.chains.empty()) {
+        report_used_chains(queue, chain.ring);
+        finish_stop(queue);
+    }
+}
+
+/// What rises at the end of a chain that is returned, by BEH-06.
+void Hardware::count_chain(std::uint32_t queue, const FetchedChain& chain) {
     if (!chain.outcome) {
         return;
     }
@@ -380,7 +425,7 @@ void Hardware::end_first_chain(std::uint32_t queue) {
     const bool of_legal_size =
         chain.outcome != Counter::tx_length && chain.outcome != Counter::rx_buffer_size;
     if (of_legal_size) {
-        own.bytes += chain.frame_bytes;
+        state_.queues.at(queue).bytes += chain.frame_bytes;
     }
     if (chain.frame) {
         const bool delivered = chain.outcome == Counter::rx_delivered;
@@ -390,11 +435,32 @@ void Hardware::end_first_chain(std::uint32_t queue) {
     }
 }
 
+/// RNG-03, for a notification that is due.
+void Hardware::notify(std::uint32_t queue, const RingParts& ring) {
+    const std::uint16_t flags = ring.available_flags();
+    record(Observed::available_flags, queue, flags);
+    if ((flags & virtio::kNoInterrupt) == 0) {
+        record(Observed::notify, queue);
+    }
+}
+
+/// COA-05: one notification for all chains that were used while the queue stopped. `ring` is
+/// that of the last chain, because the present memory table may not have it (VHU-10).
+void Hardware::report_used_chains(std::uint32_t queue, const RingParts& ring) {
+    const bool unreported = std::exchange(state_.queues.at(queue).unreported, 0U) != 0;
+    if (unreported && (state_.host_state & RESET_REQ) == 0) {
+        notify(queue, ring);
+    }
+}
+
 // --- Time
 
 /// The end of the next completion, which can be in the past if it was in its turn only now.
 std::uint64_t Hardware::next_completion_ns() const {
-    std::uint64_t due = state_.sender ? state_.sent_ns : NEVER;
+    std::uint64_t due = state_.sending ? state_.sending->end_ns : NEVER;
+    for (const FencedOperation& operation : state_.fenced) {
+        due = std::min(due, operation.end_ns);
+    }
     if (!state_.classifications.empty()) {
         due = std::min(due, state_.classifications.begin()->first.time_ns);
     }
@@ -427,10 +493,11 @@ void Hardware::end_operations(std::uint32_t queue) {
     while (!chains.empty() && chains.front().returning) {
         const DmaStep step = next_return(chains.front());
         if (!over(chains.front().operation(step))) {
-            return;
+            break;
         }
         end_operation(queue, chains.front(), step);
     }
+    discard_idle_chains(queue);
 }
 
 /// Whether the wire, a queue or a frame waits for the completions of this time.
@@ -448,6 +515,7 @@ void Hardware::complete() {
             for (std::uint32_t queue = 0; queue < fixed_.queue_count; ++queue) {
                 end_operations(queue);
             }
+            end_fenced_operations();
             end_transmission();
         }
         for (const ClassifiedFrame& frame : std::exchange(state_.classified, {})) {

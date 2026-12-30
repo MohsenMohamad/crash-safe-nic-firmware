@@ -21,8 +21,6 @@ namespace nic {
 namespace {
 
 constexpr std::uint32_t kLargest = 1'518;
-constexpr std::uint32_t kRun = 1;
-constexpr std::uint32_t kError = 5;
 
 // Counters.
 constexpr std::uint32_t kFetched = 11;

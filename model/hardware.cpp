@@ -499,15 +499,19 @@ void Hardware::fill_slot(std::span<const std::uint8_t> bytes, bool truncated) {
     level_changed(EVENT_CTRL);
 }
 
+void Hardware::empty_slot() {
+    state_.cc_state = 0;
+    state_.command.fill(kUndefinedByte);
+    level_changed(EVENT_CTRL);
+}
+
 /// CC_DONE. The status byte of an injected command is only in the record of the write.
 void Hardware::finish_command(std::uint32_t value) {
     if (!slot_full() || (value & kSequenceBits) != (state_.cc_seq & kSequenceBits)) {
         change_misuse(state_.err_sticky | SLOT_MISUSE);
         return;
     }
-    state_.cc_state = 0;
-    state_.command.fill(kUndefinedByte);
-    level_changed(EVENT_CTRL);
+    empty_slot();
     finish_control_chain(static_cast<std::uint8_t>(value >> kStatusShift));
 }
 
