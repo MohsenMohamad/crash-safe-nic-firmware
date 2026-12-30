@@ -11,6 +11,7 @@
 #include "edits.hpp"
 #include "engine.hpp"
 #include "host/checks/check.hpp"
+#include "host/checks/invariants.hpp"
 #include "host/checks/queue_coverage.hpp"
 #include "host/checks/spec.hpp"
 #include "interface/observation.hpp"
@@ -85,6 +86,32 @@ std::vector<Violation> violations_of(const RingPlay::Setup& setup) {
 }
 
 TEST(LifeSample, RightOnePasses) { EXPECT_EQ(lines_of(violations_of(life({}))), ""); }
+
+/// What INV-1 and INV-2 say of the same play with a defect. Empty if they hold.
+std::string broken_with(std::string_view defect) {
+    nic::checks::Invariants invariants{nic::Profile::primary};
+    RingPlay::Setup setup = life(defect);
+    setup.invariants = &invariants;
+    RingPlay play{setup};
+    play_life(play);
+    play.command(directed::set_promiscuous(1));
+    play.restart_device();
+    // The driver does not come back in time to hide a change of the link.
+    play.card().set_link(false, 0);
+    play.card().request_reset();
+    play.card().set_link(true, 10'000'000);
+    play.run_for(kMillisecond);
+    (void)play.finish();
+    const auto& broken = invariants.broken();
+    return broken ? std::string{broken->invariant} + " " + broken->field : "";
+}
+
+TEST(LifeSample, InvariantsOfTheExplorer) {
+    EXPECT_EQ(broken_with({}), "");
+    EXPECT_EQ(broken_with("M-55"), "INV-1 notification of the configuration space");
+    EXPECT_EQ(broken_with("no defaults"), "INV-2 settings at RESET_DONE");
+    EXPECT_EQ(broken_with("silent discard"), "INV-2 chains of queue 1 when it has stopped");
+}
 
 /// The write of this command to a queue.
 Target command(std::uint32_t queue, std::uint32_t value) {

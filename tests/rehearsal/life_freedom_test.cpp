@@ -7,6 +7,7 @@
 #include <tuple>
 
 #include "host/checks/check.hpp"
+#include "host/checks/invariants.hpp"
 #include "host/checks/spec.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
@@ -167,7 +168,7 @@ class AnyHost {
         // The driver reuses the place only when its last command has ended.
         const std::uint32_t control = play_->control();
         if (play_->memory().used(control) == play_->memory().available(control)) {
-            play_->memory().offer_command(control, 0, bytes);
+            play_->offer_command(bytes);
         }
         play_->card().ring_doorbell(control);
     }
@@ -225,9 +226,11 @@ INSTANTIATE_TEST_SUITE_P(Seeds, LifeFreedoms,
 TEST_P(LifeFreedoms, PassEveryCheck) {
     const auto [seed, part] = GetParam();
     for (const nic::Profile profile : {nic::Profile::primary, nic::Profile::small}) {
+        nic::checks::Invariants invariants{profile};
         RingPlay play{{.habits = {.defect = {}, .seed = seed, .part = part},
                        .options = {},
-                       .profile = profile}};
+                       .profile = profile,
+                       .invariants = &invariants}};
         play.card().allow_slow_dma();
         AnyHost host{play, seed, part};
         play.interrupt([&host](const nic::Access& access, nic::Stimulus& card) {
@@ -256,6 +259,10 @@ TEST_P(LifeFreedoms, PassEveryCheck) {
         play.card().expect_shutdown();
         EXPECT_EQ(play.card().unfinished(), "");
         EXPECT_EQ(lines_of(play.finish()), "");
+        // What the explorer asks holds on every path.
+        EXPECT_EQ(invariants.broken() ? to_string(*invariants.broken()) : "", "");
+        EXPECT_TRUE(nic::checks::Invariants::is_as_wanted(play.card(), profile));
+        EXPECT_FALSE(invariants.command_waits(play.card()));
         EXPECT_EQ(play.card().suite().idle_checks({CheckId::queue, CheckId::time, CheckId::drain}),
                   "");
     }

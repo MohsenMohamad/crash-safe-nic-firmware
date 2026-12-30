@@ -60,6 +60,8 @@ RingPlay::RingPlay(const Setup& setup)
     : memory_{ring_size(setup.profile)},
       latency_{setup.habits.seed, nic::checks::longest_dma_ns(setup.profile)},
       control_{2 * nic::checks::spec::numbers(setup.profile).pairs},
+      invariants_{setup.invariants},
+      follower_{setup.invariants},
       before_{setup.before} {
     nic::PowerOn options = setup.options;
     options.timing = &latency_;
@@ -80,7 +82,7 @@ RingPlay::RingPlay(const Setup& setup)
             }
             return make_machine(of, connected, *target, scheduler, setup.habits);
         },
-        this);
+        this, &follower_);
     run_for(1'000'000);
     card_->set_memory(memory_.regions());
     set_up_rings(setup.base);
@@ -152,8 +154,21 @@ void RingPlay::transmit(std::uint32_t queue, const Bytes& frame) {
     card_->ring_doorbell(queue);
 }
 
-void RingPlay::command(const Bytes& bytes) {
+void RingPlay::after(const nic::Access& /*access*/, nic::Stimulus& stimulus) noexcept {
+    if (invariants_ != nullptr && invariants_->wants_bank()) {
+        invariants_->show_bank(stimulus);
+    }
+}
+
+void RingPlay::offer_command(const Bytes& bytes) {
     memory_.offer_command(control_, 0, bytes);
+    if (invariants_ != nullptr) {
+        invariants_->offer_command(bytes, kAllFeatures);
+    }
+}
+
+void RingPlay::command(const Bytes& bytes) {
+    offer_command(bytes);
     card_->ring_doorbell(control_);
     settle();
 }
