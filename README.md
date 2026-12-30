@@ -69,7 +69,7 @@ ci/run.sh random change
 ```
 
 After that, each of them takes about a minute. The last line is the result, for example
-`guest-smoke: 14 PASS in 53 s, exit 0`.
+`guest-smoke: 16 PASS in 46 s, exit 0`.
 
 ## How it is tested
 
