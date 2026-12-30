@@ -4,9 +4,10 @@ include(GoogleTest)
 
 add_executable(model_tests classifier_test.cpp control_queue_test.cpp delivery_test.cpp
                            device_test.cpp events_test.cpp hardware_test.cpp limiter_test.cpp
-                           packets_test.cpp queue_command_test.cpp queue_setup_test.cpp
-                           rings_test.cpp settings_test.cpp slot_test.cpp timer_test.cpp
-                           transmit_test.cpp watchdog_test.cpp)
+                           packets_test.cpp queue_abort_test.cpp queue_command_test.cpp
+                           queue_setup_test.cpp queue_stop_test.cpp rings_test.cpp
+                           settings_test.cpp slot_test.cpp timer_test.cpp transmit_test.cpp
+                           watchdog_test.cpp)
 target_link_libraries(model_tests PRIVATE model GTest::gtest_main)
 gtest_discover_tests(model_tests TEST_PREFIX model.)
 

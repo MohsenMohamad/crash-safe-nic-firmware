@@ -32,11 +32,13 @@ enum class Counter : std::uint8_t {
     rx_queue = 6,
     rx_no_buffer = 7,
     rx_buffer_size = 8,
+    rx_discard = 9,
     rx_ring_error = 10,
     tx_fetched = 11,
     tx_sent = 12,
     tx_length = 13,
     tx_link = 14,
+    tx_discard = 15,
 };
 inline constexpr std::uint32_t COUNTERS = 16;
 
@@ -46,6 +48,22 @@ struct Operation {
     std::uint64_t begin_ns = 0;
     /// When its latency is over. NEVER if it is stuck or does not run.
     std::uint64_t end_ns = NEVER;
+};
+
+/// An operation of a chain that FORCE has given up. Its end has no effect (QUE-04).
+struct FencedOperation {
+    std::uint32_t queue = 0;
+    std::uint64_t chain = 0;
+    DmaStep step = DmaStep::data;
+    std::uint64_t end_ns = NEVER;
+};
+
+/// The frame on the wire. It leaves completely, whatever happens to its chain.
+struct Transmission {
+    std::uint32_t queue = 0;
+    std::uint64_t chain = 0;
+    std::vector<std::uint8_t> frame;
+    std::uint64_t end_ns = 0;
 };
 
 /// A frame that the device has received and not finished. It holds its settings bank.
@@ -110,6 +128,9 @@ struct VirtQueue {
     std::uint16_t next = 0;   ///< The next index to fetch.
     std::uint16_t used = 0;   ///< The index of the next used element.
     bool look_again = false;  ///< A chain has ended, so there may be a place.
+    /// Chains given up since the queue entered ABORTING.
+    std::uint16_t discarded = 0;
+    std::uint32_t unreported = 0;  ///< Used chains that wait for the notification of COA-05.
 
     Bucket bucket;
     bool throttled = false;

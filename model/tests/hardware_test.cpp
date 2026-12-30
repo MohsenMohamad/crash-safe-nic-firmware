@@ -131,7 +131,31 @@ class Copy : public testing::Test {
         hardware.close();
     }
 
+    void command_queue(Hardware& hardware, std::uint32_t queue, std::uint32_t code) {
+        access(hardware, {.address = queue_at(queue, REG_Q_CMD), .value = code, .write = true});
+    }
+
+    /// Runs the second part with the original and with a copy, and returns what both record.
+    Entries continue_twice(Hardware& original) {
+        // The memory is the host's, so each run needs the same bytes.
+        const std::vector<std::uint8_t> memory = ram_.read(GuestRam::BASE, GuestRam::SIZE);
+        const std::uint64_t number = recording_.next_number();
+        Hardware copy = original;
+
+        second_part(original);
+        const Entries expected = recording_.take();
+        const std::vector<std::uint8_t> result = ram_.read(GuestRam::BASE, GuestRam::SIZE);
+
+        ram_.write(GuestRam::BASE, memory);
+        recording_.restart(number, copy.now_ns());
+        second_part(copy);
+        EXPECT_EQ(recording_.take(), expected);
+        EXPECT_EQ(ram_.read(GuestRam::BASE, GuestRam::SIZE), result);
+        return expected;
+    }
+
     GuestRam ram_;
+    Latencies latencies_;  // Never changes during a run, so both can ask it.
     Recording recording_;
     Recording other_recording_;
     Nothing scheduler_;
@@ -158,30 +182,45 @@ TEST_F(Copy, ContinuesLikeTheOriginal) {
 
 TEST_F(Copy, ContinuesWithChainsInFlight) {
     PowerOn options = options_;
-    Latencies latencies;  // Never changes, so both can ask it.
-    options.timing = &latencies;
-    latencies.set(3, DmaStep::data, 50'000);
+    options.timing = &latencies_;
+    latencies_.set(3, DmaStep::data, 50'000);
     Hardware original{Profile::small, options, recording_};
     first_part(original);
     start_queues(original);
     EXPECT_FALSE(has_fault(recording_.take()));
-    // The memory is the host's, so each run needs the same bytes.
-    const std::vector<std::uint8_t> memory = ram_.read(GuestRam::BASE, GuestRam::SIZE);
-    const std::uint64_t number = recording_.next_number();
-    Hardware copy = original;
-
-    second_part(original);
-    const Entries expected = recording_.take();
-    const std::vector<std::uint8_t> result = ram_.read(GuestRam::BASE, GuestRam::SIZE);
+    const Entries entries = continue_twice(original);
     for (const Observed kind : {Observed::frame_sent, Observed::fetch, Observed::notify}) {
-        EXPECT_GT(std::ranges::count(expected, kind, &Entry::kind), 3) << name(kind);
+        EXPECT_GT(std::ranges::count(entries, kind, &Entry::kind), 3) << name(kind);
     }
+}
 
-    ram_.write(GuestRam::BASE, memory);
-    recording_.restart(number, copy.now_ns());
-    second_part(copy);
-    EXPECT_EQ(recording_.take(), expected);
-    EXPECT_EQ(ram_.read(GuestRam::BASE, GuestRam::SIZE), result);
+/// A queue in each state, a frame on the wire without its chain, and a fenced operation.
+TEST_F(Copy, ContinuesWithChainsThatAreGivenUp) {
+    PowerOn options = options_;
+    options.timing = &latencies_;
+    latencies_.set(5, DmaStep::data, 50'000);
+    latencies_.set(3, DmaStep::data, 50'000);
+    Hardware original{Profile::small, options, recording_};
+    first_part(original);
+    start_queues(original);
+    command_queue(original, 0, kAbort);
+    command_queue(original, 1, kAbort);
+    command_queue(original, 1, kForce);
+    command_queue(original, 3, kAbort);
+    command_queue(original, 3, kForce);
+    command_queue(original, 3, kResume);
+    command_queue(original, 4, kStop);
+    EXPECT_FALSE(has_fault(recording_.take()));
+    const Entries entries = continue_twice(original);
+    for (const Observed kind : {Observed::frame_sent, Observed::fetch, Observed::discard}) {
+        EXPECT_GT(std::ranges::count(entries, kind, &Entry::kind), 0) << name(kind);
+    }
+    EXPECT_GT(std::ranges::count_if(entries,
+                                    [](const Entry& entry) {
+                                        return entry.kind == Observed::dma_end &&
+                                               (entry.value & NO_EFFECT) != 0;
+                                    }),
+              0);
 }
 
 TEST_F(Copy, SameCallsGiveTheSameRecord) {

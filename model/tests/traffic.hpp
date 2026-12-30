@@ -24,7 +24,22 @@
 
 namespace nic {
 
-constexpr std::uint32_t kStartCommand = 1;  // Of Q_CMD.
+// Of Q_CMD.
+constexpr std::uint32_t kStartCommand = 1;
+constexpr std::uint32_t kStop = 2;
+constexpr std::uint32_t kAbort = 3;
+constexpr std::uint32_t kResume = 4;
+constexpr std::uint32_t kRelease = 5;
+constexpr std::uint32_t kForce = 6;
+
+// Of Q_STATE.
+constexpr std::uint32_t kDisabled = 0;
+constexpr std::uint32_t kRun = 1;
+constexpr std::uint32_t kStopping = 2;
+constexpr std::uint32_t kAborting = 3;
+constexpr std::uint32_t kHalted = 4;
+constexpr std::uint32_t kError = 5;
+
 constexpr std::uint64_t kStuck = DmaTiming::STUCK;
 
 /// Latencies by the number of the chain. Everything else takes 1 µs.
@@ -119,10 +134,15 @@ struct Traffic {
     }
     /// Returns the time of the command.
     // NOLINTNEXTLINE(modernize-use-nodiscard): many tests do not need it.
-    std::uint64_t start(std::uint32_t queue) const {
+    std::uint64_t command(std::uint32_t queue, std::uint32_t code) const {
         const std::uint64_t time = now();
-        device->write(queue_at(queue, REG_Q_CMD), kStartCommand);
+        device->write(queue_at(queue, REG_Q_CMD), code);
         return time;
+    }
+    // NOLINTNEXTLINE(modernize-use-nodiscard): the same.
+    std::uint64_t start(std::uint32_t queue) const { return command(queue, kStartCommand); }
+    [[nodiscard]] std::uint32_t state(std::uint32_t queue) const {
+        return peek(queue, REG_Q_STATE);
     }
     void write(std::uint32_t queue, std::uint32_t offset, std::uint32_t value) const {
         device->write(queue_at(queue, offset), value);

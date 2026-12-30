@@ -88,8 +88,8 @@ struct State {
     std::array<VirtQueue, 9> queues{};  ///< Every profile has the room of the largest one.
     std::uint64_t fetched = 0;          ///< Chains fetched, which is the number of the next one.
     std::array<std::uint32_t, COUNTERS> counters{};
-    std::optional<std::uint32_t> sender;  ///< The TX queue whose frame is on the wire.
-    std::uint64_t sent_ns = 0;            ///< When that frame has left.
+    std::vector<FencedOperation> fenced;
+    std::optional<Transmission> sending;
     std::uint32_t next_sending_pair = 0;  ///< The first one that the wire asks, by DEV-09.
 
     // What the firmware has read last, for the races R11 and R13.
