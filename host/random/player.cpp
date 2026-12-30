@@ -47,9 +47,6 @@ constexpr std::uint64_t kWaitLimitNs = 100'000'000;
 /// some lost events. Behind it the checks have reported whatever is late.
 constexpr std::uint64_t kQueueShutdownNs = 150'000'000;
 
-/// A command that is older has waited for an old generation.
-constexpr std::uint64_t kOldCommandNs = 40'000'000;
-
 /// What decides about a queue command.
 constexpr std::uint32_t kForce = 6;
 
@@ -105,13 +102,9 @@ class Table final : private Scheduler, private Observer {
     }
     void act_at_place(bool after);
     void act_between_passes(const Action& action);
-    [[nodiscard]] bool nears_deadline() const;
     [[nodiscard]] bool must_wait(const Action& action) const;
     void act(const Action& action);
     void act_on_queue(const Action& action);
-    [[nodiscard]] bool has_waiting_frame(std::uint32_t queue) const;
-    [[nodiscard]] bool has_command(std::uint32_t queue) const;
-    [[nodiscard]] bool frees_place(const FinishDma& finish) const;
     void offer(const OfferChains& chains);
     void start(const BringUp& start);
     void enable(const SetEnable& enable);
@@ -167,17 +160,10 @@ void Table::before(const Access& /*access*/, Stimulus& /*stimulus*/) noexcept {
 void Table::after(const Access& /*access*/, Stimulus& /*stimulus*/) noexcept { act_at_place(true); }
 
 void Table::act_at_place(bool after) {
-    if (placed_ == nullptr || accesses_ < place_.access) {
+    if (placed_ == nullptr || accesses_ < place_.access || place_.after != after) {
         return;
     }
-    // The wire and the queues choose behind everything of this time. So the end of an
-    // operation never comes at the same time as a write behind it.
-    const bool behind = place_.after || std::holds_alternative<FinishDma>(*placed_);
-    if (behind != after) {
-        return;
-    }
-    const bool too_near = std::holds_alternative<FinishDma>(*placed_) && nears_deadline();
-    if (must_wait(*placed_) || too_near) {
+    if (must_wait(*placed_)) {
         // The first later access at which it is possible.
         return;
     }
@@ -195,17 +181,6 @@ void Table::act_between_passes(const Action& action) {
         // comes at another one, and it does not matter when a card lets them choose.
         card_.run_until(card_.now_ns() + 1);
     }
-}
-
-/// Whether this pass begins so shortly before the deadline of a queue that the checks count
-/// it as one behind it. They then expect no call of the reconciler in the pass that really is
-/// behind it, if they have seen the queue in HALTED now.
-bool Table::nears_deadline() const {
-    const checks::Timeline& timeline = card_.suite().timeline();
-    const auto now = timeline.cpu.pass_time();
-    const auto deadline = timeline.reconciler.earliest_deadline();
-    return now && deadline && !checks::spec::reached(*now, *deadline) &&
-           checks::spec::reached(*now + checks::spec::kDeadlineToleranceUs, *deadline);
 }
 
 /// A command needs an empty slot, and the start of a driver the end of the reset.
@@ -288,45 +263,14 @@ void Table::act_on_queue(const Action& action) {
     } else if (const auto* stick = std::get_if<Stick>(&action)) {
         latencies_.stick({stick->chain, stick->step});
     } else if (const auto* finish = std::get_if<FinishDma>(&action)) {
-        if (latencies_.is_under_way({finish->chain, finish->step}) && !frees_place(*finish)) {
+        if (latencies_.is_under_way({finish->chain, finish->step})) {
             card_.finish_dma(finish->chain, finish->step);
         }
     }
 }
 
-/// Whether a TX queue in RUN has a chain that it has not fetched.
-bool Table::has_waiting_frame(std::uint32_t queue) const {
-    return queue % 2 == 1 && queue < 2 * device().numbers().pairs &&
-           device().queue_state(queue) == checks::spec::kRun &&
-           driver_->offered(queue) != card_.suite().timeline().rings.queues().at(queue).next;
-}
-
-/// Whether the control queue has a command that is not over.
-bool Table::has_command(std::uint32_t queue) const {
-    const auto& at = card_.suite().timeline().rings.queues().at(queue);
-    return queue == 2 * device().numbers().pairs &&
-           (!at.chains.empty() || driver_->offered(queue) != at.next);
-}
-
-/// Whether this can end a chain while another one waits for its place. The device may look
-/// at that one a moment later at the same time, but its registers are compared at once.
-bool Table::frees_place(const FinishDma& finish) const {
-    const auto& rings = card_.suite().timeline().rings;
-    for (std::uint32_t queue = 1; queue < rings.queues().size(); queue += 2) {
-        if (rings.chain(queue, finish.chain) != nullptr) {
-            return has_waiting_frame(queue);
-        }
-    }
-    return false;
-}
-
 void Table::offer(const OfferChains& chains) {
-    const bool beyond = chains.cause == std::to_underlying(reference::Cause::pending_count);
-    // A device that waits for tokens keeps what it has read. Whether a doorbell makes it read
-    // the index again is open, so no wrong one comes while a chain waits. A command must not
-    // meet it either: given up and offered again, it stays behind the error.
-    const bool open = beyond && (has_waiting_frame(chains.queue) || has_command(chains.queue));
-    if (device().driver_ok() && !open && driver_->offer(chains) && chains.kick) {
+    if (device().driver_ok() && driver_->offer(chains) && chains.kick) {
         card_.ring_doorbell(chains.queue);
     }
 }
@@ -350,13 +294,6 @@ void Table::start(const BringUp& start) {
 
 void Table::enable(const SetEnable& enable) {
     if (device().host_enabled(enable.queue) == enable.on) {
-        return;
-    }
-    // The checks count the time of a command from its first moment in the slot again when its
-    // queue comes back, also what an old generation has cost.
-    const auto& command = card_.suite().timeline().host.command();
-    if (command && command->posted_ns + kOldCommandNs < card_.now_ns() &&
-        enable.queue == 2 * device().numbers().pairs) {
         return;
     }
     const std::uint32_t state = device().queue_state(enable.queue);

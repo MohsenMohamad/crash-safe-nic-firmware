@@ -78,13 +78,13 @@ INSTANTIATE_TEST_SUITE_P(
         // Seen only by a read between the first write of a transaction and its commit.
         ShrinkCase{.flaw = "shown_shadow", .seed = 97, .operations = 2, .decision = true},
         ShrinkCase{.flaw = "short_length", .seed = 17, .operations = 2, .queues = true},
-        ShrinkCase{.flaw = "accepted_indirect", .seed = 131, .operations = 2, .queues = true},
-        ShrinkCase{.flaw = "loud", .seed = 53, .operations = 5, .queues = true},
+        ShrinkCase{.flaw = "accepted_indirect", .seed = 53, .operations = 1, .queues = true},
+        ShrinkCase{.flaw = "loud", .seed = 31, .operations = 2, .queues = true},
         // The number of the stuck chain follows when chains in front of it are removed.
         ShrinkCase{.flaw = "no_force",
                    .profile = Profile::primary,
                    .seed = 131,
-                   .operations = 8,
+                   .operations = 3,
                    .queues = true}),
     testing::PrintToStringParamName());
 

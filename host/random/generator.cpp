@@ -428,12 +428,9 @@ SetLink Generator::link(bool is_up) {
     if (!up) {
         return {.up = false, .rate_kbit = 0};
     }
-    // Without the highest one with queues: a sudden fall from there leaves the other queues
-    // with more than the link has, until the allocator of a later stage comes.
-    const std::span rates{kRates};
     const auto rate =
         random_.percent(70)
-            ? random_.pick(rates.first(queues_ ? kRates.size() - 1 : kRates.size()))
+            ? random_.pick(kRates)
             : static_cast<std::uint32_t>(random_.between(checks::kLowestRateKbit, 100'000'000));
     return {.up = true, .rate_kbit = rate};
 }

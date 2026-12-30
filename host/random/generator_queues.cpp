@@ -270,9 +270,8 @@ OfferChains Generator::transmit_chains() {
     const auto length = static_cast<std::uint32_t>(random_.between(60, 200));
     const std::uint32_t frame = random_.percent(20) ? at_limit : length;
     chains.pieces = split(reference::kHeaderBytes + frame, false, ring_entries_ / 2);
-    // Always with the doorbell. The device may also see a chain without one (DEV-11), and
-    // what Q_THROTTLED shows if the limiter holds that one is an open question.
-    chains.kick = true;
+    // The device may also see a chain without a doorbell (DEV-11).
+    chains.kick = random_.percent(85);
     return chains;
 }
 

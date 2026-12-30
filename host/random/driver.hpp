@@ -48,10 +48,6 @@ class Driver {
     void set_quiet(std::uint32_t queue, bool on);
     /// Makes the damaged chain the one that was meant. Only while the queue is at rest.
     void repair(std::uint32_t queue);
-    /// The available index behind the last legal chain.
-    [[nodiscard]] std::uint16_t offered(std::uint32_t queue) const {
-        return queues_.at(queue).offered;
-    }
     [[nodiscard]] bool is_damaged(std::uint32_t queue) const {
         return !queues_.at(queue).damage.empty();
     }
