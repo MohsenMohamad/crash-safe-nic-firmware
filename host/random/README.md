@@ -111,19 +111,6 @@ With part 2 a run has these operations too, and nothing has to be switched on by
 | Rare orders | Some operations are aimed at the first accesses of a pass near a deadline, a stop or a reset, because the plan asks for these races |
 | Shutdown | All TX queues are disabled. Half of the stuck operations are ended, the others wait for FORCE |
 
-Where the rules leave an order open, the driver does not go. Each line has a legal neighbor
-that it does.
-
-| Left out | Reason |
-| --- | --- |
-| The available index is too large while a TX frame waits | Whether a doorbell makes a queue read it that waits for tokens is open |
-| The same on the control queue while a command is not over | A command that was given up then never ends, but its time limit still runs |
-| A TX chain without a doorbell | The device may see it all the same. What Q_THROTTLED shows if the limiter then holds it is open |
-| The control queue is disabled with a command older than 40 ms | Its time limit begins again with the queue and also counts the time of a held old generation |
-| An operation ends by hand in a pass at most 100 µs before a deadline of the reconciler | The checks count this pass as one behind the deadline |
-| An operation ends by hand and makes room for a TX frame that waits | The device may look at that frame a moment later at the same time |
-| A link rate of 2³² − 1 kbit/s | The rates that the firmware gave before cannot fit a lower rate at once |
-
 ## Replay file
 
 One JSON object per line, without spaces, in this order. The program accepts only lines

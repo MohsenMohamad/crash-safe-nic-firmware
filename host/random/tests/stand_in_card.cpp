@@ -303,6 +303,7 @@ bool StandInCard::wait(std::optional<std::uint64_t> time_ns) {
 std::uint32_t StandInCard::read(std::uint32_t address) {
     settle(now_ns_, false);
     scheduler_->before({.address = address, .value = 0, .write = false}, *this);
+    settle(now_ns_, false);
     const std::uint32_t value = load(address);
     record(Observed::read, address, value);
     if (address == spec::reg(REG_HOST_STATE)) {
@@ -325,6 +326,7 @@ void StandInCard::write(std::uint32_t address, std::uint32_t value) {
     const Access access{.address = address, .value = value, .write = true};
     settle(now_ns_, false);
     scheduler_->before(access, *this);
+    settle(now_ns_, false);
     record(Observed::write, address, value);
     store(address, value);
     scheduler_->after(access, *this);

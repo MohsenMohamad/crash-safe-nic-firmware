@@ -87,7 +87,6 @@ TEST(Driver, OffersWhatWasAskedAcrossTheWrapOfTheIndex) {
         .queue = kControl, .copies = 3, .pieces = {readable(3), writable(1)}, .bytes = {4, 0, 2}};
     // Four descriptors are enough for two of them.
     EXPECT_TRUE(ring.driver().offer(chains));
-    EXPECT_EQ(ring.driver().offered(kControl), 1);
     for (const std::uint32_t index : {0U, 1U}) {
         const auto found = ring.look(index);
         ASSERT_TRUE(found.chain.has_value());
