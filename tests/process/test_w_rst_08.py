@@ -44,7 +44,7 @@ def test_driver_reload(boot, device):
     testbed = boot(device)
     with testbed:
         reload_driver(testbed, address=ADDRESS)
-    assert reload_problems(testbed.nic, PINGS_BEFORE, PINGS_AFTER) == []
+    assert reload_problems(testbed.nic, PINGS_BEFORE, PINGS_AFTER, ADDRESS) == []
 
 
 def test_neighbor_without_firmware(boot, request):
