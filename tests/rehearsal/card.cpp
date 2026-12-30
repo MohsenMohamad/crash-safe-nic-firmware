@@ -237,12 +237,17 @@ void Card::set_driver_ok(std::uint64_t features) {
     }
     levels.push_back({.offset = REG_HOST_STATE, .value = host_state_});
     changed(EVENT_HOST, levels);
+    if (std::exchange(link_owed_, false) && !has("no notice at DRIVER_OK")) {
+        record(Observed::config_notify, 0, 0);
+    }
 }
 
 void Card::request_reset() {
     if (host_state_ != 1) {
         host_state_ = has("M-06") ? host_state_ | 1U : 1;
         reset_unseen_ = true;
+        reset_asked_ = true;
+        link_owed_ = false;
         changed(EVENT_HOST, {{.offset = REG_HOST_STATE, .value = host_state_}});
     }
 }
@@ -895,10 +900,13 @@ bool Card::store(std::uint32_t address, std::uint32_t value) {
             offered_[1] = value;
             return true;
         case REG_HOST_STATUS:
-            if (std::exchange(status_, value & 1U) != (value & 1U) &&
-                !has("no notice of the link") && habits_.part >= 2 &&
-                (host_state_ == spec::kDriverOk || has("M-55"))) {
+            if (std::exchange(status_, value & 1U) == (value & 1U) || habits_.part < 2) {
+                return true;
+            }
+            if (host_state_ == spec::kDriverOk || has("M-55")) {
                 record(Observed::config_notify, 0, 0);
+            } else if (reset_asked_) {
+                link_owed_ = !has("two changes are none") || !link_owed_;
             }
             return true;
         case REG_CC_DONE:

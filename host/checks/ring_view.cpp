@@ -33,9 +33,6 @@ std::uint64_t after(std::uint64_t begin_ns, std::uint64_t latency_ns) {
     return latency_ns == DmaTiming::STUCK ? latency_ns : begin_ns + latency_ns;
 }
 
-/// QUE-07: the control queue fetches a discarded chain again. RX and TX queues do not.
-bool fetches_again(Direction direction) { return direction == Direction::control; }
-
 /// Whether `index` comes before `next`, modulo 2^16.
 bool is_earlier(std::uint16_t index, std::uint16_t next) {
     return static_cast<std::uint16_t>(index - next) >= 0x8000U;
@@ -596,7 +593,8 @@ void RingView::discard(const Observation& entry, const DeviceView& device) {
                              .value = DROP_BASE + std::to_underlying(Counter::rx_discard),
                              .time_ns = entry.time_ns});
     }
-    if (fetches_again(queue.direction) && is_earlier(gone.index, queue.next)) {
+    // QUE-07: RESUME begins with the oldest discarded chain.
+    if (is_earlier(gone.index, queue.next)) {
         queue.next = gone.index;
     }
     queue.discarded.push_back(std::move(gone));

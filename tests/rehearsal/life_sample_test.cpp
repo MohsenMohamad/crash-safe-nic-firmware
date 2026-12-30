@@ -44,7 +44,7 @@ RingPlay::Setup life(std::string_view defect, Edit tamper = nullptr) {
 /// The play: queue 3 stops with a frame of 200 us, then the link falls. Queue 1 stops with a
 /// stuck frame and starts again, and the frame ends late. At a reset a received frame and one
 /// to send are on their way.
-/// Chain 0 is that of queue 3, 1 that of queue 1.
+/// Chain 0 is that of queue 3, 1 that of queue 1, and 2 the same one again.
 void play_life(RingPlay& play) {
     nic::checks::JudgedMachine& card = play.card();
     card.allow_slow_dma();
@@ -124,7 +124,8 @@ std::vector<Sample> card_samples() {
         {"IndexBehindAbort", CheckId::ring, "queue states",
          followed_by(command(1, spec::kAbortQueue), Observed::used_index, 1, 1, 1)},
         {"FetchInAReset", CheckId::chain, "QUE-06",
-         followed_by(kResetSet, Observed::fetch, 5, 1, 4)},
+         followed_by(kResetSet, Observed::fetch, 5, 1, 5)},
+        {"DiscardedChainIsLost", CheckId::ring, "VHU-04", nullptr, "discarded chains are lost"},
         {"DiscardBehindStop", CheckId::chain, "SYS-06",
          followed_by(command(3, spec::kStopQueue), Observed::discard, 3, 0, 0)},
         {"DiscardOfAnotherChain", CheckId::chain, "SYS-06",
@@ -189,6 +190,36 @@ TEST(LifeSample, HaltedTooLate) {
             expect_among(found, CheckId::time, "QRC-03");
         }
     }
+}
+
+/// The link falls and comes back while a reset is on its way.
+std::vector<Violation> link_in_a_reset(const RingPlay::Setup& setup) {
+    RingPlay play{setup};
+    play.run_for(kMillisecond);
+    int changes = 0;
+    play.interrupt([&changes](const nic::Access& access, nic::Stimulus& card) {
+        const bool aborts = access.write && access.address == spec::queue_reg(0, REG_Q_CMD);
+        if (aborts && changes == 0) {
+            card.set_link(false, 0);
+        } else if (access.write && access.address == spec::reg(REG_HOST_STATUS)) {
+            card.set_link(true, 10'000'000);
+            ++changes;
+        }
+    });
+    play.restart_device();
+    play.interrupt(nullptr);
+    play.run_for(kMillisecond);
+    EXPECT_EQ(changes, 2);
+    return play.finish();
+}
+
+TEST(LifeSample, LinkInAReset) {
+    EXPECT_EQ(lines_of(link_in_a_reset(life({}))), "");
+    for (const std::string_view defect : {"no notice at DRIVER_OK", "two changes are none"}) {
+        expect_found(link_in_a_reset(life(defect)), CheckId::notify, "HIF-04");
+    }
+    expect_found(link_in_a_reset(life({}, twice(at(Observed::config_notify)))), CheckId::notify,
+                 "HIF-04");
 }
 
 TEST(LifeSample, ResetTooLate) {

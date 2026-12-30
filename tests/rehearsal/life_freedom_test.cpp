@@ -73,9 +73,12 @@ class AnyHost {
             return;
         }
         const std::uint32_t queue = command ? place->queue : any(play_->control() + 1);
-        switch (any(6)) {
+        switch (any(7)) {
             case 0:
                 card.request_reset();
+                break;
+            case 4:
+                card.set_link(any(2) == 0, 10'000'000);
                 break;
             case 1:
             case 2:

@@ -880,26 +880,39 @@ void NotifyCheck::pass_time(const Observation& at, const Timeline& before) {
     }
 }
 
-/// HIF-04: a changed HOST_STATUS notifies the host once, at the write, if DRIVER_OK is set.
-/// DRIVER_OK itself notifies nothing, whatever changed during a reset.
+/// HIF-04: a changed HOST_STATUS notifies the host once, at the write if DRIVER_OK is set.
+/// Behind a reset request it does so when DRIVER_OK rises, once for all changes until then.
 void NotifyCheck::check_status(const Observation& entry, const Timeline& before) {
     if (status_ns_ && *status_ns_ != entry.time_ns) {
         fail(entry, "HIF-04", "notification of the configuration space",
-             std::format("one at {} ns, when HOST_STATUS changed", *status_ns_), "none");
+             std::format("one at {} ns", *status_ns_), "none");
         status_ns_.reset();
     }
-    const bool ready = (before.device.value(spec::reg(REG_HOST_STATE), entry.time_ns).value_or(0) &
-                        spec::kDriverOk) != 0;
+    const std::uint32_t host =
+        before.device.value(spec::reg(REG_HOST_STATE), entry.time_ns).value_or(0);
+    const bool ready = (host & spec::kDriverOk) != 0;
     if (entry.kind == Observed::write && entry.address == spec::reg(REG_HOST_STATUS)) {
         const auto shown = before.device.value(entry.address, entry.time_ns);
-        if (ready && shown && ((*shown ^ entry.value) & 1U) != 0) {
+        const bool changed = shown && ((*shown ^ entry.value) & 1U) != 0;
+        if (changed && ready) {
+            status_ns_ = entry.time_ns;
+        } else if (changed) {
+            owed_ = reset_asked_;
+        }
+    } else if (entry.kind == Observed::level && entry.address == spec::reg(REG_HOST_STATE)) {
+        const std::uint32_t rises = entry.value & ~host;
+        if ((rises & spec::kResetRequest) != 0) {
+            reset_asked_ = true;
+            owed_ = false;
+        }
+        if ((rises & spec::kDriverOk) != 0 && std::exchange(owed_, false)) {
             status_ns_ = entry.time_ns;
         }
     } else if (entry.kind == Observed::config_notify) {
         sampled();
         if (!status_ns_) {
             fail(entry, "HIF-04", "notification of the configuration space",
-                 "none without a change of HOST_STATUS while DRIVER_OK is set", "one");
+                 "none without a new change of HOST_STATUS", "one");
         }
         status_ns_.reset();
     }
