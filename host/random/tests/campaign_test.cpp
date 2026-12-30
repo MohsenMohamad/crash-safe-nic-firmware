@@ -95,7 +95,7 @@ TEST(Total, AsksForEachBinAndEachCheck) {
     for (const auto& [name, count] : names.activity()) {
         report.activity[name] = minimum_of(name);
     }
-    for (const checks::CheckId check : kChecks) {
+    for (const checks::CheckId check : checks_of(false)) {
         report.judged.emplace(checks::name(check));
     }
     const auto missing = [](const SeedReport& one) {

@@ -325,7 +325,7 @@ std::vector<std::string> Total::missing() const {
     for (const auto& [name, count] : names.activity()) {
         require(activity_, name, minimum_of(name));
     }
-    for (const checks::CheckId check : kChecks) {
+    for (const checks::CheckId check : checks_of(false)) {
         if (!judged_.contains(std::string{name(check)})) {
             lines.push_back(std::format("{} never had anything to judge", name(check)));
         }

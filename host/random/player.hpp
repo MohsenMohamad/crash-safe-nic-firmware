@@ -5,15 +5,20 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 
 #include "host/checks/check.hpp"
 #include "host/checks/coverage.hpp"
 #include "host/checks/judged.hpp"
 #include "host/random/operation.hpp"
+#include "host/reference/ring.hpp"
 #include "interface/testbench.hpp"
 
 namespace nic::random {
@@ -28,14 +33,36 @@ struct Card {
     std::chrono::milliseconds step_limit{0};
     /// Where each episode leaves its record, in the place of the one before.
     std::optional<std::filesystem::path> save = std::nullopt;
+    /// Whether firmware and device model both have part 2 of stage 3: queues that stop.
+    bool queues = false;
 };
 
-/// Every check that judges a card of stage 2.
-inline constexpr std::array<checks::CheckId, checks::kCheckCount> kChecks = {
+/// Every check that judges a card without queues, and behind them those of the queues.
+inline constexpr std::array<checks::CheckId, 19> kChecks = {
     checks::CheckId::harness, checks::CheckId::registers,   checks::CheckId::loop,
     checks::CheckId::time,    checks::CheckId::trace,       checks::CheckId::host,
     checks::CheckId::restart, checks::CheckId::acknowledge, checks::CheckId::bank,
-    checks::CheckId::window,  checks::CheckId::classifier};
+    checks::CheckId::window,  checks::CheckId::classifier,  checks::CheckId::ring,
+    checks::CheckId::chain,   checks::CheckId::dma,         checks::CheckId::count,
+    checks::CheckId::notify,  checks::CheckId::queue,       checks::CheckId::rate,
+    checks::CheckId::drain};
+[[nodiscard]] constexpr std::span<const checks::CheckId> checks_of(bool queues) {
+    return std::span{kChecks}.first(queues ? kChecks.size() : checks::kCheckCount);
+}
+
+/// The counts of host/checks and of this library by name. A seed runs in a process of its
+/// own, so they reach the program that adds them up as text.
+using Counts = std::map<std::string, std::uint64_t>;
+
+/// The activity that docs/verification/plan.md asks for besides from part 2 on.
+inline constexpr std::string_view kResets = "resets";
+inline constexpr std::string_view kForcedStops = "forced stops";
+inline constexpr std::array<std::pair<std::string_view, reference::Counter>, 5> kQueueDrops = {
+    {{"drops with QUEUE", reference::Counter::rx_queue},
+     {"drops with NO_BUFFER", reference::Counter::rx_no_buffer},
+     {"drops with BUFFER_SIZE", reference::Counter::rx_buffer_size},
+     {"drops with DISCARD", reference::Counter::rx_discard},
+     {"drops with RING_ERROR", reference::Counter::rx_ring_error}}};
 
 /// PASS, FAIL and ERROR of docs/automation.md.
 enum class State : std::uint8_t { pass, fail, error };
@@ -63,6 +90,10 @@ struct Played {
     /// Of every entry of the record and the active settings at the end.
     std::uint64_t hash = 0;
     checks::Coverage coverage;
+    /// With queues: the bins that touch them, resets, forced stops and the drops that need a
+    /// queue. Empty if a check failed.
+    Counts queue_bins;
+    Counts queue_activity;
     /// The checks that judged something.
     std::set<checks::CheckId> sampled;
 };
@@ -73,8 +104,8 @@ using Source = std::function<std::optional<Operation>(const checks::Suite&)>;
 using Listener = std::function<void(const Operation&)>;
 
 /// Runs one episode from the power-on to the shutdown of docs/verification/plan.md, or to
-/// the first failure. An exception from the card, or from what looks at it, ends the
-/// process like any other crash.
+/// the first failure. An episode with rings needs a card with queues. An exception from the card,
+/// or from what looks at it, ends the process like any other crash.
 [[nodiscard]] Played play(const Card& card, const Beginning& beginning, const Source& source,
                           const Listener& listener = {});
 /// Runs the operations of an episode that is there already.
