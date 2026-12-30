@@ -82,6 +82,9 @@ class Model {
     const Execution& post(Bytes command, std::uint64_t features);
     /// The status is visible to the host.
     void complete();
+    /// The control queue is aborted. The driver never learns the status. The settings stay as
+    /// the last COMMIT has left them.
+    void drop(bool committed);
     /// RESET_DONE. A pending command is dropped, and the address stays (RST-03, RST-04).
     void reset();
 

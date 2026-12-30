@@ -28,6 +28,8 @@ namespace {
 using reference::Cause;
 using reference::Direction;
 
+constexpr std::array<DmaStep, 4> kAllSteps = {DmaStep::data, DmaStep::status, DmaStep::element,
+                                              DmaStep::index};
 constexpr std::array<std::string_view, 4> kSteps = {"data", "status", "element", "index"};
 
 std::string_view name(DmaStep step) { return kSteps.at(std::to_underlying(step)); }
@@ -139,6 +141,7 @@ void RingCheck::check_settled(const Observation& entry, const Timeline& before) 
             fail(entry, rule_of(cause), std::format("state of queue {}", queue),
                  std::format("ERROR with cause {}", cause_text(cause)), "RUN");
         }
+        check_halted(entry, before, queue);
         if (before.device.queue_state(queue) == spec::kError && at.told_error &&
             at.told_error->second == 0) {
             fail(entry, "queue states", std::format("Q_ERR of queue {} in ERROR", queue), "a cause",
@@ -147,14 +150,55 @@ void RingCheck::check_settled(const Observation& entry, const Timeline& before) 
     }
 }
 
+/// A queue that leaves RUN is HALTED when its last chain has gone, and not before.
+void RingCheck::check_halted(const Observation& entry, const Timeline& before,
+                             std::uint32_t queue) {
+    const auto& at = before.rings.queues()[queue];
+    const bool halted = before.device.queue_state(queue) == spec::kHalted;
+    if (at.halted_ns == before.rings.now_ns()) {
+        sampled();
+        if (!halted) {
+            fail(entry, "queue states", std::format("Q_STATE of queue {}", queue),
+                 std::format("HALTED at {} ns, when nothing is in flight", before.rings.now_ns()),
+                 std::to_string(before.device.queue_state(queue)));
+        }
+    } else if (halted && !at.chains.empty()) {
+        fail(entry, "queue states", std::format("Q_STATE of queue {}", queue),
+             std::format("not HALTED with {} chains in flight", at.chains.size()), "HALTED");
+    }
+}
+
+void RingCheck::check_state(const Observation& entry, const Timeline& before, std::uint32_t queue) {
+    const std::uint32_t state = before.device.queue_state(queue);
+    if (entry.value == spec::kError) {
+        if (state != spec::kRun || before.device.reset_requested()) {
+            fail(entry, before.device.reset_requested() ? "QUE-06" : "queue states",
+                 std::format("Q_STATE of queue {}", queue),
+                 "5 only from RUN, while no reset is requested",
+                 std::format("5 in state {}", state));
+        }
+        return;
+    }
+    // STOP and ABORT without a chain change the state themselves, but may tell it too.
+    const auto& at = before.rings.queues().at(queue);
+    const bool at_command = at.halted_ns == entry.time_ns && at.left_ns == entry.time_ns;
+    const bool leaves = state == spec::kStopping || state == spec::kAborting;
+    if (entry.value != spec::kHalted || !(leaves || at_command)) {
+        fail(entry, "queue states", std::format("Q_STATE of queue {}", queue),
+             before.part >= 2 ? "5, or 4 behind STOPPING and ABORTING: no other state is entered "
+                                "without a command"
+                              : "5, the only state that a queue enters by itself here",
+             std::format("{} in state {}", entry.value, state));
+    }
+}
+
 void RingCheck::check_level(const Observation& entry, const Timeline& before) {
     const auto found = spec::queue_register(entry.address, before.device.numbers().queues());
     if (!found) {
         return;
     }
-    if (found->offset == REG_Q_STATE && entry.value != spec::kError) {
-        fail(entry, "queue states", std::format("Q_STATE of queue {}", found->queue),
-             "5, the only state that a queue enters by itself here", std::to_string(entry.value));
+    if (found->offset == REG_Q_STATE) {
+        check_state(entry, before, found->queue);
     }
     if (found->offset != REG_Q_ERR) {
         return;
@@ -197,9 +241,13 @@ void RingCheck::check_available(const Observation& entry, const Timeline& before
     }
     const auto& queue = before.rings.queues()[entry.address];
     const std::uint16_t shown = before.rings.memory()->load16(queue.rings.available + 2);
-    if (before.device.queue_state(entry.address) == spec::kDisabled) {
+    const std::uint32_t state = before.device.queue_state(entry.address);
+    if (state == spec::kDisabled || state == spec::kHalted) {
         fail(entry, "SYS-05", std::format("read of the ring of queue {}", entry.address), "none",
-             "read in DISABLED");
+             std::format("read in {}", state == spec::kDisabled ? "DISABLED" : "HALTED"));
+    } else if (before.part >= 2 && before.device.reset_requested()) {
+        fail(entry, "QUE-06", std::format("read of the ring of queue {}", entry.address),
+             "none while a reset is requested", "read");
     } else if (entry.value != shown) {
         fail(entry, "VHU-07", std::format("available index of queue {}", entry.address),
              std::to_string(shown), std::to_string(entry.value));
@@ -236,12 +284,27 @@ void RingCheck::check_fetch(const Observation& entry, const Timeline& before) {
     }
 }
 
+/// Behind ABORT nothing is returned.
+bool RingCheck::check_aborted(const Observation& entry, const RingView::Queue& queue) {
+    if (queue.leaving != RingView::Leaving::abort && queue.leaving != RingView::Leaving::force) {
+        return false;
+    }
+    fail(entry, "queue states",
+         std::format("used {} of {}", entry.kind == Observed::used_element ? "element" : "index",
+                     chain_name(entry.address, entry.guest)),
+         "not visible behind ABORT", "visible");
+    return true;
+}
+
 void RingCheck::check_element(const Observation& entry, const Timeline& before) {
     if (entry.address >= before.rings.queues().size()) {
         return;
     }
     sampled();
     const auto& queue = before.rings.queues()[entry.address];
+    if (check_aborted(entry, queue)) {
+        return;
+    }
     // The chains whose element is visible already wait for their index.
     const auto next = std::ranges::find_if(
         queue.chains, [](const RingView::Chain& chain) { return !chain.returned; });
@@ -276,6 +339,9 @@ void RingCheck::check_index(const Observation& entry, const Timeline& before) {
         return;
     }
     const auto& queue = before.rings.queues()[entry.address];
+    if (check_aborted(entry, queue)) {
+        return;
+    }
     if (queue.chains.empty() || queue.chains.front().number != entry.guest) {
         fail(entry, "DEV-07", std::format("used index of queue {}", entry.address),
              queue.chains.empty() ? std::string{"none, no chain is in flight"}
@@ -303,11 +369,15 @@ void RingCheck::check_base(const Observation& last, const Timeline& now, const S
     for (std::uint32_t queue = 0; queue < now.rings.queues().size(); ++queue) {
         const auto& at = now.rings.queues()[queue];
         const std::uint32_t state = now.device.queue_state(queue);
-        if (!at.setup || state == spec::kRun) {
+        // In ABORTING a discard may still move it.
+        if (!at.setup || state == spec::kRun || state == spec::kAborting) {
             continue;
         }
         const std::uint16_t expected = state == spec::kDisabled ? at.setup->base : at.next;
-        if (const std::uint16_t answer = card.next_fetch(queue); answer != expected) {
+        const std::uint16_t answer = card.next_fetch(queue);
+        // RESUME does not use a new base, and VHU-04 names it all the same.
+        const bool named = state == spec::kHalted && at.new_base && answer == at.setup->base;
+        if (answer != expected && !named) {
             fail(last, "VHU-04", std::format("next index of queue {}", queue),
                  std::to_string(expected), std::to_string(answer));
         }
@@ -353,8 +423,53 @@ void ChainCheck::observe(const Observation& entry, const Timeline& before) {
     } else if (entry.kind == Observed::dma_begin) {
         check_begin(entry, before);
     } else if (entry.kind == Observed::discard) {
+        check_discard(entry, before);
+    }
+}
+
+/// QUE-09: each chain goes at its own time, and only behind ABORT or FORCE.
+void ChainCheck::check_discard(const Observation& entry, const Timeline& before) {
+    const RingView::Chain* chain = before.rings.chain(entry.address, entry.guest);
+    if (chain == nullptr) {
+        fail(entry, "SYS-06", std::format("discard of {}", chain_name(entry.address, entry.guest)),
+             "a chain in flight", "none with this number");
+        return;
+    }
+    const RingView::Leaving how = before.rings.queues()[entry.address].leaving;
+    if (how != RingView::Leaving::abort && how != RingView::Leaving::force) {
         fail(entry, "SYS-06", chain_name(entry.address, entry.guest),
-             "returned, because no queue was aborted", "discarded");
+             "returned, because the queue was not aborted", "discarded");
+        return;
+    }
+    sampled();
+    const auto due = before.rings.discard_ns(*chain);
+    if (due != entry.time_ns) {
+        fail(entry, "QUE-09", std::format("discard of {}", chain_name(entry.address, entry.guest)),
+             due && *due != DmaTiming::STUCK ? std::format("at {} ns", *due)
+                                             : std::string{"when its last operation ends"},
+             std::format("at {} ns", entry.time_ns));
+    }
+}
+
+/// A queue that leaves by ABORT or FORCE drops what has nothing under way.
+void ChainCheck::check_dropped(const Observation& entry, const Timeline& before,
+                               const RingView::Queue& queue) {
+    for (const RingView::Chain& chain : queue.chains) {
+        if (const auto due = before.rings.discard_ns(chain); due && *due <= before.rings.now_ns()) {
+            fail(entry, "QUE-09", chain_name(chain.queue, chain.number),
+                 std::format("discarded at {} ns", *due), "still in flight");
+        }
+    }
+    for (const RingView::Chain& gone : queue.discarded) {
+        const bool holds =
+            std::ranges::any_of(before.rings.outcomes(), [&](const RingView::Outcome& outcome) {
+                return gone.frame && outcome.frame == gone.frame->number;
+            });
+        if (holds) {
+            fail(entry, "QUE-08",
+                 std::format("generation of the frame of {}", chain_name(gone.queue, gone.number)),
+                 "released with the discard", "without an owner");
+        }
     }
 }
 
@@ -363,6 +478,10 @@ void ChainCheck::check_settled(const Observation& entry, const Timeline& before)
     for (const std::uint32_t queue : spec::SetBits{before.rings.busy()}) {
         const auto& at = before.rings.queues()[queue];
         check_ring_is_followed(entry, before, queue);
+        check_dropped(entry, before, at);
+        if (at.leaving == RingView::Leaving::abort || at.leaving == RingView::Leaving::force) {
+            continue;
+        }
         bool first = true;
         for (const RingView::Chain& chain : at.chains) {
             const std::string_view due =
@@ -429,6 +548,12 @@ void ChainCheck::check_begin(const Observation& entry, const Timeline& before) {
     }
     const auto step = static_cast<DmaStep>(entry.value);
     const auto& queue = before.rings.queues()[entry.address];
+    if (queue.leaving == RingView::Leaving::abort || queue.leaving == RingView::Leaving::force) {
+        fail(entry, "QUE-09",
+             std::format("start of {} of {}", name(step), chain_name(entry.address, entry.guest)),
+             "none behind ABORT", "started");
+        return;
+    }
     const bool control = queue.direction == Direction::control;
     bool legal = false;
     std::string_view when;
@@ -470,6 +595,16 @@ bool ends_now(const Observation& entry, const std::optional<RingView::Operation>
     return operation && (!operation->end_ns || *operation->end_ns == entry.time_ns);
 }
 
+/// When this operation of a chain ends, also behind its discard.
+std::optional<std::uint64_t> end_of(const Timeline& before, const RingView::Chain& chain,
+                                    DmaStep step) {
+    if (before.rings.chain(chain.queue, chain.number) != nullptr) {
+        return before.rings.visible_ns(chain, step);
+    }
+    const auto& operation = chain.operation(step);
+    return operation ? operation->own_end_ns : std::nullopt;
+}
+
 /// The used ring has a check of its own, which knows the order of the chains.
 bool writes_used_ring(const Observation& entry, const RingView::Queue& queue,
                       const RingView::Chain& chain) {
@@ -509,28 +644,38 @@ void DmaCheck::check_settled(const Observation& entry, const Timeline& before) {
         return;
     }
     for (const std::uint32_t number : spec::SetBits{before.rings.busy()}) {
-        const RingView::Queue& queue = before.rings.queues()[number];
-        if (is_later(entry, before) && !queue.ending.empty()) {
-            fail(entry, "DEV-10", std::format("end of index of chain {}", queue.ending.front()),
-                 "at the time of its used index", "none");
-        }
-        for (const RingView::Chain& chain : queue.chains) {
-            for (const DmaStep step :
-                 {DmaStep::data, DmaStep::status, DmaStep::element, DmaStep::index}) {
-                check_operation(entry, before, chain, step);
-            }
-            if (entry.kind == Observed::closed && chain.frame && chain.is_over(DmaStep::data)) {
-                check_buffers(entry, chain);
-            }
-        }
+        check_queue(entry, before, before.rings.queues()[number]);
     }
     for (const RingView::UsedRing& ring : before.rings.used_rings()) {
         const auto& report = before.rings.queues().at(ring.queue).report;
-        const bool returned = report.used != 0 && report.time_ns == before.rings.now_ns();
+        const bool returned =
+            (report.used != 0 && report.time_ns == before.rings.now_ns()) ||
+            before.rings.queues().at(ring.queue).halted_ns == before.rings.now_ns();
         // At the end each ring counts, also that of a queue without a chain.
         if ((is_later(entry, before) && returned) ||
             (entry.kind == Observed::closed && ring.memory == before.rings.memory())) {
             check_used_ring(entry, ring, before);
+        }
+    }
+}
+
+void DmaCheck::check_queue(const Observation& entry, const Timeline& before,
+                           const RingView::Queue& queue) {
+    if (is_later(entry, before) && !queue.ending.empty()) {
+        fail(entry, "DEV-10", std::format("end of index of chain {}", queue.ending.front()),
+             "at the time of its used index", "none");
+    }
+    for (const RingView::Chain& gone : queue.discarded) {
+        for (const DmaStep step : kAllSteps) {
+            check_operation(entry, before, gone, step);
+        }
+    }
+    for (const RingView::Chain& chain : queue.chains) {
+        for (const DmaStep step : kAllSteps) {
+            check_operation(entry, before, chain, step);
+        }
+        if (entry.kind == Observed::closed && chain.frame && chain.is_over(DmaStep::data)) {
+            check_buffers(entry, chain);
         }
     }
 }
@@ -549,13 +694,17 @@ void DmaCheck::check_operation(const Observation& entry, const Timeline& before,
     if (!operation->end_ns) {
         // What is due at the time of an access comes before the access.
         const bool access = entry.kind == Observed::read || entry.kind == Observed::write;
-        const auto due = before.rings.visible_ns(chain, step);
+        const bool waits = chain.forced && step != DmaStep::data && step != DmaStep::status;
+        const auto due = waits ? std::nullopt : end_of(before, chain, step);
         if (due && (entry.time_ns > *due || (access && entry.time_ns == *due))) {
             fail(entry, "DEV-10", "end of " + which(), std::format("at {} ns", *due), "later");
         }
         return;
     }
     if (!is_later(entry, before)) {
+        return;
+    }
+    if (operation->without_effect) {
         return;
     }
     if (step == DmaStep::index || (step == DmaStep::element && !chain.returned)) {
@@ -578,7 +727,14 @@ void DmaCheck::check_write(const Observation& entry, const Timeline& before) {
     if (entry.address < before.rings.queues().size() && entry.value != 0) {
         const auto& queue = before.rings.queues()[entry.address];
         for (const RingView::Chain& chain : queue.chains) {
-            if (writes_used_ring(entry, queue, chain) || writes_buffers(entry, chain)) {
+            if ((queue.leaving != RingView::Leaving::abort &&
+                 writes_used_ring(entry, queue, chain)) ||
+                writes_buffers(entry, chain)) {
+                return;
+            }
+        }
+        for (const RingView::Chain& gone : queue.discarded) {
+            if (!gone.forced && writes_buffers(entry, gone)) {
                 return;
             }
         }
@@ -619,10 +775,24 @@ bool DmaCheck::writes_buffers(const Observation& entry, const RingView::Chain& c
 
 void DmaCheck::check_end(const Observation& entry, const Timeline& before) {
     const RingView::Chain* chain = before.rings.chain(entry.address, entry.guest);
+    const RingView::Chain* discarded =
+        chain == nullptr ? before.rings.discarded(entry.address, entry.guest) : nullptr;
+    const bool gone = discarded != nullptr;
+    if (gone) {
+        chain = discarded;
+    }
     const std::uint32_t value = entry.value & ~NO_EFFECT;
-    if (value != entry.value) {
+    const bool returns = value == std::to_underlying(DmaStep::element) ||
+                         value == std::to_underlying(DmaStep::index);
+    const bool aborted =
+        chain != nullptr &&
+        (gone || before.rings.queues()[entry.address].leaving == RingView::Leaving::abort);
+    const bool without = aborted && (chain->forced || returns);
+    if (without != (value != entry.value)) {
         fail(entry, "QUE-04", std::format("end of {}", chain_name(entry.address, entry.guest)),
-             "with its effect, because no queue was forced", "without one");
+             without ? "without an effect, behind ABORT or FORCE"
+                     : "with its effect, because nothing forbids it",
+             without ? "with one" : "without one");
         return;
     }
     if (value == std::to_underlying(DmaStep::index) &&
@@ -638,7 +808,9 @@ void DmaCheck::check_end(const Observation& entry, const Timeline& before) {
         return;
     }
     const auto step = static_cast<DmaStep>(value);
-    if (const auto due = before.rings.visible_ns(*chain, step); due && entry.time_ns != *due) {
+    // An operation that waited for an earlier one may end late behind FORCE.
+    if (const auto due = end_of(before, *chain, step);
+        due && (chain->forced && returns ? entry.time_ns < *due : entry.time_ns != *due)) {
         fail(entry, "DEV-10",
              std::format("end of {} of {}", name(step), chain_name(entry.address, entry.guest)),
              std::format("at {} ns", *due), std::format("at {} ns", entry.time_ns));
@@ -708,7 +880,35 @@ void NotifyCheck::pass_time(const Observation& at, const Timeline& before) {
     }
 }
 
+/// HIF-04: a changed HOST_STATUS notifies the host once, at the write, if DRIVER_OK is set.
+/// DRIVER_OK itself notifies nothing, whatever changed during a reset.
+void NotifyCheck::check_status(const Observation& entry, const Timeline& before) {
+    if (status_ns_ && *status_ns_ != entry.time_ns) {
+        fail(entry, "HIF-04", "notification of the configuration space",
+             std::format("one at {} ns, when HOST_STATUS changed", *status_ns_), "none");
+        status_ns_.reset();
+    }
+    const bool ready = (before.device.value(spec::reg(REG_HOST_STATE), entry.time_ns).value_or(0) &
+                        spec::kDriverOk) != 0;
+    if (entry.kind == Observed::write && entry.address == spec::reg(REG_HOST_STATUS)) {
+        const auto shown = before.device.value(entry.address, entry.time_ns);
+        if (ready && shown && ((*shown ^ entry.value) & 1U) != 0) {
+            status_ns_ = entry.time_ns;
+        }
+    } else if (entry.kind == Observed::config_notify) {
+        sampled();
+        if (!status_ns_) {
+            fail(entry, "HIF-04", "notification of the configuration space",
+                 "none without a change of HOST_STATUS while DRIVER_OK is set", "one");
+        }
+        status_ns_.reset();
+    }
+}
+
 void NotifyCheck::observe(const Observation& entry, const Timeline& before) {
+    if (before.part >= 2) {
+        check_status(entry, before);
+    }
     if (!before.rings.followed()) {
         return;
     }
@@ -719,11 +919,14 @@ void NotifyCheck::observe(const Observation& entry, const Timeline& before) {
     sampled();
     const auto& queue = before.rings.queues()[entry.address];
     const std::uint16_t shown = before.rings.memory()->load16(queue.rings.available);
-    const bool behind =
-        queue.report.time_ns == entry.time_ns && queue.report.used > queue.report.flag_reads;
-    if (!behind) {
+    const bool now = queue.report.time_ns == entry.time_ns;
+    // A queue that reaches HALTED may read them ahead of the entry of its last chain.
+    const bool leaves = queue.leaving != RingView::Leaving::none && queue.unreported != 0 &&
+                        !before.device.reset_requested() && (!now || queue.report.flag_reads == 0);
+    const bool due = now && queue.report.due > queue.report.flag_reads;
+    if (!leaves && !due) {
         fail(entry, "RNG-03", std::format("read of avail.flags of queue {}", entry.address),
-             "behind a used index", "without one");
+             "behind a used index in RUN or ERROR, or once at HALTED (COA-05)", "without one");
     } else if (entry.value != shown) {
         fail(entry, "RNG-03", std::format("avail.flags of queue {}", entry.address),
              std::to_string(shown), std::to_string(entry.value));
@@ -736,9 +939,12 @@ void NotifyCheck::check_settled(const Observation& entry, const Timeline& before
         if (report.time_ns != before.rings.now_ns() || !reports_at_once(before, queue)) {
             continue;
         }
-        if (report.flag_reads != report.used) {
-            fail(entry, "COA-01", std::format("reads of avail.flags of queue {}", queue),
-                 std::format("{}, one for each used chain", report.used),
+        if (report.flag_reads != report.due) {
+            const bool halted = before.rings.queues()[queue].halted_ns == before.rings.now_ns();
+            fail(entry, halted ? "COA-05" : "COA-01",
+                 std::format("reads of avail.flags of queue {}", queue),
+                 std::format("{}, one for each used chain in RUN and one for all at HALTED",
+                             report.due),
                  std::to_string(report.flag_reads));
         } else if (report.notified != report.allowed) {
             fail(entry, "RNG-03", std::format("notifications of queue {}", queue),

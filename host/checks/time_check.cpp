@@ -3,11 +3,16 @@
 #include <algorithm>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "host/checks/check.hpp"
+#include "host/checks/device_view.hpp"
 #include "host/checks/pass_view.hpp"
+#include "host/checks/reconciler_view.hpp"
+#include "host/checks/ring_view.hpp"
 #include "host/checks/spec.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
@@ -24,6 +29,14 @@ void TimeCheck::observe(const Observation& entry, const Timeline& before) {
     check_lost(entry, before);
     if (before.stage >= 2) {
         check_command(entry, before);
+    }
+    if (before.part >= 2) {
+        follow_queues(entry, before);
+        follow_stuck_command(entry, before);
+        if (entry.kind == Observed::pass_end || entry.kind == Observed::closed) {
+            check_bounds(entry, before);
+            check_stuck_queues(entry, before);
+        }
     }
     switch (entry.kind) {
         case Observed::cpu_start:
@@ -121,6 +134,163 @@ void TimeCheck::check_command(const Observation& entry, const Timeline& before) 
     if (entry.time_ns > due) {
         fail(entry, "CCX-04", "CC_DONE for the command in the slot", std::format("by {} ns", due),
              "not written");
+    }
+}
+
+std::uint64_t TimeCheck::due(std::uint64_t start_ns, std::uint64_t limit_ns) const {
+    // A loss may be recorded ahead of the change that starts the time.
+    const auto losses = std::ranges::count_if(
+        losses_ns_, [&](std::uint64_t time_ns) { return time_ns >= start_ns; });
+    return start_ns + limit_ns + (static_cast<std::uint64_t>(losses) * spec::kLostEventLimitNs);
+}
+
+/// The host switches a queue that runs, or asks for a reset.
+void TimeCheck::follow_wishes(const Observation& entry, const DeviceView& device) {
+    const auto told = spec::queue_register(entry.address, device.numbers().queues());
+    const std::uint32_t state = told ? device.queue_state(told->queue) : spec::kDisabled;
+    if (told && told->offset == REG_Q_HOST && (state == spec::kRun || state == spec::kError)) {
+        stops_ns_.at(told->queue) =
+            (entry.value & 1U) == 0 ? std::optional{entry.time_ns} : std::nullopt;
+    } else if (entry.address == spec::reg(REG_HOST_STATE) &&
+               (entry.value & spec::kResetRequest) != 0 && !reset_ns_) {
+        reset_ns_ = entry.time_ns;
+    }
+}
+
+/// Since when each queue and the reset have their time.
+void TimeCheck::follow_queues(const Observation& entry, const Timeline& before) {
+    const DeviceView& device = before.device;
+    if (entry.kind == Observed::cpu_start) {
+        // Every deadline starts again.
+        for (auto& stop : stops_ns_) {
+            stop = stop ? std::optional{entry.time_ns} : stop;
+        }
+        reset_ns_ = reset_ns_ ? std::optional{entry.time_ns} : reset_ns_;
+        command_ns_ = command_ns_ ? std::optional{entry.time_ns} : command_ns_;
+        losses_ns_.clear();
+        return;
+    }
+    if (entry.kind == Observed::lost) {
+        losses_ns_.push_back(entry.time_ns);
+        return;
+    }
+    if (entry.kind == Observed::level) {
+        follow_wishes(entry, device);
+        return;
+    }
+    if (device.completes_reset(entry)) {
+        if (const std::uint64_t limit = due(reset_ns_.value_or(entry.time_ns), spec::kResetLimitNs);
+            entry.time_ns > limit) {
+            fail(entry, "RST-05", "RESET_DONE", std::format("by {} ns", limit), "later");
+        }
+        sampled();
+        reset_ns_.reset();
+    }
+    const auto taken = device.accepted(entry);
+    if (!taken) {
+        return;
+    }
+    auto& stop = stops_ns_.at(taken->queue);
+    if (taken->command == spec::kStopQueue || taken->command == spec::kAbortQueue) {
+        if (device.queue_state(taken->queue) == spec::kStopping && !device.reset_requested()) {
+            ++deadlines_;
+            sampled();
+        }
+        stop = stop.value_or(entry.time_ns);
+    } else if (taken->command == spec::kForceQueue) {
+        ++deadlines_;
+        sampled();
+    }
+}
+
+/// CCX-05: the time from the slot to the status byte, over every recovery between them.
+void TimeCheck::follow_stuck_command(const Observation& entry, const Timeline& before) {
+    const DeviceView& device = before.device;
+    const std::uint32_t control = device.numbers().queues() - 1;
+    if (const auto& command = before.host.command(); command && !command_ns_) {
+        command_ns_ = command->posted_ns;
+        control_stops_ = 0;
+        other_stops_ = 0;
+    }
+    if (!command_ns_) {
+        return;
+    }
+    const bool shown =
+        (entry.kind == Observed::dma_end && entry.address == control &&
+         entry.value == std::to_underlying(DmaStep::status)) ||
+        // A command that the test has put into the slot has no chain.
+        (device.completes_command(entry) && before.rings.queues().at(control).chains.empty());
+    const bool given_up = device.reset_requested() || !device.host_enabled(control);
+    const bool held = before.host.holds_old_generation();
+    if (const auto taken = device.accepted(entry); taken && taken->command == spec::kStopQueue) {
+        ++(taken->queue == control ? control_stops_ : other_stops_);
+    }
+    if (held) {
+        command_ns_ = entry.time_ns;
+    }
+    // One stuck operation is part of the first bound.
+    const std::uint32_t stops = control_stops_ + (other_stops_ != 0 ? 1U : 0U);
+    const std::uint32_t further = stops == 0 ? 0 : stops - 1;
+    const std::uint64_t limit =
+        due(*command_ns_, spec::kStuckCommandLimitNs + (further * spec::kFurtherStuckLimitNs));
+    if (!given_up && entry.time_ns > limit) {
+        fail(entry, "CCX-05", "status byte of the command", std::format("by {} ns", limit),
+             "not visible");
+    }
+    if (shown || given_up) {
+        command_ns_.reset();
+    }
+}
+
+void TimeCheck::check_bounds(const Observation& entry, const Timeline& before) {
+    for (std::uint32_t queue = 0; queue < before.device.numbers().queues(); ++queue) {
+        auto& stop = stops_ns_.at(queue);
+        if (!stop) {
+            continue;
+        }
+        const RingView::Queue& at = before.rings.queues().at(queue);
+        const std::uint32_t state = before.device.queue_state(queue);
+        const bool leaves =
+            state == spec::kStopping || state == spec::kAborting ||
+            ((state == spec::kRun || state == spec::kError) && !before.device.host_enabled(queue));
+        const std::uint64_t limit = due(*stop, spec::kStopLimitNs);
+        const std::uint64_t end = leaves ? entry.time_ns : at.halted_ns.value_or(*stop);
+        if (end > limit) {
+            fail(entry, "QRC-03", std::format("HALTED of queue {}", queue),
+                 std::format("by {} ns", limit), leaves ? "not yet" : "later");
+        }
+        if (!leaves) {
+            sampled();
+            stop.reset();
+        }
+    }
+    const bool held = before.host.holds_old_generation();
+    if (reset_ns_ && held) {
+        reset_ns_ = entry.time_ns;
+    }
+    if (const std::uint64_t limit = due(reset_ns_.value_or(entry.time_ns), spec::kResetLimitNs);
+        entry.time_ns > limit) {
+        fail(entry, "RST-05", "RESET_DONE", std::format("by {} ns", limit), "not written");
+    }
+}
+
+/// HLT-01: a sweep finds the stuck operation of a queue in RUN or ERROR.
+void TimeCheck::check_stuck_queues(const Observation& entry, const Timeline& before) {
+    if (before.device.reset_requested()) {
+        return;
+    }
+    for (const std::uint32_t queue : spec::SetBits{before.rings.busy()}) {
+        const std::uint32_t state = before.device.queue_state(queue);
+        const auto begin = before.rings.oldest_begin_ns(queue);
+        if (!begin || (state != spec::kRun && state != spec::kError)) {
+            continue;
+        }
+        const std::uint64_t limit =
+            due(std::max(*begin, before.cpu.started_ns()), spec::kStuckLimitNs);
+        if (entry.time_ns > limit) {
+            fail(entry, "HLT-01", std::format("recovery of queue {}", queue),
+                 std::format("STOP by {} ns", limit), "none");
+        }
     }
 }
 
@@ -250,10 +420,16 @@ void TimeCheck::check_pass_end(const Observation& entry, const Timeline& before)
 /// so that another TIMER pass follows.
 void TimeCheck::check_timer(const Observation& entry, const Timeline& before,
                             std::string_view where) {
-    const auto due = before.cpu.next_sweep();
+    auto due = before.cpu.next_sweep();
     if (!due) {
         fail(entry, "LOP-05", where, "TIME_US is read in the start sequence", "not read");
         return;
+    }
+    // Only a TIMER pass has to look at the deadlines.
+    if (const auto deadline = before.reconciler.earliest_deadline();
+        deadline && before.part >= 2 && before.cpu.served() == EVENT_TIMER &&
+        !spec::reached(*deadline, *due)) {
+        due = *deadline + spec::kDeadlineToleranceUs;
     }
     if (set_timer_ && timer_fired_) {
         return;

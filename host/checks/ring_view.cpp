@@ -33,16 +33,12 @@ std::uint64_t after(std::uint64_t begin_ns, std::uint64_t latency_ns) {
     return latency_ns == DmaTiming::STUCK ? latency_ns : begin_ns + latency_ns;
 }
 
-std::uint32_t age_us(const RingView::Queue& queue, std::uint64_t time_ns) {
-    std::uint64_t oldest = time_ns;
-    for (const RingView::Chain& chain : queue.chains) {
-        for (const auto& operation : chain.operations) {
-            if (operation && !operation->end_ns) {
-                oldest = std::min(oldest, operation->begin_ns);
-            }
-        }
-    }
-    return static_cast<std::uint32_t>((time_ns - oldest) / spec::kNsPerUs);
+/// QUE-07: the control queue fetches a discarded chain again. RX and TX queues do not.
+bool fetches_again(Direction direction) { return direction == Direction::control; }
+
+/// Whether `index` comes before `next`, modulo 2^16.
+bool is_earlier(std::uint16_t index, std::uint16_t next) {
+    return static_cast<std::uint16_t>(index - next) >= 0x8000U;
 }
 
 /// Counts the frame that has found no chain.
@@ -118,13 +114,15 @@ void RingView::latency(std::uint64_t chain, DmaStep step, std::uint64_t latency_
 }
 
 void RingView::finish_dma(std::uint64_t chain, DmaStep step) {
-    for (Queue& queue : queues_) {
-        for (Chain& open : queue.chains) {
-            if (auto& operation = open.operations.at(std::to_underlying(step));
-                open.number == chain && operation) {
-                operation->own_end_ns = now_ns_;
-            }
+    const auto finish = [&](Chain& open) {
+        if (auto& operation = open.operations.at(std::to_underlying(step));
+            open.number == chain && operation) {
+            operation->own_end_ns = now_ns_;
         }
+    };
+    for (Queue& queue : queues_) {
+        std::ranges::for_each(queue.chains, finish);
+        std::ranges::for_each(queue.discarded, finish);
     }
 }
 
@@ -135,6 +133,15 @@ const RingView::Chain* RingView::chain(std::uint32_t queue, std::uint64_t number
         return nullptr;
     }
     const auto& chains = queues_[queue].chains;
+    const auto found = std::ranges::find(chains, number, &Chain::number);
+    return found == chains.end() ? nullptr : &*found;
+}
+
+const RingView::Chain* RingView::discarded(std::uint32_t queue, std::uint64_t number) const {
+    if (queue >= queues_.size()) {
+        return nullptr;
+    }
+    const auto& chains = queues_[queue].discarded;
     const auto found = std::ranges::find(chains, number, &Chain::number);
     return found == chains.end() ? nullptr : &*found;
 }
@@ -214,9 +221,31 @@ std::optional<std::uint64_t> RingView::visible_ns(const Chain& chain, DmaStep st
     return std::nullopt;
 }
 
+std::optional<std::uint64_t> RingView::discard_ns(const Chain& chain) const {
+    const Queue& queue = queues_.at(chain.queue);
+    std::uint64_t last = queue.left_ns;
+    if (queue.leaving == Leaving::force) {
+        return last;
+    }
+    if (queue.leaving != Leaving::abort) {
+        return std::nullopt;
+    }
+    for (const DmaStep step : {DmaStep::data, DmaStep::status, DmaStep::element, DmaStep::index}) {
+        if (const auto& operation = chain.operation(step); operation) {
+            const auto end = operation->end_ns ? operation->end_ns : visible_ns(chain, step);
+            if (!end) {
+                return std::nullopt;
+            }
+            last = std::max(last, *end);
+        }
+    }
+    const bool on_the_wire = sending_ && sending_->chain == chain.number && !chain.left_ns;
+    return std::max(last, on_the_wire ? sending_->end_ns : chain.left_ns.value_or(0));
+}
+
 std::optional<RingView::Bytes> RingView::arriving_command() const {
     const auto& chains = queues_.back().chains;
-    if (chains.empty()) {
+    if (chains.empty() || queues_.back().leaving == Leaving::abort) {
         return std::nullopt;
     }
     const auto& data = chains.front().operation(DmaStep::data);
@@ -224,6 +253,10 @@ std::optional<RingView::Bytes> RingView::arriving_command() const {
         return std::nullopt;
     }
     const reference::Chain& content = chains.front().content;
+    if (content.readable_bytes() < 2) {
+        // A wrong card has fetched a chain without class and command, which CHK-CHAIN reports.
+        return std::nullopt;
+    }
     return gather(*chains.front().memory, content, 0, content.readable_bytes());
 }
 
@@ -286,12 +319,25 @@ std::optional<std::uint32_t> RingView::throttled(std::uint32_t queue,
     return open ? std::nullopt : std::optional{0U};
 }
 
+std::optional<std::uint64_t> RingView::oldest_begin_ns(std::uint32_t queue) const {
+    std::optional<std::uint64_t> oldest;
+    for (const Chain& chain : queues_.at(queue).chains) {
+        for (const auto& operation : chain.operations) {
+            if (operation && !operation->end_ns) {
+                oldest = std::min(oldest.value_or(operation->begin_ns), operation->begin_ns);
+            }
+        }
+    }
+    return oldest;
+}
+
 RingView::QueueValues RingView::queue_values(std::uint32_t queue, std::uint64_t time_ns,
                                              const DeviceView& device) const {
     const Queue& at = queues_[queue];
+    const std::uint64_t age_ns = time_ns - oldest_begin_ns(queue).value_or(time_ns);
     return {.in_flight = static_cast<std::uint32_t>(at.chains.size()),
             .bytes = counters_.bytes(queue),
-            .age_us = at.chains.empty() ? 0 : age_us(at, time_ns),
+            .age_us = static_cast<std::uint32_t>(age_ns / spec::kNsPerUs),
             .throttled = throttled(queue, device)};
 }
 
@@ -306,9 +352,20 @@ void RingView::settle(const DeviceView& device) {
 }
 
 void RingView::advance(std::uint64_t now_ns, const DeviceView& device) {
-    if (now_ns > now_ns_) {
-        settle(device);
-        now_ns_ = now_ns;
+    if (now_ns <= now_ns_) {
+        return;
+    }
+    settle(device);
+    now_ns_ = now_ns;
+    for (const std::uint32_t queue : spec::SetBits{busy_}) {
+        // What FORCE has fenced can still end, and a frame on the wire leaves.
+        std::erase_if(queues_[queue].discarded, [&](const Chain& chain) {
+            const bool on_wire = sending_ && sending_->chain == chain.number;
+            const bool ended = std::ranges::all_of(chain.operations, [](const auto& operation) {
+                return !operation || operation->end_ns;
+            });
+            return !chain.forced || (ended && !on_wire);
+        });
     }
 }
 
@@ -357,12 +414,15 @@ void RingView::apply(const Observation& entry, const DeviceView& device, const H
             report(entry);
             break;
         case Observed::used_index:
-            end_chain(entry);
+            end_chain(entry, device);
+            break;
+        case Observed::discard:
+            discard(entry, device);
             break;
         case Observed::frame_sent:
             if (Chain* sent = chain(entry.address, entry.guest); sent != nullptr) {
                 sent->ready = false;
-                sent->left = true;
+                sent->left_ns = entry.time_ns;
                 sent->worked = true;
                 choose_frames(entry.address, device);
             }
@@ -384,15 +444,33 @@ void RingView::note_busy() {
         const Queue& at = queues_[queue];
         const bool busy = !at.chains.empty() || !at.frames.empty() || !at.ending.empty() ||
                           (at.announced && at.announced != at.next) || at.found_error ||
-                          at.told_error || at.report.time_ns == now_ns_;
+                          at.told_error || at.report.time_ns == now_ns_ ||
+                          at.leaving != Leaving::none || at.halted_ns == now_ns_ ||
+                          !at.discarded.empty();
         busy_ |= busy ? 1U << queue : 0U;
     }
 }
 
 void RingView::write(const Observation& entry, const DeviceView& device) {
     ++changes_;
-    if (const auto started = device.queue_started_by(entry)) {
-        start(*started);
+    if (const auto taken = device.accepted(entry)) {
+        switch (taken->command) {
+            case spec::kStopQueue:
+                leave(taken->queue, Leaving::finish, device);
+                break;
+            case spec::kAbortQueue:
+                leave(taken->queue, Leaving::abort, device);
+                break;
+            case spec::kForceQueue:
+                leave(taken->queue, Leaving::force, device);
+                break;
+            case spec::kReleaseQueue:
+                break;
+            default:
+                run(taken->queue, taken->command == spec::kResumeQueue);
+                break;
+        }
+        note_busy();
         return;
     }
     if (device.completes_command(entry)) {
@@ -422,20 +500,25 @@ void RingView::level(const Observation& entry) {
     auto& error = queues_[told->queue].told_error;
     if (told->offset == REG_Q_ERR) {
         error = {entry.time_ns, entry.value};
-    } else if (told->offset == REG_Q_STATE && (!error || error->first != entry.time_ns)) {
+    } else if (told->offset == REG_Q_STATE && entry.value == spec::kError &&
+               (!error || error->first != entry.time_ns)) {
         error = {entry.time_ns, 0};
     }
 }
 
-void RingView::start(std::uint32_t queue) {
+/// START, or RESUME with the indices that the queue has kept.
+void RingView::run(std::uint32_t queue, bool resumes) {
     Queue& started = queues_[queue];
     const RingSetup setup = started.setup.value_or(RingSetup{});
     started.rings = {.descriptors = setup.descriptors,
                      .available = setup.available,
                      .used = setup.used,
                      .size = setup.size};
-    started.next = setup.base;
-    started.used = memory_->load16(setup.used + 2);
+    if (!resumes) {
+        started.next = setup.base;
+        started.used = memory_->load16(setup.used + 2);
+    }
+    started.new_base = false;
     started.seen.reset();
     started.announced.reset();
     if (started.direction != Direction::receive) {
@@ -447,8 +530,77 @@ void RingView::start(std::uint32_t queue) {
     started.throttled = false;
     started.found_error.reset();
     started.told_error.reset();
+    started.unreported = 0;
     remember_used_ring(queue);
-    note_busy();
+}
+
+/// STOP, ABORT and FORCE.
+void RingView::leave(std::uint32_t queue, Leaving how, const DeviceView& device) {
+    Queue& at = queues_[queue];
+    at.leaving = how;
+    at.left_ns = now_ns_;
+    at.halted_ns.reset();
+    at.announced.reset();
+    note_halted(queue, device);
+}
+
+/// COA-05: a queue that leaves notifies once, when its last chain has gone.
+void RingView::note_halted(std::uint32_t queue, const DeviceView& device) {
+    Queue& at = queues_[queue];
+    if (at.leaving == Leaving::none || !at.chains.empty()) {
+        return;
+    }
+    if (at.unreported != 0 && !device.reset_requested()) {
+        ++report_of_now(at).due;
+    }
+    at.unreported = 0;
+    at.leaving = Leaving::none;
+    at.halted_ns = now_ns_;
+}
+
+RingView::Report& RingView::report_of_now(Queue& queue) const {
+    if (queue.report.time_ns != now_ns_) {
+        queue.report = {.time_ns = now_ns_};
+    }
+    return queue.report;
+}
+
+void RingView::discard(const Observation& entry, const DeviceView& device) {
+    ++changes_;
+    if (entry.address >= queues_.size()) {
+        return;
+    }
+    Queue& queue = queues_[entry.address];
+    const auto found = std::ranges::find(queue.chains, entry.guest, &Chain::number);
+    if (found == queue.chains.end()) {
+        return;
+    }
+    // The latency of an operation that waits for another one is over already.
+    for (const DmaStep step : {DmaStep::element, DmaStep::index}) {
+        auto& operation = found->operations.at(std::to_underlying(step));
+        if (operation && !operation->end_ns && queue.leaving != Leaving::force) {
+            operation->own_end_ns = visible_ns(*found, step);
+        }
+    }
+    Chain gone = std::move(*found);
+    queue.chains.erase(found);
+    gone.forced = queue.leaving == Leaving::force;
+    if (gone.operation(DmaStep::index)) {
+        queue.last_used_ns = now_ns_;
+    }
+    if (queue.direction != Direction::control) {
+        counters_.add(gone.frame ? Counter::rx_discard : Counter::tx_discard);
+    }
+    if (gone.frame && !gone.frame_ended) {
+        outcomes_.push_back({.frame = gone.frame->number,
+                             .value = DROP_BASE + std::to_underlying(Counter::rx_discard),
+                             .time_ns = entry.time_ns});
+    }
+    if (fetches_again(queue.direction) && is_earlier(gone.index, queue.next)) {
+        queue.next = gone.index;
+    }
+    queue.discarded.push_back(std::move(gone));
+    note_halted(entry.address, device);
 }
 
 void RingView::remember_used_ring(std::uint32_t queue) {
@@ -526,6 +678,7 @@ void RingView::fetch(const Observation& entry, const DeviceView& device) {
     if (auto found = look_at(*memory_, queue.rings, queue.direction, queue.next); found.chain) {
         chain.content = std::move(*found.chain);
     }
+    chain.index = queue.next;
     chain.used = static_cast<std::uint16_t>(queue.used + queue.chains.size());
     switch (queue.direction) {
         case Direction::receive:
@@ -612,19 +765,36 @@ void RingView::end(const Observation& entry, const DeviceView& device) {
     if (entry.address < queues_.size()) {
         std::erase(queues_[entry.address].ending, entry.guest);
     }
+    const std::uint32_t value = entry.value & ~NO_EFFECT;
+    if (entry.address >= queues_.size() || value > std::to_underlying(DmaStep::index)) {
+        return;
+    }
+    const auto note_end = [&](Chain& ended) {
+        if (auto& operation = ended.operations.at(value); operation) {
+            operation->end_ns = entry.time_ns;
+            operation->without_effect = value != entry.value;
+        }
+    };
+    Queue& queue = queues_[entry.address];
     Chain* ended = chain(entry.address, entry.guest);
-    if (ended == nullptr || entry.value > std::to_underlying(DmaStep::index)) {
+    if (ended == nullptr) {
+        for (Chain& gone : queue.discarded) {
+            if (gone.number == entry.guest) {
+                note_end(gone);
+            }
+        }
         return;
     }
-    auto& operation = ended->operations.at(entry.value);
-    if (!operation) {
+    note_end(*ended);
+    const auto step = static_cast<DmaStep>(value);
+    // Nothing follows in ABORTING.
+    if (!ended->operation(step) || queue.leaving == Leaving::abort) {
         return;
     }
-    operation->end_ns = entry.time_ns;
-    const Direction direction = queues_[entry.address].direction;
-    if (static_cast<DmaStep>(entry.value) == DmaStep::status) {
+    const Direction direction = queue.direction;
+    if (step == DmaStep::status) {
         ended->worked = true;
-    } else if (static_cast<DmaStep>(entry.value) == DmaStep::data) {
+    } else if (step == DmaStep::data) {
         if (direction == Direction::receive) {
             ended->worked = true;
         } else if (direction == Direction::transmit) {
@@ -638,7 +808,8 @@ void RingView::end(const Observation& entry, const DeviceView& device) {
 /// Decides about the frames whose turn it is, by the link state of this moment (BEH-04).
 void RingView::choose_frames(std::uint32_t queue, const DeviceView& device) {
     const bool link_up = (device.value(spec::reg(REG_LINK_STATE), now_ns_).value_or(0) & 1U) != 0;
-    if (queues_[queue].direction != Direction::transmit) {
+    if (queues_[queue].direction != Direction::transmit ||
+        queues_[queue].leaving == Leaving::abort) {
         return;
     }
     for (Chain& chain : queues_[queue].chains) {
@@ -652,6 +823,10 @@ void RingView::choose_frames(std::uint32_t queue, const DeviceView& device) {
         chain.end = end_of_transmit(chain.content, link_up);
         chain.ready = chain.end == End::sent;
         chain.worked = !chain.ready;
+        if (chain.ready) {
+            // The turn of the next frame comes when this one has left.
+            return;
+        }
     }
 }
 
@@ -664,6 +839,28 @@ void RingView::write_used(std::uint32_t queue, const Chain& chain, std::size_t o
                 ring.bytes[offset + i] = static_cast<std::uint8_t>(value >> (8 * i));
             }
         }
+    }
+}
+
+/// The bytes belong to one operation of a chain in flight, or of one that ABORT discarded.
+void RingView::count_written(Queue& queue, const Observation& entry) {
+    const auto writes = [&](Chain& open) {
+        for (const DmaStep step : {DmaStep::data, DmaStep::status}) {
+            auto& operation = open.operations.at(std::to_underlying(step));
+            const bool now = operation && !open.forced &&
+                             operation->end_ns.value_or(entry.time_ns) == entry.time_ns;
+            if (now && std::ranges::any_of(open.pieces, [&](const Piece& piece) {
+                    return entry.guest >= piece.address &&
+                           entry.guest - piece.address < piece.touched;
+                })) {
+                operation->written += entry.value;
+                return true;
+            }
+        }
+        return false;
+    };
+    if (std::ranges::none_of(queue.chains, writes)) {
+        std::ranges::any_of(queue.discarded, writes);
     }
 }
 
@@ -682,34 +879,19 @@ void RingView::report(const Observation& entry) {
         return;
     }
     if (entry.kind == Observed::guest_write) {
-        for (Chain& open : queue.chains) {
-            for (const DmaStep step : {DmaStep::data, DmaStep::status}) {
-                auto& operation = open.operations.at(std::to_underlying(step));
-                const bool now =
-                    operation && operation->end_ns.value_or(entry.time_ns) == entry.time_ns;
-                if (now && std::ranges::any_of(open.pieces, [&](const Piece& piece) {
-                        return entry.guest >= piece.address &&
-                               entry.guest - piece.address < piece.touched;
-                    })) {
-                    operation->written += entry.value;
-                    return;
-                }
-            }
-        }
+        count_written(queue, entry);
         return;
     }
-    if (queue.report.time_ns != entry.time_ns) {
-        queue.report = {.time_ns = entry.time_ns};
-    }
+    Report& now = report_of_now(queue);
     if (entry.kind == Observed::available_flags) {
-        ++queue.report.flag_reads;
-        queue.report.allowed += (entry.value & 1U) == 0 ? 1U : 0U;
+        ++now.flag_reads;
+        now.allowed += (entry.value & 1U) == 0 ? 1U : 0U;
     } else {
-        ++queue.report.notified;
+        ++now.notified;
     }
 }
 
-void RingView::end_chain(const Observation& entry) {
+void RingView::end_chain(const Observation& entry, const DeviceView& device) {
     ++changes_;
     if (entry.address >= queues_.size() || queues_[entry.address].chains.empty()) {
         return;
@@ -727,14 +909,13 @@ void RingView::end_chain(const Observation& entry) {
     }
     queue.used = static_cast<std::uint16_t>(returned.used + 1);
     queue.last_used_ns = entry.time_ns;
-    if (queue.report.time_ns != entry.time_ns) {
-        queue.report = {.time_ns = entry.time_ns};
-    }
-    ++queue.report.used;
+    ++report_of_now(queue).used;
+    ++(queue.leaving == Leaving::none ? queue.report.due : queue.unreported);
     if (const auto& index = returned.operation(DmaStep::index); index && !index->end_ns) {
         queue.ending.push_back(returned.number);
     }
     queue.chains.pop_front();
+    note_halted(entry.address, device);
 }
 
 void RingView::end_frame(const Observation& entry) {

@@ -29,25 +29,6 @@ bool is_commit(const nic::Access& access) {
     return access.write && access.address == spec::reg(REG_TBL_CTL) && access.value == 2;
 }
 
-std::string open_work(const Timeline& timeline) {
-    std::string open;
-    const auto add = [&](bool left, const std::string& what) {
-        if (left) {
-            open += (open.empty() ? "" : ", ") + what;
-        }
-    };
-    add(!timeline.host.frames().empty(), "a frame in classification");
-    add(timeline.host.command().has_value(), "a command in the slot");
-    std::size_t chains = 0;
-    for (const RingView::Queue& queue : timeline.rings.queues()) {
-        chains += queue.chains.size();
-    }
-    add(chains != 0, std::format("{} chains", chains));
-    add(!timeline.device.table_is_idle(), "an old generation");
-    add(timeline.device.events() != 0, "events " + event_names(timeline.device.events()));
-    return open;
-}
-
 }  // namespace
 
 template <typename Card>
@@ -80,11 +61,6 @@ bool Judged<Card>::require_rings(std::uint32_t queues, std::string_view call, bo
     }
     return part_ == 0 || !starts || missing.empty() ||
            suite_.require(false, call, "rings of each enabled queue", missing + " has none");
-}
-
-template <typename Card>
-std::string Judged<Card>::unfinished_work(const Timeline& timeline) {
-    return open_work(timeline);
 }
 
 std::uint64_t Taps::latency_ns(std::uint32_t queue, std::uint64_t chain, DmaStep step) noexcept {

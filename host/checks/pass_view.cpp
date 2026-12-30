@@ -26,6 +26,16 @@ std::optional<std::uint32_t> last_read(std::span<const Access> accesses, std::ui
     return value;
 }
 
+/// The value of all reads. Two calls or the reset step may read a queue again. Which read
+/// then counts as the last service is open if they differ.
+std::optional<std::uint32_t> only_read(std::span<const Access> accesses, std::uint32_t address) {
+    const auto value = last_read(accesses, address);
+    const bool same = std::ranges::none_of(accesses, [&](const Access& access) {
+        return !access.write && access.address == address && access.value != value;
+    });
+    return same ? value : std::nullopt;
+}
+
 }  // namespace
 
 std::uint32_t event_to_serve(std::uint32_t pending, std::uint64_t run, std::uint32_t rotated) {
@@ -40,6 +50,8 @@ std::uint32_t event_to_serve(std::uint32_t pending, std::uint64_t run, std::uint
 void PassView::apply(const Observation& entry, const DeviceView& device,
                      const CommandView& command) {
     command_waits_ = command.waits();
+    command_dropped_ = command.dropped();
+    reset_done_ |= device.completes_reset(entry);
     completed_ |= device.completes_command(entry);
     switch (entry.kind) {
         case Observed::cpu_start:
@@ -52,6 +64,7 @@ void PassView::apply(const Observation& entry, const DeviceView& device,
             served_.reset();
             served_queues_ = 0;
             completed_ = false;
+            reset_done_ = false;
             break;
         case Observed::pass_end:
             end_pass(device);
@@ -166,8 +179,9 @@ SweepResult PassView::sweep(const DeviceView& device) const {
     if (command_waits_) {
         expected.table_idle = 0;
     }
-    if (device.part() >= 1 && device.reset_requested()) {
-        // The reset step may wait for the table, or not have come to it.
+    if (command_dropped_ || reset_done_ || (device.part() >= 1 && device.reset_requested())) {
+        // The reset step may wait for the table, or not have come to it. The firmware may not
+        // know yet that its command is gone.
         expected.table_idle.reset();
     }
     return judge_sweep(after_clear(), expected, device.numbers().queues());
@@ -239,9 +253,14 @@ void PassView::remember_levels(const DeviceView& device) {
             for (std::uint32_t queue = 0; queue < device.numbers().queues(); ++queue) {
                 if ((served_queues_ & (1U << queue)) != 0) {
                     last_.queue_state.at(queue) =
-                        last_read(handler, spec::queue_reg(queue, REG_Q_STATE));
+                        only_read(handler, spec::queue_reg(queue, REG_Q_STATE));
                     last_.queue_host.at(queue) =
-                        last_read(handler, spec::queue_reg(queue, REG_Q_HOST));
+                        only_read(handler, spec::queue_reg(queue, REG_Q_HOST));
+                } else if (const auto again =
+                               last_read(handler, spec::queue_reg(queue, REG_Q_STATE));
+                           again && again != last_.queue_state.at(queue)) {
+                    // The reset step has read it. That need not count as a service.
+                    last_.queue_state.at(queue).reset();
                 }
             }
             break;

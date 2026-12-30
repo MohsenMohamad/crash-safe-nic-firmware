@@ -319,9 +319,9 @@ L3 witness.
 | X-01 | Command × {OK, wrong length, wrong value, wrapping count, missing feature}. One bin each for an unknown class and an unknown command | Wrong value of MAC_TABLE_SET, COAL_TX_SET and COAL_RX_SET: every value is legal. Wrapping count: only MAC_TABLE_SET has 32-bit counts. Missing feature of VQ_PAIRS_SET: no queue starts without MQ (HIF-03). Damaged rings are in X-08. 39 bins remain |
 | X-02 | Command × {idle, old generation held, reset raised, restart, control queue stopping} | None |
 | X-03 | Table fill {0, 1, capacity −1, capacity, capacity +1} × {unicast, multicast} | None |
-| X-04 | Queue state × {stop, enable, reset, DMA completion, DMA stuck, restart} × {RX, TX, control} | DMA events in DISABLED and HALTED: nothing is in flight |
+| X-04 | Queue state × {stop, enable, reset, DMA completion, DMA stuck, restart} × {RX, TX, control} | DMA events in DISABLED and HALTED: nothing is in flight. The same for the control queue in ERROR: it looks at the next chain only when its one chain is back |
 | X-05 | Queue state × six commands | None. 27 of 36 pairs are illegal by state. START and RESUME also run without each guard |
-| X-06 | {disable, enable, reset, automatic HALTED} between the last state read and each queue command (R11, R13) | Enable before START and RESUME: the queue is already enabled. HALTED before START, RESUME and RELEASE: the state read is stable |
+| X-06 | {disable, enable, reset, automatic HALTED} between the last state read and each queue command (R11, R13) | Enable before START and RESUME: the queue is already enabled. Reset before RELEASE: only a reset leads to it. HALTED before START, STOP, RESUME and RELEASE: the state read is stable |
 | X-07 | Drop reason × {RSS on, off} × {old, new generation} | LENGTH and LINK: decided before settings are used |
 | X-08 | Ring error cause × {RX, TX, control} × {others in flight, none} | Control with others in flight: its limit is one chain (DEV-07) |
 | X-09 | Coalescing {count, timer, both at once} × {RUN, STOPPING, ABORTING, ABORTING in a reset} | Count and both in ABORTING: no used entry is written there |

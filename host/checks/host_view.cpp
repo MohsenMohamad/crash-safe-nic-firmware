@@ -46,12 +46,15 @@ const Bank* HostView::bank(std::uint32_t generation) const {
     return found == banks_.end() ? nullptr : &found->bank;
 }
 
-void HostView::apply(const Observation& entry, const DeviceView& device) {
+void HostView::apply(const Observation& entry, const DeviceView& device, bool committed) {
     holds_ = holds_next_;
     switch (entry.kind) {
         case Observed::write:
             if (device.completes_command(entry)) {
                 model_.complete();
+                command_.reset();
+            } else if (device.empties_slot(entry)) {
+                model_.drop(committed);
                 command_.reset();
             } else if (device.completes_reset(entry)) {
                 model_.reset();

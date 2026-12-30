@@ -111,6 +111,10 @@ void WireCheck::check_sent(const Observation& entry, const Timeline& before) {
     sampled();
     const auto sending = before.rings.sending(before.device);
     const RingView::Chain* chain = before.rings.chain(entry.address, entry.guest);
+    if (chain == nullptr) {
+        // FORCE does not stop a frame that is on the wire.
+        chain = before.rings.discarded(entry.address, entry.guest);
+    }
     if (chain != nullptr) {
         recorded_.push_back({.time_ns = entry.time_ns, .bytes = chain->bytes});
         if (chain->end == End::tx_link || chain->end == End::tx_length) {
@@ -232,6 +236,11 @@ void CountCheck::check_frame(const Observation& entry, const Timeline& before) {
         }
         for (const RingView::Chain& chain : queue.chains) {
             // The entries of one time have no order.
+            if (chain.frame && !chain.frame_ended && chain.frame->number == entry.address &&
+                before.rings.discard_ns(chain) == entry.time_ns) {
+                expected = DROP_BASE + std::to_underlying(Counter::rx_discard);
+                continue;
+            }
             if (chain.frame && !chain.frame_ended && chain.frame->number == entry.address &&
                 before.rings.visible_ns(chain, DmaStep::index) == entry.time_ns) {
                 expected = chain.outcome();

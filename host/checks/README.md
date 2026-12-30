@@ -57,6 +57,13 @@ rings and buffers there when the card looks at them, and compare the bytes when 
 - `follow_guest_clock()` says that a guest clock drives the card. From then on each step is judged by BEH-05.
 - `unfinished()` counts the chains in flight, too. A chain that waits for tokens is not in flight.
 
+From part 2 on they also follow the life of a queue. Every command to a queue is compared with
+the table of the [reconciler](../../docs/spec/firmware.md#queue-reconciler), and every 20 ms
+deadline is judged from both sides.
+
+- `allow_slow_dma()` permits operations that take longer than the limit or never end.
+- A run that ends with a shutdown calls `expect_shutdown()` before `finish`. CHK-DRAIN then asks for every chain that the queues have fetched. Before it, stop new work, restore the normal DMA latency and run on for 100 ms.
+
 ## End of an episode
 
 Stop new work, switch a held generation off, wait for the end of every frame, and run on
@@ -79,6 +86,10 @@ counts of one episode, and 0 everywhere if a check failed. `add` sums them up.
 | `empty_bins()` | The bins with count 0 |
 | `below_minimum()` | The activity below the [minimum](../../docs/verification/plan.md#random-host) of the qualification set |
 
+[queue_coverage.hpp](queue_coverage.hpp) does the same for queues, with `bins()`, `empty_bins()`
+and `add` of `card.queue_coverage()`: the 266 bins of X-02, X-04 to X-08 and X-14 that need no
+CPU restart.
+
 A command counts in a bin of X-01 other than OK only if that fault is its only one. A
 command with two faults is judged and counts as rejected. To choose bytes and to know
 the faults in advance, use `judge` of [command.hpp](../reference/command.hpp).
@@ -98,6 +109,7 @@ A call outside its limits judges nothing. `CHK-HARNESS` rejects it with the rule
 | `lose_next` | Any event except TIMER, whose loss ends in a CPU restart |
 | `raise_event`, `raise_queue`, `read_config` | At any time |
 | `set_memory` | Regions with bytes that do not overlap |
-| `set_ring` | A queue in DISABLED that the host has not enabled. A size that is a power of two, up to 256 in the primary and 8 in the small profile. Aligned to 16, 2 and 4, and each ring in one region |
+| `set_ring` | A queue in DISABLED, or from part 2 on in HALTED, that the host has not enabled. A size that is a power of two, up to 256 in the primary and 8 in the small profile. Aligned to 16, 2 and 4, and each ring in one region |
 | `set_host_enable`, `set_driver_ok` | Each enabled queue has its rings before DRIVER_OK |
 | `ring_doorbell` | Any queue that exists, in every state |
+| `finish_dma` | An operation that has started and has not ended, also behind FORCE |

@@ -32,6 +32,7 @@ enum class CheckId : std::uint8_t {
     notify,
     queue,
     rate,
+    drain,  ///< From part 2 on.
 };
 /// The checks of stages 1 and 2, up to `classifier`. The random host names them one by one.
 inline constexpr std::uint32_t kCheckCount = 11;

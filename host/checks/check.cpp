@@ -50,6 +50,8 @@ std::string_view name(CheckId check) {
             return "CHK-QUEUE";
         case CheckId::rate:
             return "CHK-RATE";
+        case CheckId::drain:
+            return "CHK-DRAIN";
     }
     std::unreachable();
 }

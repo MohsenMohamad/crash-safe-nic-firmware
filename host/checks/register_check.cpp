@@ -68,8 +68,8 @@ void RegisterCheck::observe(const Observation& entry, const Timeline& before) {
             } else if (entry.address == spec::reg(REG_PANIC)) {
                 restart_ = spec::kCausePanic;
             }
-            if (const auto started = device.queue_started_by(entry)) {
-                owe(device.events_caused_by(entry), 1U << *started);
+            if (const auto taken = device.accepted(entry)) {
+                owe(device.events_caused_by(entry), 1U << taken->queue);
             } else {
                 owe(device.events_caused_by(entry), 0);
             }

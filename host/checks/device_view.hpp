@@ -76,8 +76,20 @@ class DeviceView {
     [[nodiscard]] bool reset_requested() const {
         return (now(REG_HOST_STATE) & spec::kResetRequest) != 0;
     }
-    /// The queue that this write of START takes to RUN.
-    [[nodiscard]] std::optional<std::uint32_t> queue_started_by(const Observation& entry) const;
+    /// A command that a queue takes. Before part 2 only START is one.
+    struct QueueCommand {
+        std::uint32_t queue = 0;
+        std::uint32_t command = 0;
+
+        [[nodiscard]] bool runs() const {
+            return command == spec::kStartQueue || command == spec::kResumeQueue;
+        }
+    };
+    [[nodiscard]] std::optional<QueueCommand> accepted(const Observation& entry) const;
+    /// ABORT of the control queue while a command is in the slot (QUE-07).
+    [[nodiscard]] bool empties_slot(const Observation& entry) const;
+    /// The last chain has gone at the moment of STOP or ABORT itself.
+    void halt(std::uint32_t queue);
     /// A RESET_DONE that the hardware takes (QUE-05).
     [[nodiscard]] bool completes_reset(const Observation& entry) const;
 
@@ -96,6 +108,7 @@ class DeviceView {
     void write_register(std::uint32_t offset, const Observation& entry);
     void write_stage_2(std::uint32_t offset, const Observation& entry);
     void write_queue(const Observation& entry);
+    [[nodiscard]] bool legal(const QueueCommand& given) const;
     void arm(std::uint64_t time_ns);
     /// The value of a register that is always known from stage 2 on.
     [[nodiscard]] std::uint32_t now(std::uint32_t offset) const;
