@@ -50,11 +50,24 @@ TEST_P(RecordingsWithRings, BreakNoRule) { EXPECT_EQ(run(GetParam(), 1), ""); }
 INSTANTIATE_TEST_SUITE_P(Part1, RecordingsWithRings, testing::ValuesIn(without_random_host(1)),
                          test_name);
 
+class RecordingsWithStops : public testing::TestWithParam<Recording> {};
+TEST_P(RecordingsWithStops, BreakNoRule) { EXPECT_EQ(run(GetParam(), 2), ""); }
+INSTANTIATE_TEST_SUITE_P(Part2, RecordingsWithStops, testing::ValuesIn(without_random_host(2)),
+                         test_name);
+
 TEST(RecordingWithRings, NeedsEveryStartInOnePass) {
     const std::vector<Recording> list = recordings(1);
     const auto longest = std::ranges::find(list, "longest-passes", &Recording::name);
     ASSERT_NE(longest, list.end());
     EXPECT_EQ(run(*longest, 1, "no START"), "no QUEUE pass has started every queue");
+}
+
+TEST(RecordingWithStops, NeedsEveryForceAndReleaseInOnePass) {
+    const std::vector<Recording> list = recordings(2);
+    const auto stuck = std::ranges::find(list, "stuck-queues", &Recording::name);
+    ASSERT_NE(stuck, list.end());
+    EXPECT_EQ(run(*stuck, 2, "one call with FORCE"),
+              "no pass of event 2 has forced and released every queue");
 }
 
 }  // namespace
