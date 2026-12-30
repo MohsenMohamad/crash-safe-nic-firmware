@@ -3,10 +3,12 @@
 #include <sys/auxv.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -19,7 +21,9 @@
 #include "host/random/operation.hpp"
 #include "host/random/random.hpp"
 #include "host/random/tests/stand_in.hpp"
+#include "host/random/tests/stand_in_queues.hpp"
 #include "host/reference/classifier.hpp"
+#include "host/reference/ring.hpp"
 #include "host/reference/settings.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
@@ -36,6 +40,7 @@ constexpr std::uint32_t kBankWords = 0x580 / kWord;
 constexpr std::uint32_t kFactoryLow = 0x43494E02;
 constexpr std::uint32_t kFactoryHigh = 0x00000100;
 constexpr std::uint32_t kTransactionMisuse = 1U << 1U;
+constexpr std::uint32_t kResetMisuse = 1U << 2U;
 constexpr std::uint32_t kCompletionMisuse = 1U << 3U;
 
 bool inside(std::uint32_t address, std::uint32_t base, std::uint32_t size) {
@@ -104,7 +109,7 @@ std::map<std::uint32_t, std::uint32_t> encode(const reference::Settings& setting
 }
 
 StandInCard::StandInCard(Profile profile, const PowerOn& options, Observer& observer,
-                         Scheduler& scheduler, Flaw flaw)
+                         Scheduler& scheduler, Flaw flaw, bool queues)
     : numbers_{spec::numbers(profile)},
       limits_{
           .pairs = numbers_.pairs, .unicast = numbers_.unicast, .multicast = numbers_.multicast},
@@ -132,6 +137,10 @@ StandInCard::StandInCard(Profile profile, const PowerOn& options, Observer& obse
     for (std::uint32_t i = 0; i < RETAINED_SIZE / kWord; ++i) {
         retained_.push_back(random.word());
     }
+    if (queues) {
+        chains_ = std::make_unique<StandInQueues>(numbers_, options, flaw,
+                                                  static_cast<Surroundings&>(*this));
+    }
     events_ = spec::kEventsAfterStart & spec::kClearableEvents;
     queues_ = numbers_.queue_mask();
     record(Observed::cpu_start, 0, spec::kCausePowerOn);
@@ -144,12 +153,15 @@ std::uint32_t StandInCard::reg(std::uint32_t offset) const {
     return found == registers_.end() ? 0 : found->second;
 }
 
+void StandInCard::record(const Observation& entry) {
+    Observation stamped = entry;
+    stamped.number = entries_++;
+    stamped.time_ns = now_ns_;
+    observer_->observe(stamped);
+}
+
 void StandInCard::record(Observed kind, std::uint32_t address, std::uint32_t value) {
-    observer_->observe({.number = entries_++,
-                        .time_ns = now_ns_,
-                        .address = address,
-                        .value = value,
-                        .kind = kind});
+    record({.address = address, .value = value, .kind = kind});
 }
 
 void StandInCard::level(std::uint32_t offset, std::uint32_t value) {
@@ -165,13 +177,30 @@ void StandInCard::change(std::uint32_t event) {
     record(lost ? Observed::lost : Observed::pending, spec::reg(REG_EV_PENDING), spec::bit(event));
 }
 
+void StandInCard::change_queue(std::uint32_t queue) {
+    const bool lost = (losses_ & spec::bit(EVENT_QUEUE)) != 0;
+    losses_ &= ~spec::bit(EVENT_QUEUE);
+    queues_ |= lost ? 0 : 1U << queue;
+    record(lost ? Observed::lost : Observed::pending, spec::reg(REG_QUEUE_PENDING), 1U << queue);
+}
+
 std::optional<StandInCard::Due> StandInCard::next_due() const {
     std::optional<Due> next;
     const auto offer = [&](const Due& due) { next = next ? std::min(*next, due) : due; };
     if (timer_ns_) {
         offer({.time_ns = *timer_ns_, .kind = DueKind::timer, .frame = 0});
     }
+    if (const auto queue = chains_ ? chains_->next_due() : std::nullopt) {
+        constexpr std::array kKinds = {DueKind::queue_end, DueKind::queue_look,
+                                       DueKind::queue_timer};
+        offer({.time_ns = queue->time_ns,
+               .kind = kKinds.at(std::to_underlying(queue->group)),
+               .frame = 0});
+    }
     for (const Frame& frame : frames_) {
+        if (frame.in_chain) {
+            continue;
+        }
         offer(frame.began
                   ? Due{.time_ns = frame.end_ns, .kind = DueKind::end, .frame = frame.number}
                   : Due{.time_ns = frame.arrival_ns,
@@ -189,10 +218,29 @@ void StandInCard::apply(const Due& due) {
         change(EVENT_TIMER);
         return;
     }
+    if (due.kind == DueKind::queue_end) {
+        chains_->apply(StandInQueues::Group::completion);
+        return;
+    }
+    if (due.kind == DueKind::queue_look || due.kind == DueKind::queue_timer) {
+        chains_->apply(due.kind == DueKind::queue_look ? StandInQueues::Group::look
+                                                       : StandInQueues::Group::timer);
+        return;
+    }
     const auto frame = std::ranges::find(frames_, due.frame, &Frame::number);
     const auto number = static_cast<std::uint32_t>(frame->number);
     if (due.kind == DueKind::end) {
         const std::uint32_t outcome = frame->outcome;
+        if (chains_ && outcome < DROP_BASE) {
+            frame->in_chain = true;
+            record(Observed::classify_end, number, outcome);
+            const ByteString bytes = std::exchange(frame->bytes, {});
+            chains_->receive(2 * outcome, number, bytes);
+            return;
+        }
+        if (chains_) {
+            chains_->count(outcome - DROP_BASE);
+        }
         frames_.erase(frame);
         record(Observed::classify_end, number, outcome);
         update_oldest();
@@ -200,6 +248,9 @@ void StandInCard::apply(const Due& due) {
     }
     frame->began = true;
     frame->generation = reg(REG_TBL_GEN);
+    if (chains_) {
+        chains_->count(std::to_underlying(reference::Counter::rx_received));
+    }
     const auto outcome =
         reference::classify(frame->bytes,
                             {.link_up = reg(REG_LINK_STATE) == 1,
@@ -207,6 +258,12 @@ void StandInCard::apply(const Due& due) {
                             settings_);
     frame->outcome = outcome.drop ? DROP_BASE + std::to_underlying(*outcome.drop) : outcome.pair;
     record(Observed::classify_begin, number, frame->generation);
+}
+
+void StandInCard::end_frame(std::uint32_t frame, std::uint32_t outcome) {
+    record(Observed::frame_end, frame, outcome);
+    std::erase_if(frames_, [&](const Frame& each) { return each.number == frame; });
+    update_oldest();
 }
 
 /// Applies what is due up to this time. Frames that arrive exactly then come behind the
@@ -248,6 +305,16 @@ std::uint32_t StandInCard::read(std::uint32_t address) {
     scheduler_->before({.address = address, .value = 0, .write = false}, *this);
     const std::uint32_t value = load(address);
     record(Observed::read, address, value);
+    if (address == spec::reg(REG_HOST_STATE)) {
+        shown_host_ = value;
+        reset_since_shown_ = false;
+    } else if (const auto queue = spec::queue_register(address, numbers_.queues())) {
+        if (queue->offset == REG_Q_STATE) {
+            shown_[queue->queue].state = value;
+        } else if (queue->offset == REG_Q_HOST) {
+            shown_[queue->queue].enabled = value != 0;
+        }
+    }
     scheduler_->after({.address = address, .value = value, .write = false}, *this);
     settle(now_ns_, true);
     pass_time();
@@ -265,7 +332,7 @@ void StandInCard::write(std::uint32_t address, std::uint32_t value) {
     pass_time();
 }
 
-std::uint32_t StandInCard::load(std::uint32_t address) {
+std::uint32_t StandInCard::load(std::uint32_t address) const {
     if (inside(address, SETTINGS_BASE, kBankWords * kWord)) {
         return (open_ ? shadow_ : active_).at((address - SETTINGS_BASE) / kWord);
     }
@@ -279,6 +346,12 @@ std::uint32_t StandInCard::load(std::uint32_t address) {
             value = (value << 8U) | (place < command_.size() ? command_[place] : 0xEEU);
         }
         return value;
+    }
+    if (const auto queue = spec::queue_register(address, numbers_.queues()); chains_ && queue) {
+        return chains_->load(queue->queue, queue->offset);
+    }
+    if (chains_ && inside(address, spec::reg(spec::kCounters), reference::kCounters * kWord)) {
+        return chains_->counter((address - spec::reg(spec::kCounters)) / kWord);
     }
     switch (address) {
         case spec::reg(REG_TIME_US):
@@ -301,6 +374,13 @@ void StandInCard::store(std::uint32_t address, std::uint32_t value) {
         }
     } else if (inside(address, RETAINED_BASE, RETAINED_SIZE)) {
         retained_.at((address - RETAINED_BASE) / kWord) = value;
+    } else if (const auto queue = spec::queue_register(address, numbers_.queues());
+               chains_ && queue) {
+        if (queue->offset == REG_Q_CMD) {
+            command_queue(queue->queue, value);
+        } else {
+            chains_->store(queue->queue, queue->offset, value);
+        }
     } else {
         store_register(address - REGISTER_BASE, value);
     }
@@ -334,6 +414,12 @@ void StandInCard::store_register(std::uint32_t offset, std::uint32_t value) {
         case REG_CC_DONE:
             complete(value);
             break;
+        case REG_RESET_DONE:
+            finish_reset();
+            break;
+        case REG_HOST_STATUS:
+            show_status(value);
+            break;
         case REG_TBL_CTL:
             control_table(value);
             break;
@@ -364,11 +450,57 @@ void StandInCard::complete(std::uint32_t value) {
     }
     reg(REG_CC_STATE) = 0;
     change(EVENT_CTRL);
+    if (chains_) {
+        chains_->complete_command(value >> 16U);
+    }
+}
+
+void StandInCard::empty_slot() {
+    if (std::exchange(reg(REG_CC_STATE), 0) != 0) {
+        change(EVENT_CTRL);
+    }
+}
+
+void StandInCard::command_queue(std::uint32_t queue, std::uint32_t value) {
+    if (chains_->store(queue, REG_Q_CMD, value)) {
+        return;
+    }
+    const Shown& shown = shown_[queue];
+    std::uint32_t race = 0;
+    if (StandInQueues::is_legal(value, shown.state, shown.enabled,
+                                shown_host_ == spec::kDriverOk)) {
+        race = reset_since_shown_ ? 11 : 13;
+    }
+    record(Observed::refused, spec::queue_reg(queue, REG_Q_CMD), race);
+    misuse(1);
+}
+
+void StandInCard::finish_reset() {
+    if (!reset_requested() || !chains_->all_disabled()) {
+        misuse(kResetMisuse);
+        return;
+    }
+    reg(REG_HOST_STATE) = 0;
+    change(EVENT_HOST);
+}
+
+/// HIF-04
+void StandInCard::show_status(std::uint32_t value) {
+    const bool changed = ((std::exchange(reg(REG_HOST_STATUS), value) ^ value) & 1U) != 0;
+    if (!chains_ || !changed) {
+        return;
+    }
+    if (driver_ok()) {
+        record(Observed::config_notify, 0, 0);
+    } else {
+        status_owed_ = reset_heard_;
+    }
 }
 
 void StandInCard::control_table(std::uint32_t value) {
     constexpr std::uint32_t kBegin = 1;
     constexpr std::uint32_t kCommit = 2;
+    constexpr std::uint32_t kDefaults = 3;
     if (value == kBegin) {
         if (open_ || !table_is_idle()) {
             misuse(kTransactionMisuse);
@@ -376,6 +508,17 @@ void StandInCard::control_table(std::uint32_t value) {
         }
         shadow_ = active_;
         open_ = true;
+    } else if (value == kDefaults) {
+        if (!open_) {
+            misuse(kTransactionMisuse);
+            return;
+        }
+        const std::uint32_t low = shadow_[SET_MAC_LOW / kWord];
+        const std::uint32_t high = shadow_[SET_MAC_HIGH / kWord];
+        std::ranges::fill(shadow_, 0);
+        shadow_[SET_PAIRS / kWord] = 1;
+        shadow_[SET_MAC_LOW / kWord] = low;
+        shadow_[SET_MAC_HIGH / kWord] = high;
     } else if (value == kCommit) {
         if (!open_) {
             misuse(kTransactionMisuse);
@@ -443,6 +586,9 @@ void StandInCard::set_driver_ok(std::uint64_t negotiated_features) {
     level(REG_FEAT_DRIVER_HIGH, static_cast<std::uint32_t>(negotiated_features >> 32U));
     level(REG_HOST_STATE, 2);
     change(EVENT_HOST);
+    if (std::exchange(status_owed_, false) && flaw_ != Flaw::silent_link) {
+        record(Observed::config_notify, 0, 0);
+    }
 }
 
 void StandInCard::post_command(std::span<const std::uint8_t> bytes) {
@@ -498,8 +644,37 @@ void StandInCard::raise_queue(std::uint32_t queue) {
 
 void StandInCard::lose_next(std::uint32_t event) { losses_ |= spec::bit(event); }
 
-void StandInCard::set_host_enable(std::uint32_t /*queue*/, bool /*enabled*/) { std::abort(); }
-void StandInCard::request_reset() { std::abort(); }
+void StandInCard::set_host_enable(std::uint32_t queue, bool enabled) {
+    chains_->set_host_enable(queue, enabled);
+}
+
+void StandInCard::request_reset() {
+    chains_->hear_reset();
+    level(REG_HOST_STATE, spec::kResetRequest);
+    change(EVENT_HOST);
+    reset_since_shown_ = true;
+    reset_heard_ = true;
+    status_owed_ = false;
+}
+
+void StandInCard::set_memory(std::span<const GuestRegion> regions) { chains_->set_memory(regions); }
+
+void StandInCard::set_ring(std::uint32_t queue, const RingSetup& ring) {
+    chains_->set_ring(queue, ring);
+}
+
+void StandInCard::ring_doorbell(std::uint32_t queue) { chains_->ring_doorbell(queue); }
+
+std::uint16_t StandInCard::next_fetch(std::uint32_t queue) const {
+    return chains_->next_fetch(queue);
+}
+
+void StandInCard::finish_dma(std::uint64_t chain, DmaStep step) {
+    chains_->finish_dma(chain, step);
+}
+
+std::uint32_t StandInCard::peek(std::uint32_t offset) const { return load(spec::reg(offset)); }
+
 void StandInCard::post_request(std::span<const std::uint8_t> /*bytes*/) { std::abort(); }
 void StandInCard::set_misuse(std::uint32_t /*bits*/) { std::abort(); }
 void StandInCard::restart_cpu(std::uint32_t /*cause*/) { std::abort(); }

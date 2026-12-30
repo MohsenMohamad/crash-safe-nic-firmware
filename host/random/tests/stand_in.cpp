@@ -9,13 +9,14 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
-#include <optional>
 #include <set>
 #include <span>
+#include <utility>
 
 #include "host/checks/spec.hpp"
 #include "host/random/operation.hpp"
 #include "host/random/tests/stand_in_card.hpp"
+#include "host/random/tests/stand_in_reconciler.hpp"
 #include "host/reference/command.hpp"
 #include "host/reference/settings.hpp"
 #include "interface/observation.hpp"
@@ -33,8 +34,16 @@ constexpr std::uint32_t kPriorities = 8;
 /// The firmware half, by docs/spec/firmware.md.
 class Program {
   public:
-    Program(StandInCard& card, std::uint32_t queues, Flaw flaw)
-        : card_{&card}, queues_{queues}, flaw_{flaw} {}
+    Program(StandInCard& card, const spec::Numbers& numbers, Flaw flaw, bool queues)
+        : card_{&card}, queues_{numbers.queues()}, flaw_{flaw} {
+        if (queues) {
+            reconciler_ = std::make_unique<StandInReconciler>(
+                card, numbers, flaw,
+                [this](std::uint32_t code, std::uint32_t argument, std::uint32_t queue) {
+                    trace(code, argument, queue);
+                });
+        }
+    }
 
     void start();
     /// Returns whether a handler ran.
@@ -46,14 +55,16 @@ class Program {
 
     [[nodiscard]] std::uint32_t get(std::uint32_t offset) { return card_->read(spec::reg(offset)); }
     void set(std::uint32_t offset, std::uint32_t value) { card_->write(spec::reg(offset), value); }
-    void trace(std::uint32_t code, std::uint32_t argument);
+    void trace(std::uint32_t code, std::uint32_t argument, std::uint32_t queue = spec::kNoQueue);
 
+    [[nodiscard]] std::uint32_t host_state();
     [[nodiscard]] std::uint32_t choose(std::uint32_t pending);
     void serve(std::uint32_t event);
     void serve_fatal();
     void serve_queues();
     void serve_command();
     void serve_table();
+    void continue_command();
     void serve_timer();
     void serve_link();
 
@@ -91,6 +102,9 @@ class Program {
     std::uint32_t waiting_number_ = 0;
     ByteString command_;
     reference::Settings wanted_;
+
+    /// Only with queues.
+    std::unique_ptr<StandInReconciler> reconciler_;
 };
 
 void Program::start() {
@@ -115,12 +129,16 @@ void Program::start() {
     set(REG_FW_STATE, spec::kReady);
 }
 
-void Program::trace(std::uint32_t code, std::uint32_t argument) {
+void Program::trace(std::uint32_t code, std::uint32_t argument, std::uint32_t queue) {
     const std::uint32_t place =
         spec::kTraceBase + (records_ % spec::kTraceRecords * spec::kTraceRecordSize);
     card_->write(place, time_us_);
-    card_->write(place + 4, spec::trace_word(code, argument));
+    card_->write(place + 4, spec::trace_word(code, argument, queue));
     card_->write(spec::kTraceCountAddress, ++records_);
+}
+
+std::uint32_t Program::host_state() {
+    return reconciler_ ? reconciler_->host_state() : get(REG_HOST_STATE);
 }
 
 /// LOP-01 and LOP-02.
@@ -137,6 +155,9 @@ std::uint32_t Program::choose(std::uint32_t pending) {
 
 bool Program::pass() {
     time_us_ = get(REG_TIME_US);
+    if (reconciler_) {
+        reconciler_->begin_pass(time_us_);
+    }
     const std::uint32_t pending = get(REG_EV_PENDING) | software_;
     if (pending != 0) {
         serve(choose(pending));
@@ -159,8 +180,11 @@ void Program::serve(std::uint32_t event) {
             serve_fatal();
             break;
         case EVENT_HOST:
-            host_state_ = get(REG_HOST_STATE);
+            host_state_ = host_state();
             trace(spec::kTraceEventServed, EVENT_HOST);
+            if (reconciler_) {
+                reconciler_->call((1U << queues_) - 1, false);
+            }
             break;
         case EVENT_CTRL:
             serve_command();
@@ -198,6 +222,10 @@ void Program::serve_queues() {
     }
     software_ &= ~spec::bit(EVENT_QUEUE);
     set(REG_QUEUE_PENDING, served);
+    if (reconciler_) {
+        reconciler_->call(served, true);
+        return;
+    }
     for (std::uint32_t queue = 0; queue < queues_; ++queue) {
         if ((served & (1U << queue)) != 0) {
             (void)card_->read(spec::queue_reg(queue, REG_Q_STATE));
@@ -217,10 +245,14 @@ void Program::serve_command() {
     slot_ = get(REG_CC_STATE);
     number_ = get(REG_CC_SEQ);
     const bool full = (slot_ & 1U) != 0;
-    if (!full || (waits_ != Step::none && waiting_number_ == number_)) {
+    if (full && waits_ != Step::none && waiting_number_ == number_) {
         return;
     }
+    // The command that has waited is gone.
     waits_ = Step::none;
+    if (!full) {
+        return;
+    }
     execute(slot_);
 }
 
@@ -304,7 +336,18 @@ void Program::complete(std::uint32_t status) {
 void Program::serve_table() {
     const std::uint32_t oldest = get(REG_TBL_OLDEST);
     table_idle_ = oldest == get(REG_TBL_GEN);
-    if (waits_ == Step::none || !table_idle_) {
+    if (table_idle_) {
+        continue_command();
+    }
+    if (reconciler_ && reconciler_->waits_for_table()) {
+        reconciler_->reset_step();
+        // The handler has read the levels again.
+        table_idle_ = reconciler_->table_idle().value_or(table_idle_);
+    }
+}
+
+void Program::continue_command() {
+    if (waits_ == Step::none) {
         return;
     }
     const std::uint32_t slot = get(REG_CC_STATE);
@@ -327,7 +370,15 @@ void Program::serve_timer() {
         sweep_requested_ = false;
         next_sweep_us_ += due ? spec::kSweepPeriodUs : 0;
     }
-    set(REG_TIMER_CMP, next_sweep_us_);
+    std::uint32_t next = next_sweep_us_;
+    if (reconciler_) {
+        if (const std::uint32_t queues = reconciler_->due_queues(); queues != 0) {
+            reconciler_->call(queues, false);
+        }
+        const std::uint32_t deadline = reconciler_->deadline().value_or(next);
+        next = deadline - time_us_ < next - time_us_ ? deadline : next;
+    }
+    set(REG_TIMER_CMP, next);
     set(REG_TIMER_ON, 1);
 }
 
@@ -340,8 +391,11 @@ void Program::compare(std::uint32_t event, bool differs) {
 
 void Program::sweep() {
     compare(EVENT_FATAL, get(REG_ERR_STICKY) != 0);
-    compare(EVENT_HOST, get(REG_HOST_STATE) != host_state_);
-    for (std::uint32_t queue = 0; queue < queues_; ++queue) {
+    compare(EVENT_HOST, host_state() != host_state_);
+    if (reconciler_) {
+        software_ |= reconciler_->sweep() ? spec::bit(EVENT_QUEUE) : 0;
+    }
+    for (std::uint32_t queue = 0; !reconciler_ && queue < queues_; ++queue) {
         // Both levels stay 0 in stage 2.
         (void)card_->read(spec::queue_reg(queue, REG_Q_STATE));
         (void)card_->read(spec::queue_reg(queue, REG_Q_HOST));
@@ -355,7 +409,8 @@ void Program::sweep() {
     }
     const std::uint32_t oldest = get(REG_TBL_OLDEST);
     const bool idle = oldest == get(REG_TBL_GEN);
-    compare(EVENT_TABLE, idle != (waits_ == Step::none && table_idle_));
+    const bool waits = waits_ != Step::none || (reconciler_ && reconciler_->waits_for_table());
+    compare(EVENT_TABLE, idle != (!waits && table_idle_));
     compare(EVENT_MBOX, get(REG_MB_STATE) != mailbox_);
     const bool state_differs = get(REG_LINK_STATE) != link_state_;
     const bool rate_differs = get(REG_LINK_RATE) != link_rate_;
@@ -366,9 +421,9 @@ void Program::sweep() {
 class StandIn final : public Machine {
   public:
     StandIn(Profile profile, const PowerOn& options, Observer& observer, Scheduler& scheduler,
-            Flaw flaw)
-        : card_{profile, options, observer, scheduler, flaw},
-          program_{card_, spec::numbers(profile).queues(), flaw} {}
+            Flaw flaw, bool queues)
+        : card_{profile, options, observer, scheduler, flaw, queues},
+          program_{card_, spec::numbers(profile), flaw, queues} {}
 
     void run_pass() override {
         if (!started_) {
@@ -402,6 +457,18 @@ class StandIn final : public Machine {
     }
     void set_driver_ok(std::uint64_t features) override { card_.set_driver_ok(features); }
     void request_reset() override { card_.request_reset(); }
+    void set_memory(std::span<const GuestRegion> regions) override { card_.set_memory(regions); }
+    void set_ring(std::uint32_t queue, const RingSetup& ring) override {
+        card_.set_ring(queue, ring);
+    }
+    void ring_doorbell(std::uint32_t queue) override { card_.ring_doorbell(queue); }
+    [[nodiscard]] std::uint16_t next_fetch(std::uint32_t queue) const override {
+        return card_.next_fetch(queue);
+    }
+    void finish_dma(std::uint64_t chain, DmaStep step) override { card_.finish_dma(chain, step); }
+    [[nodiscard]] std::uint32_t peek(std::uint32_t offset) const override {
+        return card_.peek(offset);
+    }
     void post_command(std::span<const std::uint8_t> bytes) override { card_.post_command(bytes); }
     void post_request(std::span<const std::uint8_t> bytes) override { card_.post_request(bytes); }
     std::uint64_t receive(std::span<const std::uint8_t> bytes, std::uint64_t arrival_ns,
@@ -443,8 +510,8 @@ class StandIn final : public Machine {
 }  // namespace
 
 std::unique_ptr<Machine> make_stand_in(Profile profile, const PowerOn& options, Observer& observer,
-                                       Scheduler& scheduler, Flaw flaw) {
-    return std::make_unique<StandIn>(profile, options, observer, scheduler, flaw);
+                                       Scheduler& scheduler, Flaw flaw, bool queues) {
+    return std::make_unique<StandIn>(profile, options, observer, scheduler, flaw, queues);
 }
 
 }  // namespace nic::random

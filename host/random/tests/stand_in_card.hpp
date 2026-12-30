@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -10,6 +11,7 @@
 #include "host/checks/spec.hpp"
 #include "host/random/operation.hpp"
 #include "host/random/tests/stand_in.hpp"
+#include "host/random/tests/stand_in_queues.hpp"
 #include "host/reference/settings.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
@@ -18,11 +20,12 @@
 namespace nic::random {
 
 /// The device half of the stand-in: the registers and events of
-/// docs/spec/device-interface.md that stage 2 has.
-class StandInCard final : public Stimulus {
+/// docs/spec/device-interface.md that stage 2 has. With part 2 of stage 3 its queues are
+/// there as well.
+class StandInCard final : public Stimulus, private Surroundings {
   public:
     StandInCard(Profile profile, const PowerOn& options, Observer& observer, Scheduler& scheduler,
-                Flaw flaw);
+                Flaw flaw, bool queues);
 
     // The firmware side. Each access takes 100 ns.
     [[nodiscard]] std::uint32_t read(std::uint32_t address);
@@ -49,9 +52,17 @@ class StandInCard final : public Stimulus {
     void raise_queue(std::uint32_t queue) override;
     void lose_next(std::uint32_t event) override;
 
-    // Stage 2 has none of these.
+    // With queues.
     void set_host_enable(std::uint32_t queue, bool enabled) override;
     void request_reset() override;
+    void set_memory(std::span<const GuestRegion> regions) override;
+    void set_ring(std::uint32_t queue, const RingSetup& ring) override;
+    void ring_doorbell(std::uint32_t queue) override;
+    [[nodiscard]] std::uint16_t next_fetch(std::uint32_t queue) const override;
+    void finish_dma(std::uint64_t chain, DmaStep step) override;
+    [[nodiscard]] std::uint32_t peek(std::uint32_t offset) const override;
+
+    // It has none of these.
     void post_request(std::span<const std::uint8_t> bytes) override;
     void set_misuse(std::uint32_t bits) override;
     void restart_cpu(std::uint32_t cause) override;
@@ -63,17 +74,33 @@ class StandInCard final : public Stimulus {
         std::uint64_t arrival_ns = 0;
         std::uint64_t end_ns = 0;
         bool began = false;
+        bool in_chain = false;  ///< Classified, and it keeps its generation until its chain ends.
         std::uint32_t generation = 0;
         std::uint32_t outcome = 0;
     };
     /// In the order of BEH-01.
-    enum class DueKind : std::uint8_t { end, timer, arrival };
+    enum class DueKind : std::uint8_t { end, queue_end, queue_look, queue_timer, timer, arrival };
     struct Due {
         std::uint64_t time_ns = 0;
         DueKind kind = DueKind::end;
         std::uint64_t frame = 0;
         auto operator<=>(const Due&) const = default;
     };
+
+    // What the queues need.
+    [[nodiscard]] bool link_up() const override { return reg(REG_LINK_STATE) == 1; }
+    [[nodiscard]] std::uint32_t link_rate() const override { return reg(REG_LINK_RATE); }
+    [[nodiscard]] bool driver_ok() const override {
+        return reg(REG_HOST_STATE) == checks::spec::kDriverOk;
+    }
+    [[nodiscard]] bool reset_requested() const override {
+        return (reg(REG_HOST_STATE) & checks::spec::kResetRequest) != 0;
+    }
+    void record(const Observation& entry) override;
+    void change_queue(std::uint32_t queue) override;
+    void fill_slot(std::span<const std::uint8_t> command) override { post_command(command); }
+    void empty_slot() override;
+    void end_frame(std::uint32_t frame, std::uint32_t outcome) override;
 
     void record(Observed kind, std::uint32_t address, std::uint32_t value);
     void level(std::uint32_t offset, std::uint32_t value);
@@ -84,7 +111,11 @@ class StandInCard final : public Stimulus {
     void settle(std::uint64_t time_ns, bool with_arrivals);
     void pass_time();
 
-    [[nodiscard]] std::uint32_t load(std::uint32_t address);
+    void command_queue(std::uint32_t queue, std::uint32_t value);
+    void finish_reset();
+    void show_status(std::uint32_t value);
+
+    [[nodiscard]] std::uint32_t load(std::uint32_t address) const;
     void store(std::uint32_t address, std::uint32_t value);
     void store_register(std::uint32_t offset, std::uint32_t value);
     void complete(std::uint32_t value);
@@ -124,6 +155,20 @@ class StandInCard final : public Stimulus {
     checks::BankWords shadow_;
     bool open_ = false;
     reference::Settings settings_;
+
+    /// Only with part 2 of stage 3.
+    std::unique_ptr<StandInQueues> chains_;
+    /// What the firmware has read last of a queue, which explains an illegal command.
+    struct Shown {
+        std::uint32_t state = 0;
+        bool enabled = false;
+    };
+    std::map<std::uint32_t, Shown> shown_;
+    std::uint32_t shown_host_ = 0;
+    bool reset_since_shown_ = false;
+    /// The shown link state has changed since the last reset request (HIF-04).
+    bool status_owed_ = false;
+    bool reset_heard_ = false;
 };
 
 /// The words of a bank that holds these settings. Words without a meaning are left out.
