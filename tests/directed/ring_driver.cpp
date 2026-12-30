@@ -224,6 +224,10 @@ void RingDriver::finish(Chains chains) {
     using nic::checks::CheckId;
     constexpr int kSteps = 100;
     for (int step = 0; step < kSteps && !card().unfinished().empty(); ++step) {
+        // Chains that wait for a notification need not wait for its time.
+        for (std::uint32_t queue = 0; built_part() >= 3 && queue <= control_; ++queue) {
+            card().expire_coalescing(queue);
+        }
         run_for(kMillisecond / 10);
     }
     EXPECT_EQ(card().unfinished(), "") << "at the end of the row";
@@ -238,8 +242,8 @@ void RingDriver::finish(Chains chains) {
                    CheckId::chain, CheckId::count});
 }
 
-RingDevice::RingDevice(nic::Profile profile)
-    : memory_{ring_size(profile)}, bench_{with_taps({}, latencies_, cable_), profile} {
+RingDevice::RingDevice(nic::Profile profile, const nic::PowerOn& options)
+    : memory_{ring_size(profile)}, bench_{with_taps(options, latencies_, cable_), profile} {
     bench_.keep_entries();
     connect(card(), memory_, {}, (2 * spec::numbers(profile).pairs) + 1);
     mark();

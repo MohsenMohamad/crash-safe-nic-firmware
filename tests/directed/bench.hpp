@@ -151,6 +151,7 @@ class DeviceBench final : public nic::Observer {
     std::uint32_t read(std::uint32_t offset);
     void write(std::uint32_t offset, std::uint32_t value);
     [[nodiscard]] nic::checks::JudgedDevice& device() { return *device_; }
+    [[nodiscard]] const nic::checks::JudgedDevice& device() const { return *device_; }
     [[nodiscard]] nic::checks::Suite& suite() { return device_->suite(); }
     [[nodiscard]] bool timer_fired() const { return timer_fired_; }
     /// All entries, from a call to `keep_entries` on.

@@ -14,8 +14,7 @@ from nict.results import InfrastructureError, Result, State
 
 PRESET = "candidate"
 STAGE = 3
-# Stage 3 comes in parts (docs/handoff/stage-3-verification.md). The rows of a part that is
-# not listed have no tests yet.
+# Stage 3 comes in parts (docs/handoff/stage-3-verification.md).
 PARTS_OF_STAGE_3 = {
     1: (
         *(f"W-RNG-{number:02}" for number in range(1, 31)),
@@ -30,6 +29,10 @@ PARTS_OF_STAGE_3 = {
         "W-RAC-04", "W-RAC-06", "W-RAC-10", "W-RAC-11", "W-RAC-13", "W-RAC-14", "W-RAC-18",
         "W-RAC-19", "W-RAC-21", "W-RST-01", "W-RST-02", "W-RST-03", "W-RST-06", "W-RST-07",
         "W-RST-08", "W-RST-09", "W-RST-11", "W-LOP-10", "W-LOP-12", "W-CPU-12",
+    ),
+    3: (
+        *(f"W-COA-{number:02}" for number in range(1, 12)),
+        "W-SET-08", "W-RAC-05", "W-RAC-16", "W-RST-04",
     ),
 }  # fmt: skip
 # The qualification of a part raises this number. Up to it, the jobs of CI need the rows.
