@@ -192,7 +192,7 @@ def test_the_jobs_of_ci_need_every_row_of_a_closed_stage(project, monkeypatch):
     monkeypatch.chdir(directory)
     closed = directed.rows(trace.LAST_CLOSED_STAGE, core_only=False)
     qualified = directed.qualified_rows()
-    assert {"W-RNG-01", "W-LOP-19"} <= set(qualified)
+    assert {"W-RNG-01", "W-LOP-19", "W-QUE-02", "W-RST-08"} <= set(qualified)
     for preset in ("gcc", "clang", "sanitize"):
         results = jobs.build_and_test(preset, [])
         missing = {r.test for r in results if r.reason == "row without a test"}
@@ -212,14 +212,14 @@ def test_guest_smoke_runs_the_rows_about_the_process(monkeypatch):
     monkeypatch.setattr(jobs, "build_for_guests", lambda *_: built)
     monkeypatch.setattr(jobs, "run_in_guests", run_in_guests)
     assert jobs.run_guest_smoke([]) == built
-    assert set(directed.PROCESS.values()) <= set(asked)
-    # Those of a part that is not qualified wait for it.
-    waiting = directed.WITH_PROCESS["W-RST-08"]
-    assert waiting not in asked
-    monkeypatch.setattr(directed, "LAST_QUALIFIED_PART", 2)
-    jobs.run_guest_smoke([])
-    assert waiting in asked
+    reload = directed.WITH_PROCESS["W-RST-08"]
+    assert {*directed.PROCESS.values(), reload} <= set(asked)
     assert not set(directed.PROCESS) & set(directed.qualified_rows())
+    # Those of a part that is not qualified wait for it.
+    monkeypatch.setattr(directed, "LAST_QUALIFIED_PART", 1)
+    asked.clear()
+    jobs.run_guest_smoke([])
+    assert reload not in asked
 
 
 def run_candidate(directory, tests, wanted):
