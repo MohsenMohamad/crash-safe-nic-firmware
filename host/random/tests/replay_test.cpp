@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -12,8 +13,10 @@
 #include <vector>
 
 #include "host/checks/limits.hpp"
+#include "host/random/driver.hpp"
 #include "host/random/operation.hpp"
 #include "host/random/tests/printing.hpp"
+#include "interface/observation.hpp"
 #include "interface/registers.h"
 #include "interface/testbench.hpp"
 
@@ -62,6 +65,48 @@ Replay example() {
             .failure = {.check = "CHK-HOST", .rule = "CTL-14", .field = "word at 4"}};
 }
 
+/// The same with the operations of a card with queues.
+Replay example_with_queues() {
+    Replay replay = example();
+    replay.queues = true;
+    const std::uint32_t control = 4;
+    const std::vector<Action> actions = {
+        OfferChains{.queue = control,
+                    .copies = 1,
+                    .cause = kLastCause,
+                    .variant = 0xFFFFFFFF,
+                    .kick = false,
+                    .pieces = {{.size = 0, .writable = false},
+                               {.size = kBufferBytes, .writable = false},
+                               {.size = 1, .writable = true}},
+                    .bytes = {4, 0, 1, 0}},
+        OfferChains{.queue = 0,
+                    .copies = kMostEntries,
+                    .pieces = {{.size = 1, .writable = true}},
+                    .bytes = {}},
+        RingDoorbell{.queue = control},
+        SetQuiet{.queue = 1, .on = true},
+        SetEnable{.queue = 2, .on = true, .repair = false},
+        SetEnable{.queue = 3, .on = false, .repair = true},
+        RequestReset{},
+        BringUp{.features = kFeatures, .left_off = 0x1F},
+        Stick{.chain = ~std::uint64_t{0}, .step = DmaStep::data},
+        FinishDma{.chain = 0, .step = DmaStep::index},
+        LoseNext{.event = EVENT_QUEUE},
+        Wait{},
+    };
+    replay.episodes.front().episode.operations.clear();
+    for (const Action& action : actions) {
+        replay.episodes.front().episode.operations.push_back(
+            {.id = 1, .action = action, .place = Place{.access = 3, .after = true}, .run_ns = 0});
+    }
+    replay.episodes.front().steps = actions.size();
+    replay.episodes.front().episode.beginning.rings = {
+        .entries = kFewestEntries, .base = 0xFFFF, .latencies = 0xFFFFFFFF};
+    replay.episodes.back().episode.beginning.rings = RingPlan{.entries = 8};
+    return replay;
+}
+
 /// The last line of a file for these lines, with the right checksum. So the reader has to
 /// find what is wrong with the lines themselves.
 std::string closed(const std::string& lines) {
@@ -86,12 +131,29 @@ std::string problem(const std::string& text) {
 }
 
 TEST(Replay, ComesBackAsItWasWritten) {
-    const Replay replay = example();
-    const std::string text = to_text(replay);
-    const auto read = parse_replay(text);
+    for (const Replay& replay : {example(), example_with_queues()}) {
+        const std::string text = to_text(replay);
+        const auto read = parse_replay(text);
+        ASSERT_TRUE(read) << read.error();
+        EXPECT_EQ(*read, replay);
+        EXPECT_EQ(to_text(*read), text);
+    }
+}
+
+/// Files from before the queues stay readable, and their version stays the first one.
+TEST(Replay, HasAVersionForEachKindOfCard) {
+    EXPECT_TRUE(to_text(example()).starts_with(R"({"replay":1,)"));
+    EXPECT_TRUE(to_text(example_with_queues()).starts_with(R"({"replay":2,)"));
+    const std::string old =
+        R"({"replay":1,"commit":"a","build":"b","profile":"small","seed":1}
+{"features":"0000000100420000","time_us":0,"tbl_gen":0,"cc_seq":0}
+{"id":0,"run_ns":5,"op":"command","size":4,"bytes":"040001"}
+{"steps":1,"hash":"0000000000000000"}
+)";
+    const auto read = parse_replay(closed(old));
     ASSERT_TRUE(read) << read.error();
-    EXPECT_EQ(*read, replay);
-    EXPECT_EQ(to_text(*read), text);
+    EXPECT_FALSE(read->queues);
+    EXPECT_FALSE(read->episodes.front().episode.beginning.rings);
 }
 
 TEST(Replay, KnowsEachEnding) {
@@ -142,10 +204,22 @@ std::vector<Damage> damages() {
     const auto operation = [&](std::string_view fields) {
         return small_file(R"({"id":0,"run_ns":0,)" + std::string{fields} + "}\n");
     };
+    const auto with_queues = [&](std::string_view fields, const RingPlan& rings = {.entries = 8}) {
+        return closed(header_line({.commit = "a", .build = "b"}, Profile::small, 1, true) +
+                      episode_line({.features = kFeatures, .rings = rings}) +
+                      R"({"id":0,"run_ns":0,)" + std::string{fields} + "}\n" +
+                      episode_end_line(1, 2));
+    };
+    const auto chain = [&](std::string_view queue, std::string_view cause, std::string_view pieces,
+                           std::string_view bytes = "\"size\":0") {
+        return with_queues(std::format(
+            R"("op":"offer","queue":{},"copies":1,"cause":{},"variant":0,"kick":1,"pieces":"{}",{},"bytes":"")",
+            queue, cause, pieces, bytes));
+    };
     return {
         {"no_replay_file", "some text\n", "line 1: no JSON object"},
         {"other_json", "{\"seed\":1}\n", "line 1: no replay file"},
-        {"next_version", replaced(good, "\"replay\":1", "\"replay\":2"), "version 2 is unknown"},
+        {"next_version", replaced(good, "\"replay\":1", "\"replay\":3"), "version 3 is unknown"},
         {"unknown_profile", replaced(good, "small", "large"), "profile: large is unknown"},
         // Queue 5 and 200 us exist in the primary profile only.
         {"queue_of_the_other_profile", operation(R"("op":"raise_queue","queue":5)"),
@@ -166,7 +240,28 @@ std::vector<Damage> damages() {
          operation(R"("op":"command","size":18446744073709551618,"bytes":"01")"),
          "size: no number"},
         {"negative_number", operation(R"("op":"raise_queue","queue":-1)"), "queue: no number"},
-        {"unknown_operation", operation(R"("op":"reset")"), "op: reset is unknown"},
+        {"unknown_operation", operation(R"("op":"restart")"), "op: restart is unknown"},
+        {"reset_without_queues", operation(R"("op":"reset")"), "version 1 has no such operation"},
+        {"command_without_a_chain", with_queues(R"("op":"command","size":2,"bytes":"0101")"),
+         "version 2 has no such operation"},
+        {"lost_queue_event_without_queues", operation(R"("op":"lose","event":2)"),
+         "event: 2 is not possible here"},
+        {"no_rings", replaced(good, "\"replay\":1", "\"replay\":2"), "ring_entries is missing"},
+        {"ring_too_long", with_queues(R"("op":"wait")", {.entries = 16}),
+         "ring_entries: 16 is not in 4 to 8"},
+        {"ring_of_no_power_of_two", with_queues(R"("op":"wait")", {.entries = 6}),
+         "no power of two"},
+        {"chain_of_an_unknown_queue", chain("5", "0", "w100"), "queue: 5 is not in 0 to 4"},
+        {"unknown_cause", chain("0", "8", "w100"), "cause: 8 is not in 0 to 7"},
+        {"word_that_is_no_descriptor", chain("0", "0", "w100 x5"), "'x5' is no descriptor"},
+        {"no_descriptor", chain("0", "0", ""), "no legal chain"},
+        {"chain_that_no_driver_offers", chain("0", "0", "r100"), "no legal chain"},
+        {"more_bytes_than_the_chain", chain("4", "0", "r2 w1", "\"size\":3"), "no legal chain"},
+        {"unknown_step", with_queues(R"("op":"stick","chain":0,"step":4)"),
+         "step: 4 is not in 0 to 3"},
+        {"impossible_negotiation",
+         with_queues(R"("op":"start","negotiated":"0000000000000000","left_off":0)"),
+         "negotiated: a driver cannot"},
         {"lost_timer", operation(R"("op":"lose","event":5)"), "is not possible here"},
         {"link_too_slow", operation(R"("op":"link","up":1,"rate_kbit":999999)"), "rate_kbit"},
         {"held_inside_a_pass", operation(R"("before_access":1,"op":"hold","on":1)"),

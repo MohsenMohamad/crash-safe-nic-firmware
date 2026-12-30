@@ -6,6 +6,7 @@
 #include <variant>
 #include <vector>
 
+#include "interface/observation.hpp"
 #include "interface/testbench.hpp"
 
 /// What the random host does, as plain values: they are drawn, played, stored in a replay
@@ -55,8 +56,80 @@ struct Wait {
     bool operator==(const Wait&) const = default;
 };
 
+// The rest belongs to a card with queues. An operation that a legal driver could not do now
+// does nothing, so an episode stays legal when others are removed from it.
+
+/// One descriptor of a chain.
+struct Piece {
+    std::uint32_t size = 0;
+    bool writable = false;
+    bool operator==(const Piece&) const = default;
+};
+/// Offers equal chains, as many as there are descriptors for.
+struct OfferChains {
+    std::uint32_t queue = 0;
+    std::uint32_t copies = 1;
+    /// 0, or the cause code that the last chain deserves. Then the queue gets no more chains
+    /// until it is repaired or reset.
+    std::uint32_t cause = 0;
+    /// Which descriptor is damaged, and how. Every value is possible.
+    std::uint32_t variant = 0;
+    bool kick = true;  ///< The doorbell follows at once.
+    std::vector<Piece> pieces;
+    /// The first bytes that the device reads. Behind them comes a pattern.
+    ByteString bytes;
+    bool operator==(const OfferChains&) const = default;
+};
+struct RingDoorbell {
+    std::uint32_t queue = 0;
+    bool operator==(const RingDoorbell&) const = default;
+};
+/// Bit 0 of `avail.flags`: the driver wants no notifications.
+struct SetQuiet {
+    std::uint32_t queue = 0;
+    bool on = false;
+    bool operator==(const SetQuiet&) const = default;
+};
+struct SetEnable {
+    std::uint32_t queue = 0;
+    bool on = false;
+    /// Undoes the damage of the ring first, if the queue is at rest.
+    bool repair = false;
+    bool operator==(const SetEnable&) const = default;
+};
+struct RequestReset {
+    bool operator==(const RequestReset&) const = default;
+};
+/// Waits for the end of the reset, and then starts as after a power-on, with empty rings.
+struct BringUp {
+    std::uint64_t features = 0;
+    std::uint32_t left_off = 0;  ///< One bit for each queue that is not enabled.
+    bool operator==(const BringUp&) const = default;
+};
+/// This operation of the device will not end by itself, unless another one is stuck when it
+/// starts.
+struct Stick {
+    std::uint64_t chain = 0;
+    DmaStep step = DmaStep::data;
+    bool operator==(const Stick&) const = default;
+};
+/// Ends this operation now, if it is under way.
+struct FinishDma {
+    std::uint64_t chain = 0;
+    DmaStep step = DmaStep::data;
+    bool operator==(const FinishDma&) const = default;
+};
+
 using Action = std::variant<SendCommand, SendFrame, SetLink, ReadConfig, RaiseEvent, RaiseQueue,
-                            LoseNext, HoldGeneration, Wait>;
+                            LoseNext, HoldGeneration, Wait, OfferChains, RingDoorbell, SetQuiet,
+                            SetEnable, RequestReset, BringUp, Stick, FinishDma>;
+
+/// Whether an operation is possible on a card with queues, or on one without. With queues a
+/// command is a chain, and without them the operations from OfferChains on do not exist.
+[[nodiscard]] inline bool fits(const Action& action, bool queues) {
+    const bool of_queues = action.index() >= Action{OfferChains{}}.index();
+    return queues ? !std::holds_alternative<SendCommand>(action) : !of_queues;
+}
 
 /// The decision of the schedule: the action comes directly before or after this access of
 /// the firmware. Accesses count from 1 with the start of the operation, so the decision
@@ -78,12 +151,24 @@ struct Operation {
     bool operator==(const Operation&) const = default;
 };
 
+/// What a card with queues needs besides.
+struct RingPlan {
+    std::uint32_t entries = 256;  ///< Of each ring. A power of two.
+    std::uint32_t base = 0;       ///< The first index, below 2^16.
+    /// Gives each DMA operation its latency, by the number of the chain and the step. 0
+    /// stands for 1 us each.
+    std::uint32_t latencies = 0;
+    bool operator==(const RingPlan&) const = default;
+};
+
 /// How an episode begins: with a power-on, the start sequence and DRIVER_OK.
 struct Beginning {
     std::uint64_t features = 0;
     std::uint32_t time_us = 0;
     std::uint32_t tbl_gen = 0;
     std::uint32_t cc_seq = 0;
+    /// Without it no queue is enabled, and commands go into the slot, as in stage 2.
+    std::optional<RingPlan> rings = std::nullopt;
     bool operator==(const Beginning&) const = default;
 };
 

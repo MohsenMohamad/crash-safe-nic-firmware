@@ -107,7 +107,7 @@ Recording::Recording(const std::filesystem::path& directory) {
 void Recording::observe(const Observation& entry) noexcept {
     registers_ << R"({"number":)" << entry.number << R"(,"time_ns":)" << entry.time_ns
                << R"(,"kind":")" << name(entry.kind) << R"(","address":)" << entry.address
-               << R"(,"value":)" << entry.value << "}\n"
+               << R"(,"value":)" << entry.value << R"(,"guest":)" << entry.guest << "}\n"
                << std::flush;
     if (shows_retained_word(entry)) {
         std::array<char, sizeof(entry.value)> bytes{};
