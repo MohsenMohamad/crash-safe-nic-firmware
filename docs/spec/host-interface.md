@@ -46,7 +46,15 @@ vhost-user path cannot do that. Linux 6.8 negotiates all offered features (L).
 | 18 | `rss_max_indirection_table_length` u16 | 128 |
 | 20 | `supported_hash_types` u32 | `0x3F`: IPv4, TCPv4, UDPv4, IPv6, TCPv6, UDPv6 |
 
-- **HIF-04** (D) A change of the shown link state updates `status` first and then sends one configuration change notification. While DRIVER_OK is clear it only updates `status`.
+- **HIF-04** (D) A change of the shown link state updates `status` first and then sends one configuration change notification. While DRIVER_OK is clear it only updates `status`. If it did so after the last RESET_REQ was raised, one notification is sent when DRIVER_OK rises, however often `status` has changed.
+
+The last sentence is needed on the QEMU path. Linux reads `status` right after its
+own DRIVER_OK (L), but DRIVER_OK of the device rises only after the reset, up to
+40 ms later (VHU-06). A change in between would stay unnoticed until the next one.
+Every change counts, also one that is taken back: Linux may have read the value in
+between. A change before the first RESET_REQ after power-on needs no notification,
+because no driver has read `status` yet. The device sends the notification by itself,
+at the moment at which DRIVER_OK rises.
 
 Known limit: QEMU changes the configuration generation only with such a
 notification. A MAC_ADDR_SET changes `mac` without one, because the driver

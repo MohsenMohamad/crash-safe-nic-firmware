@@ -43,6 +43,8 @@ Latency 1 µs, 10,000,000 kbit/s and 1,518 bytes unless the row says otherwise. 
 | ABORT of the control queue with a command in the slot | HALTED at once, CC_STATE 0, CTRL is set. `next_fetch` is the index of this command |
 | ABORT while a TX frame is on the wire | The frame leaves. Then TX_DISCARD rises by 1 and the queue is HALTED |
 | FORCE with an operation that never ended, then `finish_dma` for it after a new START | A `dma_end` with NO_EFFECT, and nothing else |
+| ABORT and FORCE with three TX chains in flight at next index 7. The frame of the first has left, and its used element never ends. Then RESUME | `next_fetch` is 4 when the queue is HALTED. RESUME fetches the same three chains, and three frames leave, that of the first for the second time. TX fetched counts six, TX_DISCARD three |
+| The link goes down and up again between RESET_REQ and DRIVER_OK | No notification until DRIVER_OK rises, then one |
 | RELEASE, then START without a new `set_ring` | The next index is the base of the last `set_ring`, and the used index is read from the ring |
 
 ## The process `nic_device`
