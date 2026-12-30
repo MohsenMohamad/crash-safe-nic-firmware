@@ -25,11 +25,15 @@ namespace directed {
 inline constexpr std::uint32_t kNoQueue = 0x106;
 inline constexpr std::uint32_t kNoBuffer = 0x107;
 inline constexpr std::uint32_t kBufferSize = 0x108;
+inline constexpr std::uint32_t kDiscard = 0x109;
 inline constexpr std::uint32_t kRingError = 0x10A;
 
 // Queue states
 inline constexpr std::uint32_t kDisabled = 0;
 inline constexpr std::uint32_t kRun = 1;
+inline constexpr std::uint32_t kStopping = 2;
+inline constexpr std::uint32_t kAborting = 3;
+inline constexpr std::uint32_t kHalted = 4;
 inline constexpr std::uint32_t kError = 5;
 
 // The numbers of the counters
@@ -39,11 +43,13 @@ inline constexpr std::uint32_t kDropLength = 2;
 inline constexpr std::uint32_t kDropLink = 3;
 inline constexpr std::uint32_t kDropQueue = 6;
 inline constexpr std::uint32_t kDropBufferSize = 8;
+inline constexpr std::uint32_t kDiscarded = 9;
 inline constexpr std::uint32_t kDropRingError = 10;
 inline constexpr std::uint32_t kFetched = 11;
 inline constexpr std::uint32_t kSent = 12;
 inline constexpr std::uint32_t kWrongLength = 13;
 inline constexpr std::uint32_t kSentWithoutLink = 14;
+inline constexpr std::uint32_t kDiscardedToSend = 15;
 
 /// How long operations take: 1,000 unless a row says something else for a queue, a step or
 /// one chain of a queue.
@@ -99,6 +105,7 @@ class RingRecord {
     [[nodiscard]] std::vector<std::uint32_t> values(nic::Observed kind, std::uint32_t queue) const;
     /// The value of `frame_end`. Nothing before it.
     [[nodiscard]] std::optional<std::uint32_t> outcome(std::uint64_t frame) const;
+    [[nodiscard]] std::span<const nic::Observation> all() const { return entries_; }
     /// Everything at this time.
     [[nodiscard]] std::span<const nic::Observation> at(std::uint64_t time_ns) const;
     /// How often one of these kinds comes, for every queue.
@@ -138,6 +145,7 @@ class RingDriver {
     ~RingDriver() = default;
 
     [[nodiscard]] Bench& bench() { return bench_; }
+    [[nodiscard]] const Bench& bench() const { return bench_; }
     [[nodiscard]] nic::checks::JudgedMachine& card() { return bench_.machine(); }
     [[nodiscard]] GuestMemory& memory() { return memory_; }
     [[nodiscard]] Latencies& latencies() { return latencies_; }
@@ -146,6 +154,7 @@ class RingDriver {
 
     /// The rows begin their record here. `record` counts its times from this moment.
     void mark();
+    [[nodiscard]] std::uint64_t marked_ns() const { return marked_ns_; }
     [[nodiscard]] RingRecord record() const { return RingRecord{bench_.entries(), marked_ns_}; }
     /// The same with times from START of this queue.
     [[nodiscard]] RingRecord record_from_start(std::uint32_t queue) const;
@@ -155,6 +164,9 @@ class RingDriver {
     void run_for(std::uint64_t time_ns) { card().run_until(card().now_ns() + time_ns); }
     /// Moves to this time after the mark.
     void run_to(std::uint64_t time_ns) { card().run_until(marked_ns_ + time_ns); }
+    /// A new driver takes over: it switches every queue off, clears the rings, fills them and
+    /// sets DRIVER_OK as at the start. The device must have ended its reset.
+    void connect_again(const Setup& setup);
     /// The next chain of a TX queue, without a doorbell.
     void offer(std::uint32_t queue, const Bytes& frame);
     void doorbell(std::uint32_t queue) { card().ring_doorbell(queue); }
@@ -173,6 +185,13 @@ class RingDriver {
     [[nodiscard]] std::uint32_t counter(std::uint32_t number) {
         return card().peek(0x500 + (4 * number));
     }
+    /// The chain with this place among those that the queue has fetched, from 0 on.
+    [[nodiscard]] std::uint64_t chain(std::uint32_t queue, std::size_t place) const;
+    /// Ends an operation of this chain now.
+    void finish_dma(std::uint32_t queue, std::size_t place, nic::DmaStep step) {
+        card().finish_dma(chain(queue, place), step);
+    }
+    [[nodiscard]] const nic::checks::JudgedMachine& card() const { return bench_.machine(); }
     [[nodiscard]] std::uint32_t generation() { return card().peek(REG_TBL_GEN); }
 
     /// Waits until nothing is open and closes the record. The checks of rings must have had

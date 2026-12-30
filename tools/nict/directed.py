@@ -23,6 +23,12 @@ PARTS_OF_STAGE_3 = {
         "W-SET-06", "W-SET-07", "W-SET-15", "W-SET-16", "W-SET-20", "W-QUE-01", "W-RAC-20",
         "W-VHU-14", "W-VHU-15", "W-VHU-17", "W-VHU-18", "W-GST-07", "W-CPU-21", "W-LOP-19",
     ),
+    # W-QUE-03, 04, 07, 12, 13, 21 and W-RST-07 follow with their expected values.
+    2: (
+        "W-RNG-31", "W-RNG-33", "W-SET-10", "W-QUE-02", "W-QUE-05", "W-QUE-06", "W-QUE-09",
+        "W-QUE-14", "W-QUE-16", "W-QUE-20", "W-QUE-22", "W-RAC-03", "W-RAC-13", "W-RAC-18",
+        "W-RAC-19", "W-RST-03", "W-LOP-10", "W-LOP-12", "W-CPU-12",
+    ),
 }  # fmt: skip
 # The qualification of a part raises this number. Up to it, the jobs of CI need the rows.
 LAST_QUALIFIED_PART = 1

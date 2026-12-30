@@ -28,6 +28,10 @@ add_library(directed_objects_3a OBJECT
     ring_settings_test.cpp ring_test.cpp rings.cpp)
 target_link_libraries(directed_objects_3a PUBLIC checks GTest::gtest)
 
+# The rows of part 2: queues that stop, reset and recover.
+add_library(directed_objects_3b OBJECT queue_command_test.cpp queue_life_test.cpp queue_load_test.cpp)
+target_link_libraries(directed_objects_3b PUBLIC checks GTest::gtest)
+
 option(DIRECTED_TESTS "Links the witnesses and lists them as tests" OFF)
 set(DIRECTED_STAGE 1 CACHE STRING "The last stage whose witnesses are linked")
 if(NOT DIRECTED_TESTS)
@@ -68,6 +72,9 @@ endif()
 if(built_part GREATER_EQUAL 1 AND DIRECTED_STAGE GREATER_EQUAL 3)
   # The clock of a guest is in the adapter.
   target_link_libraries(directed_tests PRIVATE directed_objects_3a adapter)
+endif()
+if(built_part GREATER_EQUAL 2 AND DIRECTED_STAGE GREATER_EQUAL 3)
+  target_link_libraries(directed_tests PRIVATE directed_objects_3b)
 endif()
 # The machine calls the firmware, and the firmware calls the machine.
 target_link_libraries(directed_tests PRIVATE

@@ -42,7 +42,7 @@ constexpr std::array kChecks = {
     CheckId::harness,    CheckId::registers, CheckId::loop,        CheckId::time, CheckId::trace,
     CheckId::host,       CheckId::restart,   CheckId::acknowledge, CheckId::bank, CheckId::window,
     CheckId::classifier, CheckId::ring,      CheckId::chain,       CheckId::dma,  CheckId::count,
-    CheckId::notify,     CheckId::queue,     CheckId::rate};
+    CheckId::notify,     CheckId::queue,     CheckId::rate,        CheckId::drain};
 
 nic::checks::Judgement judgement() {
     return {.stage = built_stage(), .part = built_part(), .left_out = checks_off()};
@@ -239,6 +239,12 @@ void Bench::keep_pending(const std::vector<std::uint32_t>& events) {
             }
         }
     };
+}
+
+void Bench::keep_counters_only() {
+    keep_entries_ = false;
+    entries_.clear();
+    suite().journal().keep_passes(false);
 }
 
 void Bench::finish(std::initializer_list<CheckId> needed) {
