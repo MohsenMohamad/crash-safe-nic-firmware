@@ -246,7 +246,9 @@ def run_in_guests(name: str, arguments: Sequence[str]) -> list[Result]:
 
 def run_gate(_: Sequence[str]) -> list[Result]:
     needs = json.loads(os.environ.get("NICT_NEEDS") or "{}")
-    return job_verdicts(tables.listed_jobs(), needs)
+    # ci.yml looks for the mark of a full run in `gate` once more, and sets this only then.
+    passed = os.environ.get("NICT_PASSED") == "true"
+    return job_verdicts(tables.listed_jobs(), needs, tables.code_jobs() if passed else ())
 
 
 def tidy_job(name: str) -> Job:

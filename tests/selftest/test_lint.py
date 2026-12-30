@@ -4,6 +4,7 @@ import pytest
 
 from nict import jobs, tables
 from nict.lint import (
+    SHORT_RUN,
     broken_links,
     header_differences,
     settings_differences,
@@ -110,6 +111,20 @@ def test_a_workflow_that_can_hide_a_failure_is_reported(old, new, problem):
     problems = list(workflow_problems(WORKFLOW.replace(old, new, 1), ["lint"]))
     assert len(problems) == 1
     assert problems[0].startswith(problem)
+
+
+@pytest.mark.parametrize(
+    ("condition", "code_jobs", "problems"),
+    [
+        (SHORT_RUN, ["lint"], []),
+        (SHORT_RUN, [], ["lint: a condition can skip it"]),
+        (f"{SHORT_RUN} && false", ["lint"], ["lint: a condition can skip it"]),
+        ("needs.image.outputs.passed != 'true'", ["lint"], ["lint: a condition can skip it"]),
+    ],
+)
+def test_only_the_condition_of_the_short_run_is_accepted(condition, code_jobs, problems):
+    workflow = WORKFLOW.replace("  lint:\n", f'  lint:\n    if: "{condition}"\n', 1)
+    assert list(workflow_problems(workflow, ["lint"], code_jobs)) == problems
 
 
 def test_a_listed_job_without_workflow_is_reported():

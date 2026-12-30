@@ -25,6 +25,7 @@ jobs:
       contents: read
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      passed: ${{ steps.passed.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -38,6 +39,20 @@ jobs:
           key: ${{ steps.tag.outputs.tag }}
       - if: steps.cache.outputs.cache-hit != 'true'
         run: docker save "$(ci/image.sh)" | zstd -T0 -3 -o image.tar.zst
+      # Has a full run passed with this code (AUT-50)? Only `gate` writes the file, so
+      # nothing is saved here. GitHub shows a pull request its own marks and those of main.
+      - &code
+        id: code
+        # Two lines, because a failure inside `echo` would give every version the same mark.
+        run: |
+          hash=$(ci/code.sh hash)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+      - &passed
+        id: passed
+        uses: actions/cache@v6.1.0
+        with:
+          path: build/passed
+          key: passed-${{ steps.code.outputs.hash }}
 
   lint: &job
     needs: image
@@ -76,23 +91,32 @@ jobs:
           path: build/reports
           retention-days: 14
   selftest: *job
-  capability: *job
-  gcc: *job
-  clang: *job
-  tidy-1: *job
-  tidy-2: *job
-  tidy-3: *job
-  tidy-4: *job
-  tidy-5: *job
-  tidy-6: *job
-  cbmc-1: *job
-  cbmc-2: *job
-  sanitize-1: *job
-  sanitize-2: *job
   static: *job
-  rv32: *job
   trace: *job
-  guest-smoke: *job
+
+  # Marked `code` in ci/jobs.txt. A pull request skips them if the same code has passed.
+  capability: &code-job
+    if: github.event_name != 'pull_request' || needs.image.outputs.passed != 'true'
+    needs: image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps: *steps
+  gcc: *code-job
+  clang: *code-job
+  tidy-1: *code-job
+  tidy-2: *code-job
+  tidy-3: *code-job
+  tidy-4: *code-job
+  tidy-5: *code-job
+  tidy-6: *code-job
+  cbmc-1: *code-job
+  cbmc-2: *code-job
+  sanitize-1: *code-job
+  sanitize-2: *code-job
+  rv32: *code-job
+  guest-smoke: *code-job
 
   # The daily run on main has more time. `gate` does not wait for these two.
   random: &daily
@@ -117,6 +141,11 @@ jobs:
       - *checkout
       - *restore
       - *load
+      - *code
+      - *passed
       - run: ci/run.sh gate
         env:
           NICT_NEEDS: ${{ toJSON(needs) }}
+          NICT_PASSED: ${{ github.event_name == 'pull_request' && steps.passed.outputs.cache-hit || '' }}
+      # The mark of a full run. The cache saves it if this job succeeds and has not found it.
+      - run: mkdir -p build && touch build/passed

@@ -6,12 +6,26 @@ from pathlib import Path
 
 from nict.results import InfrastructureError
 
+JOBS = Path("ci/jobs.txt")
 
-def listed_jobs(path: Path = Path("ci/jobs.txt")) -> list[str]:
+
+def listed_jobs(path: Path = JOBS) -> list[str]:
+    return [job for job, _ in _job_lines(path)]
+
+
+def code_jobs(path: Path = JOBS) -> list[str]:
+    """The jobs that a pull request skips if the same code has passed before (AUT-50)."""
+    return [job for job, mark in _job_lines(path) if mark]
+
+
+def _job_lines(path: Path) -> list[tuple[str, str]]:
+    """Each job with its mark."""
     lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
-    jobs = [line for line in lines if line and not line.startswith("#")]
-    if not jobs or len(set(jobs)) != len(jobs):
+    jobs = [line.partition(" ")[::2] for line in lines if line and not line.startswith("#")]
+    if not jobs or len({job for job, _ in jobs}) != len(jobs):
         raise InfrastructureError(f"{path} is empty or names a job twice")
+    if unknown := {mark for _, mark in jobs} - {"", "code"}:
+        raise InfrastructureError(f"{path} has unknown marks: {', '.join(sorted(unknown))}")
     return jobs
 
 
