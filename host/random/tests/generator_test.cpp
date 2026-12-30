@@ -23,17 +23,26 @@ namespace {
 
 constexpr std::array<std::uint64_t, 8> kChangeSet = {17, 31, 53, 71, 97, 131, 193, 257};
 
+/// Without and with queues.
+class Seeds : public testing::TestWithParam<bool> {
+  protected:
+    [[nodiscard]] static std::uint32_t families() {
+        return GetParam() ? kFamilies : kFamiliesWithoutQueues;
+    }
+};
+INSTANTIATE_TEST_SUITE_P(Queues, Seeds, testing::Bool(), testing::PrintToStringParamName());
+
 // docs/verification/plan.md gives shares for many seeds. Pull requests see eight.
-TEST(Generator, ChangeSetHasEachTrait) {
+TEST_P(Seeds, OfTheChangeSetHaveEachTrait) {
     std::set<std::uint32_t> shares;
-    std::array<std::uint32_t, kFamilies> with_family{};
+    std::vector<std::uint32_t> with_family(families());
     std::uint32_t near_wrap = 0;
     for (const std::uint64_t seed : kChangeSet) {
-        const Generator generator{seed, Profile::primary};
+        const Generator generator{seed, Profile::primary, GetParam()};
         const Traits& traits = generator.traits();
         shares.insert(traits.illegal_percent);
         near_wrap += traits.near_wrap ? 1 : 0;
-        for (std::uint32_t family = 0; family < kFamilies; ++family) {
+        for (std::uint32_t family = 0; family < families(); ++family) {
             with_family.at(family) += traits.has(static_cast<Family>(family)) ? 1 : 0;
         }
     }
@@ -42,18 +51,18 @@ TEST(Generator, ChangeSetHasEachTrait) {
     EXPECT_GE(std::ranges::min(with_family), 6);
 }
 
-TEST(Generator, StressSeedReachesEverything) {
-    const Generator generator{401, Profile::primary};
+TEST_P(Seeds, OfTheStressSetReachEverything) {
+    const Generator generator{401, Profile::primary, GetParam()};
     EXPECT_EQ(generator.traits().left_out, 0);
     EXPECT_NE(generator.traits().illegal_percent, 0);
 }
 
-TEST(Generator, KeepsTheSharesOverManySeeds) {
+TEST_P(Seeds, KeepTheSharesInALargeNumber) {
     std::uint32_t near_wrap = 0;
     std::uint32_t left_out = 0;
     constexpr std::uint32_t kSeeds = 5'000;
     for (std::uint64_t seed = 0; seed < kSeeds; ++seed) {
-        const Generator generator{seed, Profile::primary};
+        const Generator generator{seed, Profile::primary, GetParam()};
         near_wrap += generator.traits().near_wrap ? 1 : 0;
         left_out += generator.traits().left_out != 0 ? 1 : 0;
     }
@@ -61,6 +70,27 @@ TEST(Generator, KeepsTheSharesOverManySeeds) {
     // Nearly every seed has a subset, and some have everything.
     EXPECT_GT(left_out, kSeeds / 2);
     EXPECT_LT(left_out, kSeeds);
+}
+
+TEST(Generator, BeginsWithRingsThatADriverCanHave) {
+    for (const Profile profile : {Profile::primary, Profile::small}) {
+        std::set<std::uint32_t> lengths;
+        std::uint32_t near_wrap = 0;
+        for (std::uint64_t seed = 0; seed < 100; ++seed) {
+            Generator generator{seed, profile, true};
+            const auto rings = generator.begin().rings;
+            ASSERT_TRUE(rings.has_value());
+            const RingPlan plan = rings.value_or(RingPlan{});
+            lengths.insert(plan.entries);
+            ASSERT_LT(plan.base, 0x1'0000);
+            ASSERT_TRUE(!generator.traits().near_wrap || plan.base >= 0xFFF0) << seed;
+            near_wrap += generator.traits().near_wrap ? 1 : 0;
+        }
+        EXPECT_GT(near_wrap, 0);
+        const std::set<std::uint32_t> small = {4, 8};
+        const std::set<std::uint32_t> primary = {4, 8, 16, 32, 64, 128, 256};
+        EXPECT_EQ(lengths, profile == Profile::small ? small : primary);
+    }
 }
 
 TEST(Generator, BeginsWithFeaturesThatADriverCanTake) {

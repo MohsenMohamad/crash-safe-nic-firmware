@@ -1,17 +1,20 @@
 #include "host/random/shrink.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <optional>
+#include <ranges>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "host/checks/limits.hpp"
 #include "host/checks/spec.hpp"
+#include "host/random/driver.hpp"
 #include "host/random/operation.hpp"
 #include "host/random/player.hpp"
 #include "interface/testbench.hpp"
@@ -32,6 +35,8 @@ class Shrinker {
 
     [[nodiscard]] Shrunk run() && {
         cut_end();
+        // Without them the numbers of the chains no longer matter so much.
+        change_rings();
         // Each kind of step can make room for another one.
         std::optional<std::uint64_t> before;
         while (steps_ != before && best_.runs < limit_) {
@@ -39,6 +44,7 @@ class Shrinker {
             remove_operations();
             change_operations();
             change_beginning();
+            change_rings();
         }
         return std::move(best_);
     }
@@ -48,6 +54,13 @@ class Shrinker {
     bool keep(Episode candidate) {
         if (best_.runs >= limit_ || candidate == best_.episode) {
             return false;
+        }
+        const auto& numbers = checks::spec::numbers(card_->profile);
+        for (const Operation& operation : candidate.operations) {
+            const auto* chains = std::get_if<OfferChains>(&operation.action);
+            if (chains != nullptr && !is_legal(*chains, numbers)) {
+                return false;
+            }
         }
         ++best_.runs;
         Played played = play(*card_, candidate);
@@ -78,6 +91,45 @@ class Shrinker {
         }
     }
 
+    /// The best episode without these operations. `chains` is how many chains fewer there are
+    /// then in front of those that later operations name.
+    [[nodiscard]] Episode without(std::size_t begin, std::size_t end, std::uint64_t chains) const {
+        Episode candidate = best_.episode;
+        auto& operations = candidate.operations;
+        operations.erase(operations.begin() + static_cast<std::ptrdiff_t>(begin),
+                         operations.begin() + static_cast<std::ptrdiff_t>(end));
+        for (Operation& operation : operations | std::views::drop(begin)) {
+            if (std::uint64_t* chain = chain_of(operation)) {
+                *chain -= std::min(*chain, chains);
+            }
+        }
+        return candidate;
+    }
+
+    static std::uint64_t* chain_of(Operation& operation) {
+        if (auto* stick = std::get_if<Stick>(&operation.action)) {
+            return &stick->chain;
+        }
+        auto* finish = std::get_if<FinishDma>(&operation.action);
+        return finish == nullptr ? nullptr : &finish->chain;
+    }
+
+    /// How many chains these operations offer, if a later one names a chain. Otherwise 0.
+    [[nodiscard]] std::uint64_t chains_in(std::size_t begin, std::size_t end) {
+        auto& operations = best_.episode.operations;
+        if (std::ranges::none_of(operations | std::views::drop(end), [](Operation& operation) {
+                return chain_of(operation) != nullptr;
+            })) {
+            return 0;
+        }
+        std::uint64_t chains = 0;
+        for (std::size_t i = begin; i < end; ++i) {
+            const auto* offer = std::get_if<OfferChains>(&operations[i].action);
+            chains += offer == nullptr ? 0 : offer->copies;
+        }
+        return chains;
+    }
+
     /// Removes blocks, from half of the episode down to one operation.
     void remove_operations() {
         for (std::size_t block = std::max<std::size_t>(size() / 2, 1); block > 0; block /= 2) {
@@ -85,11 +137,11 @@ class Shrinker {
             std::size_t end = size();
             while (end > 0 && best_.runs < limit_) {
                 const std::size_t begin = end - std::min(block, end);
-                Episode candidate = best_.episode;
-                candidate.operations.erase(
-                    candidate.operations.begin() + static_cast<std::ptrdiff_t>(begin),
-                    candidate.operations.begin() + static_cast<std::ptrdiff_t>(end));
-                (void)keep(std::move(candidate));
+                if (!keep(without(begin, end, 0))) {
+                    if (const std::uint64_t chains = chains_in(begin, end); chains != 0) {
+                        (void)keep(without(begin, end, chains));
+                    }
+                }
                 end = std::min(begin, size());
             }
         }
@@ -135,6 +187,7 @@ class Shrinker {
             };
             lower(place, of_frame(&SendFrame::delay_ns));
             lower(place, of_frame(&SendFrame::classify_ns));
+            change_chains(place);
             change_bytes(place);
         }
     }
@@ -162,12 +215,90 @@ class Shrinker {
         }
     }
 
+    using ChainStep = std::function<void(OfferChains&)>;
+    bool edit_chains(std::size_t place, const ChainStep& step) {
+        return change(place, [&](Operation& operation) {
+            if (auto* chains = std::get_if<OfferChains>(&operation.action)) {
+                step(*chains);
+            }
+        });
+    }
+    [[nodiscard]] std::size_t pieces_at(std::size_t place) const {
+        const auto* chains = place < size()
+                                 ? std::get_if<OfferChains>(&best_.episode.operations[place].action)
+                                 : nullptr;
+        return chains == nullptr ? 0 : chains->pieces.size();
+    }
+
+    /// Fewer and simpler chains.
+    void change_chains(std::size_t place) {
+        if (place < size() &&
+            std::holds_alternative<BringUp>(best_.episode.operations[place].action)) {
+            (void)change(place, [](Operation& operation) {
+                operation.action = BringUp{.features = kAllFeatures};
+            });
+            return;
+        }
+        (void)edit_chains(place, [](OfferChains& chains) { chains.copies = 1; });
+        if (!edit_chains(place, [](OfferChains& chains) {
+                chains.cause = 0;
+                chains.variant = 0;
+            })) {
+            (void)edit_chains(place, [](OfferChains& chains) { chains.variant = 0; });
+        }
+        change_pieces(place);
+    }
+
+    void change_pieces(std::size_t place) {
+        // One descriptor for each direction, and the bytes that the command has.
+        (void)edit_chains(place, [](OfferChains& chains) {
+            std::array<std::uint32_t, 2> sizes{};
+            for (const Piece& piece : chains.pieces) {
+                sizes.at(piece.writable ? 1 : 0) += piece.size;
+            }
+            chains.pieces.clear();
+            for (const bool writable : {false, true}) {
+                if (const std::uint32_t bytes = sizes.at(writable ? 1 : 0); bytes != 0) {
+                    chains.pieces.push_back({.size = bytes, .writable = writable});
+                }
+            }
+        });
+        for (std::size_t piece = pieces_at(place); piece > 0; --piece) {
+            if (piece <= pieces_at(place)) {
+                (void)edit_chains(place, [&](OfferChains& chains) {
+                    chains.pieces.erase(chains.pieces.begin() +
+                                        static_cast<std::ptrdiff_t>(piece - 1));
+                });
+            }
+        }
+        for (std::size_t piece = 0; piece < pieces_at(place); ++piece) {
+            while (edit_chains(place,
+                               [&](OfferChains& chains) { chains.pieces.at(piece).size /= 2; })) {
+            }
+        }
+    }
+
     static ByteString* bytes_of(Operation& operation) {
+        if (auto* chains = std::get_if<OfferChains>(&operation.action)) {
+            return &chains->bytes;
+        }
         if (auto* command = std::get_if<SendCommand>(&operation.action)) {
             return &command->bytes;
         }
         auto* frame = std::get_if<SendFrame>(&operation.action);
         return frame == nullptr ? nullptr : &frame->bytes;
+    }
+
+    /// The chain of a command gets shorter with it.
+    static void shorten(Operation& operation, std::size_t cut) {
+        if (auto* chains = std::get_if<OfferChains>(&operation.action)) {
+            for (Piece& piece : chains->pieces) {
+                if (!piece.writable && piece.size >= cut) {
+                    piece.size -= static_cast<std::uint32_t>(cut);
+                    return;
+                }
+            }
+        }
     }
 
     /// Shorter first, and then zeros in blocks, from half of the bytes down to one.
@@ -184,6 +315,7 @@ class Shrinker {
             const bool shorter =
                 cut <= length() - smallest && change(place, [&](Operation& operation) {
                     bytes_of(operation)->resize(length() - cut);
+                    shorten(operation, cut);
                 });
             cut = shorter ? cut : cut / 2;
         }
@@ -196,6 +328,18 @@ class Shrinker {
                 });
             }
         }
+    }
+
+    void change_rings() {
+        const auto set = [&](std::uint32_t RingPlan::* member) {
+            Episode candidate = best_.episode;
+            if (candidate.beginning.rings) {
+                (*candidate.beginning.rings).*member = 0;
+                (void)keep(std::move(candidate));
+            }
+        };
+        set(&RingPlan::latencies);
+        set(&RingPlan::base);
     }
 
     void change_beginning() {
