@@ -29,6 +29,8 @@ struct Habits {
     std::uint64_t seed = 0;
     /// The part of stage 3 that both have.
     std::uint32_t part = 0;
+    /// The one freedom that a test wants to see, whatever the seed is.
+    std::optional<std::string_view> freedom = std::nullopt;
     /// Replaces the answers of `peek`, by offset and right value.
     std::function<std::uint32_t(std::uint32_t, std::uint32_t)> answer = nullptr;
 };
@@ -76,6 +78,8 @@ class Engine {
     void ring_doorbell(std::uint32_t queue);
     [[nodiscard]] std::uint16_t next_fetch(std::uint32_t queue) const;
     void finish_dma(std::uint64_t chain, nic::DmaStep step);
+    /// What the end of this operation has made due is over, the looks at a ring excepted.
+    void finished_dma() { in_finish_ = false; }
 
     // What the rest of the card tells
     /// START, or RESUME with the indices that the queue has kept.
@@ -159,14 +163,20 @@ class Engine {
         /// The link when the next frame came to the limiter.
         std::optional<bool> link_at_limiter;
         /// The length of the frame that waits for tokens.
-        std::optional<std::uint64_t> held_bytes;
+        std::optional<nic::reference::Chain> held;
+        /// The queue looks at its ring at this time, but not in the call that is open.
+        bool looks_later = false;
     };
 
     [[nodiscard]] bool has(std::string_view defect) const { return habits_.defect == defect; }
     [[nodiscard]] bool maybe() { return habits_.seed != 0 && (random_() & 1U) != 0; }
+    [[nodiscard]] bool takes(std::string_view freedom) {
+        return habits_.freedom == freedom || maybe();
+    }
 
     [[nodiscard]] static nic::reference::Memory view(const std::vector<nic::GuestRegion>& regions);
     [[nodiscard]] nic::reference::Look examine(const Queue& queue) const;
+    [[nodiscard]] std::size_t places_of(const Queue& queue) const;
     void look(std::uint32_t queue);
     bool passes_limiter(Queue& queue, std::uint64_t bytes);
     void fail(std::uint32_t queue, nic::reference::Cause cause);
@@ -175,6 +185,8 @@ class Engine {
     void end_fenced(const Due& due);
     void end_aborted(std::uint32_t queue, const Chain& chain, nic::DmaStep step);
     void leave(std::uint32_t queue, std::uint32_t state);
+    /// Returns whether the queue has reached HALTED.
+    bool settle_halted(std::uint32_t queue);
     void halt(std::uint32_t queue, bool at_command);
     void discard(std::uint32_t queue, std::uint64_t number);
     /// Discards what has nothing under way.
@@ -219,6 +231,7 @@ class Engine {
         std::uint64_t end_ns = 0;
     };
     std::vector<Fenced> fenced_;
+    bool in_finish_ = false;  ///< An operation ends by a call, and the looks come later.
     std::optional<Sending> sending_;
     std::optional<std::uint32_t> last_served_;
     nic::reference::Counters counters_;

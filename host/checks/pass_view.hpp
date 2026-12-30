@@ -97,9 +97,9 @@ class PassView {
     std::uint32_t certain_ = 0;
     std::uint32_t possible_ = 0;
     LastService last_;
-    /// A command waits for TBL_OLDEST, so the table is expected not to be idle.
+    /// The firmware counts on a command that waits for TBL_OLDEST, so the table is expected not to
+    /// be idle.
     bool command_waits_ = false;
-    bool command_dropped_ = false;
     /// The open pass has written RESET_DONE.
     bool reset_done_ = false;
     /// The open pass has emptied the command slot.

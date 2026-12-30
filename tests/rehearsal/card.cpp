@@ -605,6 +605,10 @@ void Card::access(const nic::Access& access, const std::function<std::uint32_t()
     if (restarted_) {
         throw Restarted{};
     }
+    if (!has("completion behind the access")) {
+        // What before() has made due comes ahead of the access (BEH-01).
+        settle();
+    }
     const std::uint32_t value = effect();
     if (scheduler_ != nullptr) {
         scheduler_->after({.address = access.address, .value = value, .write = access.write},

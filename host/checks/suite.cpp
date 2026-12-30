@@ -107,7 +107,7 @@ void Suite::ring_doorbell(std::uint32_t queue, std::uint64_t now_ns) {
 
 void Suite::finish_dma(std::uint64_t chain, DmaStep step, std::uint64_t now_ns) {
     reach(now_ns);
-    timeline_.rings.finish_dma(chain, step);
+    timeline_.rings.finish_dma(chain, step, timeline_.device);
 }
 
 void Suite::latency(std::uint64_t chain, DmaStep step, std::uint64_t latency_ns) {
@@ -118,12 +118,13 @@ void Suite::sent(std::uint64_t time_ns, std::span<const std::byte> frame) {
     wire_.sent(time_ns, frame);
 }
 
-void Suite::show_registers(const Stimulus& card) {
+void Suite::show_registers(const Stimulus& card, bool at_access) {
     if (timeline_.part == 0 || timeline_.rings.changes() == shown_changes_) {
         return;
     }
-    shown_changes_ = timeline_.rings.changes();
-    count_.compare(last_, timeline_, card);
+    if (count_.compare(last_, timeline_, card, at_access)) {
+        shown_changes_ = timeline_.rings.changes();
+    }
     ring_.check_base(last_, timeline_, card);
 }
 

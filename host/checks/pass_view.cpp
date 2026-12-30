@@ -49,8 +49,7 @@ std::uint32_t event_to_serve(std::uint32_t pending, std::uint64_t run, std::uint
 
 void PassView::apply(const Observation& entry, const DeviceView& device,
                      const CommandView& command) {
-    command_waits_ = command.waits();
-    command_dropped_ = command.dropped();
+    command_waits_ = command.counts_on_command();
     reset_done_ |= device.completes_reset(entry);
     completed_ |= device.completes_command(entry);
     switch (entry.kind) {
@@ -178,10 +177,8 @@ SweepResult PassView::sweep(const DeviceView& device) const {
     LastService expected = last_;
     if (command_waits_) {
         expected.table_idle = 0;
-    }
-    if (command_dropped_ || reset_done_ || (device.part() >= 1 && device.reset_requested())) {
-        // The reset step may wait for the table, or not have come to it. The firmware may not
-        // know yet that its command is gone.
+    } else if (reset_done_ || (device.part() >= 1 && device.reset_requested())) {
+        // The reset step may wait for the table, or not have come to it.
         expected.table_idle.reset();
     }
     return judge_sweep(after_clear(), expected, device.numbers().queues());

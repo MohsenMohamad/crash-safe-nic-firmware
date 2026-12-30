@@ -16,12 +16,13 @@
 
 // The rows of tests/directed on the stand-ins. `--defect=F-01` plants a defect, and the
 // last line of the output then names the first violation. `--seed=5` chooses among the
-// freedoms.
+// freedoms, and `--freedom=` names one.
 namespace {
 
 /// The last arguments. The name must live as long as the stand-ins.
 struct Chosen {
     std::string defect;
+    std::string freedom;
     std::uint64_t seed = 0;
 };
 
@@ -31,7 +32,10 @@ Chosen& chosen() {
 }
 
 rehearsal::Habits habits() {
-    return {.defect = chosen().defect, .seed = chosen().seed, .part = directed::built_part()};
+    return {.defect = chosen().defect,
+            .seed = chosen().seed,
+            .part = directed::built_part(),
+            .freedom = chosen().freedom};
 }
 
 /// Keeps the first line that a check has written.
@@ -74,6 +78,8 @@ int main(int argc, char** argv) {
          std::span{argv, static_cast<std::size_t>(argc)}.subspan(1)) {
         if (argument.starts_with("--defect=")) {
             chosen().defect = argument.substr(argument.find('=') + 1);
+        } else if (argument.starts_with("--freedom=")) {
+            chosen().freedom = argument.substr(argument.find('=') + 1);
         } else if (argument.starts_with("--seed=")) {
             chosen().seed = std::stoull(std::string{argument.substr(argument.find('=') + 1)});
         } else {

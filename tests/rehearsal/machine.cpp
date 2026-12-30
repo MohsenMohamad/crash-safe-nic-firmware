@@ -68,7 +68,10 @@ class WithCard : public Base {
     void finish_dma(std::uint64_t chain, nic::DmaStep step) override {
         card_.engine().finish_dma(chain, step);
         // It ends now, so before the access that follows at this time.
-        card_.settle();
+        if (!card_.has("completion behind the access")) {
+            card_.settle();
+        }
+        card_.engine().finished_dma();
     }
     void expire_coalescing(std::uint32_t /*queue*/) override {}
 

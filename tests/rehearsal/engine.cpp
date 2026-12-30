@@ -113,6 +113,7 @@ void Engine::finish_dma(std::uint64_t chain, DmaStep step) {
             if (auto& operation = open.operations.at(std::to_underlying(step));
                 open.number == chain && operation && !operation->over) {
                 operation->end_ns = card_->now_ns();
+                in_finish_ = takes("look behind finish_dma");
                 return;
             }
         }
@@ -158,8 +159,9 @@ void Engine::run(std::uint32_t queue, bool resumes) {
 void Engine::leave(std::uint32_t queue, std::uint32_t state) {
     Queue& left = queues_.at(queue);
     left.state = state;
-    left.held_bytes.reset();
+    left.held.reset();
     left.link_at_limiter.reset();
+    left.looks_later = false;
 }
 
 void Engine::stop(std::uint32_t queue) {
@@ -177,9 +179,18 @@ void Engine::release(std::uint32_t queue) { queues_.at(queue).state = spec::kDis
 
 void Engine::force(std::uint32_t queue) {
     Queue& forced = queues_.at(queue);
+    // An operation that waited for an earlier one ends at once. The entries have no order.
+    const bool ends_first = takes("ends ahead of the discards");
     for (const Chain& chain : forced.chains) {
         for (const DmaStep step : kSteps) {
-            if (const auto& operation = chain.operation(step); operation && !operation->over) {
+            const auto& operation = chain.operation(step);
+            if (!operation || operation->over) {
+                continue;
+            }
+            if (ends_first && operation->end_ns <= card_->now_ns()) {
+                card_->record(Observed::dma_end, queue, std::to_underlying(step) | nic::NO_EFFECT,
+                              chain.number);
+            } else {
                 fenced_.push_back(
                     {.queue = queue, .chain = chain, .step = step, .end_ns = operation->end_ns});
             }
@@ -188,25 +199,37 @@ void Engine::force(std::uint32_t queue) {
     while (!forced.chains.empty()) {
         discard(queue, forced.chains.front().number);
     }
-    halt(queue, true);
+    // HALTED is the state of the command itself, so this is no second change.
+    settle_halted(queue);
     forced.state = spec::kHalted;
 }
 
 /// COA-05, then HALTED, as soon as nothing is in flight.
-void Engine::halt(std::uint32_t queue, bool at_command) {
+bool Engine::settle_halted(std::uint32_t queue) {
     Queue& left = queues_.at(queue);
     if ((left.state != spec::kStopping && left.state != spec::kAborting) || !left.chains.empty()) {
-        return;
+        return false;
     }
     if (std::exchange(left.unreported, false) &&
         (!card_->reset_requested() || has("late notification")) && !has("M-02")) {
         report(queue, view(*memory_).load16(left.ring.available));
     }
     left.state = spec::kHalted;
+    return true;
+}
+
+/// A change of its own, also at the command that has made it (QUE-01).
+void Engine::halt(std::uint32_t queue, bool at_command) {
+    if (!settle_halted(queue)) {
+        return;
+    }
+    std::vector<Surroundings::Level> levels;
     if (!at_command || maybe()) {
-        card_->queue_changed(queue,
-                             {{.offset = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_STATE,
-                               .value = spec::kHalted}});
+        levels.push_back({.offset = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_STATE,
+                          .value = spec::kHalted});
+    }
+    if (!at_command || !has("HALTED is no change")) {
+        card_->queue_changed(queue, levels);
     }
 }
 
@@ -284,7 +307,7 @@ void Engine::set_burst(std::uint32_t queue, std::uint32_t bytes) {
 
 void Engine::clear_throttled(std::uint32_t queue) {
     // A frame that is held at the clear is held behind it too, also if STOP follows.
-    queues_.at(queue).throttled = queues_.at(queue).held_bytes.has_value();
+    queues_.at(queue).throttled = queues_.at(queue).held.has_value();
 }
 
 void Engine::deliver(std::uint32_t frame, std::uint32_t outcome, std::vector<std::uint8_t> bytes) {
@@ -381,7 +404,7 @@ std::optional<std::uint32_t> Engine::register_value(std::uint32_t queue,
         case REG_Q_BYTES:
             return counters_.bytes(queue);
         case REG_Q_THROTTLED:
-            return at.throttled || at.held_bytes ? 1 : 0;
+            return at.throttled || at.held ? 1 : 0;
         case REG_Q_AGE_US:
             return age_us(at);
         default:
@@ -416,23 +439,33 @@ Look Engine::examine(const Queue& queue) const {
     return found;
 }
 
+/// DEV-07
+std::size_t Engine::places_of(const Queue& queue) const {
+    const std::size_t more = has("one place more") ? 1 : 0;
+    if (queue.direction != Direction::transmit) {
+        return 1 + more;
+    }
+    return (numbers_.pairs == 2 ? 2 : 8) + more;
+}
+
 void Engine::look(std::uint32_t queue) {
     Queue& at = queues_.at(queue);
-    std::size_t places = 1;
-    if (at.direction == Direction::transmit) {
-        places = numbers_.pairs == 2 ? 2 : 8;
+    const std::size_t places = places_of(at);
+    if (has("a look while a frame waits")) {
+        at.held.reset();
     }
-    places += has("one place more") ? 1 : 0;
-    at.held_bytes.reset();
+    at.looks_later = false;
     bool read = false;
     const bool stopped = card_->reset_requested() && !has("fetch behind a reset") && !has("M-31");
     while (at.state == spec::kRun && !stopped && at.chains.size() < places) {
-        if (!read || maybe()) {
+        // What the queue has read of a waiting frame counts until its fetch.
+        if (!at.held && (!read || maybe())) {
             card_->record(Observed::available_index, queue,
                           view(*memory_).load16(at.ring.available + 2), 0);
             read = true;
         }
-        Look found = examine(at);
+        Look found =
+            at.held ? Look{.cause = Cause::none, .chain = std::exchange(at.held, {})} : examine(at);
         if (found.cause != Cause::none) {
             fail(queue, found.cause);
             return;
@@ -445,6 +478,7 @@ void Engine::look(std::uint32_t queue) {
                                   end_of_transmit(*found.chain, true) == End::tx_length;
         if (at.direction == Direction::transmit && (!wrong_length || has("M-46")) &&
             !passes_limiter(at, transmit_length(*found.chain))) {
+            at.held = std::move(found.chain);
             return;
         }
         Chain& chain = fetch(queue, std::move(*found.chain));
@@ -458,14 +492,13 @@ void Engine::look(std::uint32_t queue) {
     }
 }
 
-/// A frame that has to wait stays in the ring, and the queue remembers its length.
+/// A frame that has to wait stays in the ring, and the queue keeps what it has read.
 bool Engine::passes_limiter(Queue& queue, std::uint64_t bytes) {
     if (has("no limiter")) {
         return true;
     }
     if (!queue.bucket.passes(card_->now_ns(), bytes)) {
         queue.throttled = true;
-        queue.held_bytes = bytes;
         return false;
     }
     queue.bucket.take(card_->now_ns(), bytes);
@@ -672,7 +705,9 @@ void Engine::end_chain(std::uint32_t queue) {
         card_->record(Observed::frame_end, *ended.frame, outcome, 0);
         card_->release(*ended.frame);
     }
-    if (at.direction != Direction::receive) {
+    if (at.direction != Direction::receive && in_finish_) {
+        at.looks_later = true;
+    } else if (at.direction != Direction::receive) {
         look(queue);
     }
     halt(queue, false);
@@ -772,8 +807,11 @@ Engine::Due Engine::next_due() const {
         const Queue& at = queues_[queue];
         consider(next_operation(queue));
         ready |= std::ranges::any_of(at.chains, &Chain::ready);
-        if (at.held_bytes) {
-            const auto passes = at.bucket.passes_at(card_->now_ns(), *at.held_bytes);
+        if (at.looks_later && !in_finish_) {
+            consider({.time_ns = card_->now_ns(), .kind = Kind::limiter, .queue = queue});
+        }
+        if (at.held) {
+            const auto passes = at.bucket.passes_at(card_->now_ns(), transmit_length(*at.held));
             consider({.time_ns = passes ? *passes + (has("late limiter") ? 1 : 0) : kNever,
                       .kind = Kind::limiter,
                       .queue = queue});

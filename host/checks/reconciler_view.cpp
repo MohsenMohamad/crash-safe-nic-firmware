@@ -130,7 +130,12 @@ void ReconcilerView::read(const Observation& entry, const DeviceView& device, co
 void ReconcilerView::note_state(std::uint32_t queue, std::uint32_t state, const PassView& cpu) {
     auto& visit = visits_.at(queue);
     if (state != spec::kStopping && state != spec::kAborting) {
-        visit.reset();
+        if (visit && cpu.served() == EVENT_TIMER && (due_ & (1U << queue)) == 0) {
+            // It may have been the read of the sweep. Then the deadline still leads to a call.
+            visit->commanded = true;
+        } else {
+            visit.reset();
+        }
         recovering_.at(queue) = recovering_.at(queue) && state != spec::kHalted;
         return;
     }

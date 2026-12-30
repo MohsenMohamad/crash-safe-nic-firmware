@@ -77,6 +77,7 @@ class RingView {
         std::optional<std::uint64_t> left_ns;  ///< When its frame has left the wire.
         bool returned = false;                 ///< The used element is visible.
         bool forced = false;                   ///< Discarded by FORCE, which fences its DMA.
+        std::uint64_t discarded_ns = 0;
 
         [[nodiscard]] const std::optional<Operation>& operation(DmaStep step) const {
             return operations.at(static_cast<std::size_t>(step));
@@ -123,6 +124,9 @@ class RingView {
         /// The available index at START or at the last doorbell in RUN: the chains that the
         /// device must know.
         std::optional<std::uint16_t> announced;
+        /// The chain that waits for tokens, as the device has read it. Until its fetch the
+        /// queue does not look at its ring (DEV-11).
+        std::optional<reference::Chain> waiting;
         std::deque<Chain> chains;  ///< In flight, in the order of their fetch.
         /// Chains that ABORT or FORCE has discarded, as long as one of their operations or
         /// their frame is still under way.
@@ -170,7 +174,7 @@ class RingView {
     /// The latency that the operation got when it started.
     void latency(std::uint64_t chain, DmaStep step, std::uint64_t latency_ns);
     /// The operation ends now.
-    void finish_dma(std::uint64_t chain, DmaStep step);
+    void finish_dma(std::uint64_t chain, DmaStep step, const DeviceView& device);
     /// Everything before this time is over. The calls act then.
     void advance(std::uint64_t now_ns, const DeviceView& device);
 
@@ -240,6 +244,11 @@ class RingView {
     };
     [[nodiscard]] QueueValues queue_values(std::uint32_t queue, std::uint64_t time_ns,
                                            const DeviceView& device) const;
+    /// Whether this TX queue may still look at its ring at this moment, behind the end of an
+    /// operation that the test has made. Until then it holds no new frame.
+    [[nodiscard]] bool may_still_look(std::uint32_t queue, std::uint64_t time_ns) const {
+        return time_ns == now_ns_ && (finished_ & (1U << queue)) != 0;
+    }
     /// When the oldest unfinished operation of a queue started.
     [[nodiscard]] std::optional<std::uint64_t> oldest_begin_ns(std::uint32_t queue) const;
     /// Rises with every entry that can change one of them.
@@ -274,6 +283,7 @@ class RingView {
                                                          const DeviceView& device) const;
     void note_busy();
     [[nodiscard]] bool held(std::uint32_t queue, const DeviceView& device) const;
+    void note_waiting(std::uint32_t queue, const DeviceView& device);
 
     spec::Numbers numbers_;
     bool followed_;
@@ -289,6 +299,9 @@ class RingView {
     std::vector<Outcome> outcomes_;
     std::uint64_t changes_ = 0;
     std::uint32_t busy_ = 0;
+    /// The queues with an operation that the test has ended at this time, without those that
+    /// held a frame already.
+    std::uint32_t finished_ = 0;
 };
 
 }  // namespace nic::checks

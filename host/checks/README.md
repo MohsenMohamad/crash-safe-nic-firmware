@@ -102,7 +102,7 @@ A call outside its limits judges nothing. `CHK-HARNESS` rejects it with the rule
 | Call | Limit |
 | --- | --- |
 | `post_command` | 2 bytes or more, also above 4,096. Only while `host.command()` is empty |
-| `set_driver_ok` | Once after each power-on. A subset of the offered features with VERSION_1, CTRL_VQ and MQ |
+| `set_driver_ok` | Once after each power-on, and once after each reset. A subset of the offered features with VERSION_1, CTRL_VQ and MQ |
 | `receive` | 0 to 65,535 bytes, not in the past, classification 0 to 200 µs in the primary and 0 to 4 µs in the small profile |
 | `set_link` | Down, or up with 1,000,000 kbit/s or more |
 | `hold_old_generation` | On only between passes. That is outside of every transaction |
