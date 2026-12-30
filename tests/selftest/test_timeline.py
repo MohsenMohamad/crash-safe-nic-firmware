@@ -373,6 +373,10 @@ def test_the_device_record_settles_the_doubt(show):
         (lambda lines: [*lines[:5], *lines[6:]], "line 6: the number is 6 and not 5"),
         (lambda lines: [*lines[:5], "[1]"], "line 6: not an object with the fields"),
         (
+            lambda lines: [*lines[:5], lines[5].replace("}", ',"guest":"1"}')],
+            "line 6: not an object with the fields",
+        ),
+        (
             lambda lines: [*lines[:5], lines[5].replace("level", "lever")],
             "line 6: the kind lever does not exist",
         ),
@@ -412,6 +416,82 @@ def test_a_damaged_device_record(show, change, problem):
 def test_each_kind_of_device_entry(kind, address, value, text):
     entry = device_record.Entry(number=0, time_ns=0, kind=kind, address=address, value=value)
     assert device_record.describe(entry) == text
+
+
+# The same for rings and chains. `guest` holds a chain or an address of the host.
+@pytest.mark.parametrize(
+    ("kind", "address", "value", "guest", "text"),
+    [
+        ("available_index", 1, 5, 0, "queue 1 reads the available index 5"),
+        ("available_flags", 1, 1, 0, "queue 1 reads the flags 1 of the available ring"),
+        ("fetch", 1, 255, 0, "queue 1 fetches chain 0: head = 255"),
+        ("dma_begin", 8, 1, 7, "queue 8 starts the status byte of chain 7"),
+        ("dma_end", 0, 0, 7, "queue 0 ends the data of chain 7"),
+        ("dma_end", 0, 0x102, 7, "queue 0 ends the used element of chain 7, without an effect"),
+        ("guest_write", 0, 76, 0x200000, "queue 0 writes 76 bytes of guest memory at 0x200000"),
+        ("used_element", 3, 9, 7, "queue 3 returns chain 7 in slot 9"),
+        ("used_index", 3, 10, 7, "queue 3 shows the used index 10 for chain 7"),
+        ("notify", 3, 0, 0, "queue 3 notifies the host"),
+        ("config_notify", 0, 0, 0, "the host is told that its configuration space has changed"),
+        ("frame_sent", 3, 60, 7, "queue 3 has sent the 60 bytes of chain 7"),
+        ("frame_end", 12, 2, 0, "frame 12 is delivered in virtqueue 2"),
+        ("frame_end", 12, 0x109, 0, "frame 12 is dropped: DISCARD"),
+        ("discard", 3, 0, 7, "queue 3 gives up chain 7"),
+        ("refused", 0x40000244, 0, 0, "the command in Q_CMD of queue 1 is refused"),
+        (
+            "refused",
+            0x40000244,
+            11,
+            0,
+            "the command in Q_CMD of queue 1 is refused, because the host asked for a reset",
+        ),
+        (
+            "refused",
+            0x40000244,
+            13,
+            0,
+            "the command in Q_CMD of queue 1 is refused, because its state has changed",
+        ),
+    ],
+)
+def test_each_kind_of_ring_entry(kind, address, value, guest, text):
+    entry = device_record.Entry(
+        number=0, time_ns=0, kind=kind, address=address, value=value, guest=guest
+    )
+    assert device_record.describe(entry) == text
+
+
+def test_a_step_that_does_not_exist():
+    entry = device_record.Entry(number=0, time_ns=0, kind="dma_begin", address=1, value=9, guest=2)
+    assert device_record.describe(entry) == "queue 1 starts the step 9 of chain 2"
+
+
+def test_every_kind_has_a_sentence():
+    """Only the marks of passes and waits, and the end, are their own names."""
+    named = {
+        kind
+        for kind in device_record.KINDS
+        if device_record.describe(
+            device_record.Entry(number=0, time_ns=0, kind=kind, address=0, value=0, guest=0)
+        )
+        == kind.replace("_", " ")
+    }
+    assert named == {"pass_begin", "pass_end", "wait_begin", "wait_end", "closed"}
+
+
+def test_a_record_with_and_without_the_field_guest(show):
+    """The field came with part 2 of stage 3. A record without it names no chain."""
+    device = Device()
+    device.add("cpu_start")
+    device.add("fetch", 1, 3)
+    device.add("closed")
+    code, old = show(image([]), device=device.text())
+    assert code == 0
+    assert "queue 1 fetches a chain: head = 3" in old
+    device.entries = [entry | {"guest": 4} for entry in device.entries]
+    code, new = show(image([]), device=device.text())
+    assert code == 0
+    assert "queue 1 fetches chain 4: head = 3" in new
 
 
 def test_the_kinds_are_those_of_the_interface():

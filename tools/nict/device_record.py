@@ -45,6 +45,8 @@ ROUTINE = frozenset(
     {"pass_begin", "pass_end", "wait_begin", "wait_end", "read", "write", "closed", "config_read"}
 )
 FIELDS = {"number": int, "time_ns": int, "kind": str, "address": int, "value": int}
+# Records from before part 2 of stage 3 do not have it.
+LATER_FIELDS = {"guest": int}
 
 # docs/spec/device-interface.md and docs/spec/management.md
 START_CAUSES = ("power-on", "watchdog", "software", "panic")
@@ -60,6 +62,34 @@ DROPS = {
     9: "DISCARD",
     10: "RING_ERROR",
 }
+# interface/observation.hpp, DmaStep and NO_EFFECT
+DMA_STEPS = ("data", "status byte", "used element", "used index")
+NO_EFFECT = 0x100
+# The kinds whose sentence depends on nothing but the fields.
+SENTENCES = {
+    "level": "{name} becomes {number}",
+    "fault": "FAULT: illegal use of {name}",
+    "read": "read {name} = {number}",
+    "write": "write {name} = {number}",
+    "classify_begin": "frame {address} arrives, settings generation = {value}",
+    "classify_end": "frame {address} goes to queue pair {value}",
+    "frame_end": "frame {address} is delivered in virtqueue {value}",
+    "config_read": "host reads configuration {address:#04x}: {value:#010x}",
+    "config_notify": "the host is told that its configuration space has changed",
+    "available_index": "queue {address} reads the available index {value}",
+    "available_flags": "queue {address} reads the flags {value} of the available ring",
+    "fetch": "queue {address} fetches {chain}: head = {value}",
+    "dma_begin": "queue {address} starts the {step} of {chain}",
+    "dma_end": "queue {address} ends the {step} of {chain}{effect}",
+    "guest_write": "queue {address} writes {value} bytes of guest memory{place}",
+    "used_element": "queue {address} returns {chain} in slot {value}",
+    "used_index": "queue {address} shows the used index {value} for {chain}",
+    "notify": "queue {address} notifies the host",
+    "frame_sent": "queue {address} has sent the {value} bytes of {chain}",
+    "discard": "queue {address} gives up {chain}",
+}
+# docs/spec/device-interface.md, races R11 and R13
+REFUSALS = {11: "the host asked for a reset", 13: "its state has changed"}
 COUNTERS = range(0x500, 0x540, 4)
 WINDOWS = {
     "settings": range(0x40001000, 0x40002000),
@@ -109,6 +139,7 @@ class Entry:
     kind: str
     address: int
     value: int
+    guest: int | None = None
 
     @property
     def time_us(self) -> int:
@@ -168,14 +199,27 @@ def number(value: int) -> str:
     return str(value) if value < 10 else f"{value:#x}"
 
 
+def _sentence(entry: Entry) -> str:
+    step = entry.value & ~NO_EFFECT
+    guest = entry.guest
+    return SENTENCES[entry.kind].format(
+        address=entry.address,
+        name=name_of(entry.address),
+        value=entry.value,
+        number=number(entry.value),
+        chain="a chain" if guest is None else f"chain {guest}",
+        place="" if guest is None else f" at {guest:#x}",
+        step=DMA_STEPS[step] if step < len(DMA_STEPS) else f"step {step}",
+        effect=", without an effect" if entry.value & NO_EFFECT else "",
+    )
+
+
 def describe(entry: Entry) -> str:
     value = entry.value
     match entry.kind:
         case "cpu_start":
             cause = START_CAUSES[value] if value < len(START_CAUSES) else "unknown"
             return f"CPU starts: cause = {cause} ({value})"
-        case "level":
-            return f"{name_of(entry.address)} becomes {number(value)}"
         case "pending" | "lost":
             bits = [bit for bit in range(32) if value >> bit & 1]
             if entry.address == REGISTERS + CONSTANTS["REG_EV_PENDING"]:
@@ -184,19 +228,14 @@ def describe(entry: Entry) -> str:
             else:
                 what = f"QUEUE event of queue {', '.join(map(str, bits))}"
             return f"{what} is {'set' if entry.kind == 'pending' else 'LOST'}"
-        case "fault":
-            return f"FAULT: illegal use of {name_of(entry.address)}"
-        case "classify_begin":
-            return f"frame {entry.address} arrives, settings generation = {value}"
-        case "classify_end" if value >= DROP_BASE:
+        case "classify_end" | "frame_end" if value >= DROP_BASE:
             reason = DROPS.get(value - DROP_BASE, f"counter {value - DROP_BASE}")
             return f"frame {entry.address} is dropped: {reason}"
-        case "classify_end":
-            return f"frame {entry.address} goes to queue pair {value}"
-        case "config_read":
-            return f"host reads configuration {entry.address:#04x}: {value:#010x}"
-        case "read" | "write":
-            return f"{entry.kind} {name_of(entry.address)} = {number(value)}"
+        case "refused":
+            race = f", because {REFUSALS[value]}" if value in REFUSALS else ""
+            return f"the command in {name_of(entry.address)} is refused{race}"
+        case kind if kind in SENTENCES:
+            return _sentence(entry)
         case _:
             return entry.kind.replace("_", " ")
 
@@ -220,7 +259,8 @@ def read(path: Path) -> DeviceRecord:
 
 def _parse(line: str, place: int) -> Entry:
     fields = json.loads(line)
-    if not isinstance(fields, dict) or {k: type(v) for k, v in fields.items()} != FIELDS:
+    types = {k: type(v) for k, v in fields.items()} if isinstance(fields, dict) else {}
+    if types not in (FIELDS, FIELDS | LATER_FIELDS):
         raise ValueError(f"not an object with the fields {', '.join(FIELDS)}")
     entry = Entry(**fields)
     if entry.kind not in KINDS:
