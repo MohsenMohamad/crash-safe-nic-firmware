@@ -280,6 +280,13 @@ way TBL_OLDEST can move only towards TBL_GEN before BEGIN, so nothing can come
 between the comparison and BEGIN. A command that returns ERR writes nothing to
 TBL_CTL and waits for nothing.
 
+A command *waits* from the pass that returns in step 4 or 5 until a pass completes or
+drops it. An emptied slot does not end this: a CTRL pass that finds the slot empty only
+returns, and the next TABLE pass drops the command. Until then the [sweep](#sweep) still
+expects TBL_OLDEST not equal to TBL_GEN. A CTRL pass that finds another number in a full
+slot drops the command at once. The sweep then compares with the last service again,
+unless the new command waits.
+
 After step 6 the slot is empty, and the next command sets CTRL again. The emptied
 slot is a change of the level too, so one more CTRL pass may find it empty.
 
