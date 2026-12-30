@@ -78,6 +78,9 @@ struct State {
     std::uint32_t link_state = 1;
     std::uint32_t link_rate = 0;
     std::uint32_t host_status = 0;
+    // HIF-04
+    bool driver_was_reset = false;  ///< Before the first reset request no driver has read `status`.
+    bool status_unreported = false;  ///< Changed since the last reset request, without DRIVER_OK.
     std::uint32_t cc_state = 0;
     std::uint32_t cc_seq = 0;
     std::array<std::uint8_t, COMMAND_SIZE> command{};  ///< The control command window.

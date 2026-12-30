@@ -373,7 +373,7 @@ bool Hardware::store_register(std::uint32_t offset, std::uint32_t value) {
             state_.features_offered[1] = value;
             return true;
         case REG_HOST_STATUS:
-            state_.host_status = value & kLinkUp;
+            show_status(value & kLinkUp);
             return true;
         case REG_CC_DONE:
             finish_command(value);
@@ -406,6 +406,19 @@ void Hardware::finish_reset() {
     }
     state_.host_state &= ~RESET_REQ;
     level_changed(EVENT_HOST);
+}
+
+/// HIF-04. A change that is taken back counts too, because the driver may have read it.
+void Hardware::show_status(std::uint32_t status) {
+    if (status == state_.host_status) {
+        return;
+    }
+    state_.host_status = status;
+    if ((state_.host_state & DRIVER_OK) != 0) {
+        record(Observed::config_notify);
+    } else {
+        state_.status_unreported = state_.driver_was_reset;
+    }
 }
 
 std::uint32_t Hardware::ev_pending() const {
@@ -714,6 +727,9 @@ void Hardware::set_driver_ok(std::uint64_t negotiated_features) {
     state_.host_state |= DRIVER_OK;
     record_register(Observed::level, REG_HOST_STATE, state_.host_state);
     level_changed(EVENT_HOST);
+    if (std::exchange(state_.status_unreported, false)) {
+        record(Observed::config_notify);  // HIF-04
+    }
 }
 
 void Hardware::request_reset() {
@@ -722,6 +738,8 @@ void Hardware::request_reset() {
     }
     state_.host_state = RESET_REQ;  // DEV-02: DRIVER_OK is cleared by the same change.
     state_.reset_since_seen = true;
+    state_.driver_was_reset = true;
+    state_.status_unreported = false;
     record_register(Observed::level, REG_HOST_STATE, state_.host_state);
     level_changed(EVENT_HOST);
 }

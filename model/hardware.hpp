@@ -115,6 +115,7 @@ class Hardware {
     void note_read(std::uint32_t address, std::uint32_t value);
     void change_misuse(std::uint32_t err_sticky);
     void finish_reset();
+    void show_status(std::uint32_t status);
 
     [[nodiscard]] Bank& shadow() { return state_.banks.at(1 - state_.active_bank); }
     void control_table(std::uint32_t command);
