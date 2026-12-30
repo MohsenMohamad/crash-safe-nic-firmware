@@ -670,10 +670,10 @@ class W_RAC_10 : public ResetRow {
     };
     static RingDriver::Setup without_queue_4() { return {.without_enable = 1U << 4U}; }
 
-    static void reach(RingDriver& driver) {
+    static void reach(RingDriver& driver, DmaStep stuck_in_queue_0 = DmaStep::data) {
         four_pairs(driver);
         driver.latencies().set(2, DmaStep::data, kStuck);
-        driver.latencies().set(0, DmaStep::data, kStuck);
+        driver.latencies().set(0, stuck_in_queue_0, kStuck);
         driver.receive(packet(Flow::f6));
         driver.receive(packet(Flow::f1));
         driver.run_for(10 * kMicrosecond);
@@ -738,13 +738,11 @@ TEST_F(W_RAC_10, EveryState) {
 
 TEST_F(W_RAC_10, StoppingEndsAtAbort) {
     RingDriver driver{without_queue_4()};
-    reach(driver);
+    // The index is over and waits for the element, so both become visible at once.
+    reach(driver, DmaStep::element);
     trigger(states(driver) == every_state(), "a chain that ends at ABORT of its queue");
     driver.mark();
-    before_command(driver, 0, kAbort, [&] { driver.finish_dma(0, 0, DmaStep::data); });
-    // The element and the index are still to come, so they end at once as well.
-    driver.latencies().set(0, DmaStep::element, 0);
-    driver.latencies().set(0, DmaStep::index, 0);
+    before_command(driver, 0, kAbort, [&] { driver.finish_dma(0, 0, DmaStep::element); });
     request(driver);
     driver.run_to(kResetBound);
     EXPECT_EQ(commands(driver, 0), (Values{refused(kAbort, 13), kRelease}));
@@ -756,13 +754,11 @@ TEST_F(W_RAC_10, StoppingEndsAtAbort) {
 
 TEST_F(W_RAC_10, StoppingEndsBeforeTheReset) {
     RingDriver driver{without_queue_4()};
-    reach(driver);
+    reach(driver, DmaStep::element);
     trigger(states(driver) == every_state(), "a chain that ends before the pass of the reset");
     driver.mark();
-    driver.latencies().set(0, DmaStep::element, 0);
-    driver.latencies().set(0, DmaStep::index, 0);
     request(driver);
-    driver.finish_dma(0, 0, DmaStep::data);
+    driver.finish_dma(0, 0, DmaStep::element);
     driver.run_to(kResetBound);
     EXPECT_EQ(commands(driver, 0), (Values{kRelease}));
     EXPECT_EQ(driver.memory().used(0), 1U);

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -98,6 +99,12 @@ std::vector<Pair> every_pair() {
     return pairs;
 }
 
+std::string bin_of(const Pair& pair) {
+    constexpr std::array kStates = {"DISABLED", "RUN", "STOPPING", "ABORTING", "HALTED", "ERROR"};
+    constexpr std::array kCommands = {"", "START", "STOP", "ABORT", "RESUME", "RELEASE", "FORCE"};
+    return std::format("X-05 {}, {}", kStates.at(pair.state), kCommands.at(pair.command));
+}
+
 std::string pair_name(const testing::TestParamInfo<Pair>& info) {
     constexpr std::array kStates = {"Disabled", "Run", "Stopping", "Aborting", "Halted", "Error"};
     constexpr std::array kCommands = {"", "Start", "Stop", "Abort", "Resume", "Release", "Force"};
@@ -167,6 +174,8 @@ TEST_P(W_QUE_09, Pair) {
         device.run_for(10 * kMicrosecond);
     }
     finish_without_chains(device);
+    // No firmware that is right issues 25 of these pairs, so this row is their witness.
+    EXPECT_GE(device.card().queue_coverage().bins().at(bin_of(pair)), 1U);
 }
 
 INSTANTIATE_TEST_SUITE_P(, W_QUE_09, testing::ValuesIn(every_pair()), pair_name);
@@ -267,6 +276,43 @@ TEST_F(W_QUE_14, NeighborFloorRate) {
     device.write(kTx, REG_Q_CMD, kStop);
     EXPECT_EQ(state(device, kTx), kHalted);
     EXPECT_EQ(device.card().next_fetch(kTx), 3U);
+    finish(device);
+}
+
+/// STOP and ABORT with nothing in flight are two changes at one time: the state of the command,
+/// then HALTED. The second one sets the bit that the first has lost.
+TEST_F(W_QUE_14, LostEventWithNothingInFlight) {
+    for (const std::uint32_t command : {kStop, kAbort}) {
+        RingDevice device;
+        offer(device, kTx, 0, 60);
+        device.start(kTx, kLineRate);
+        device.run_for(10'000);
+        trigger(value(device, kTx, REG_Q_INFLIGHT) == 0, "nothing is in flight");
+        device.bench().write(REG_QUEUE_PENDING, 1U << kTx);
+        device.card().lose_next(EVENT_QUEUE);
+        device.mark();
+        device.write(kTx, REG_Q_CMD, command);
+        trigger(device.record().count(Observed::lost) == 1, "the bit of the command is lost");
+        EXPECT_EQ(state(device, kTx), kHalted);
+        EXPECT_EQ(device.bench().read(REG_QUEUE_PENDING) & (1U << kTx), 1U << kTx);
+        finish(device);
+    }
+}
+/// With a chain in flight HALTED comes later, and so does the bit. FORCE is one change.
+TEST_F(W_QUE_14, NeighborLostEventWithAChain) {
+    RingDevice device;
+    device.latencies().set(kTx, DmaStep::data, kStuck);
+    offer(device, kTx, 0, 60);
+    device.start(kTx, kLineRate);
+    for (const std::uint32_t command : {kStop, kAbort, kForce}) {
+        device.bench().write(REG_QUEUE_PENDING, 1U << kTx);
+        device.card().lose_next(EVENT_QUEUE);
+        device.mark();
+        device.write(kTx, REG_Q_CMD, command);
+        trigger(device.record().count(Observed::lost) == 1, "the bit of the command is lost");
+        EXPECT_EQ(device.bench().read(REG_QUEUE_PENDING) & (1U << kTx), 0U);
+    }
+    EXPECT_EQ(state(device, kTx), kHalted);
     finish(device);
 }
 
@@ -651,6 +697,35 @@ TEST_F(W_RAC_01_Wire, ForceDoesNotWait) {
     device.run_to(100 * kMicrosecond);
     EXPECT_EQ(device.record().times(Observed::discard, kTx), (Times{1'500, 1'600}));
     expect_one_frame(device);
+}
+
+/// QUE-04: an operation that has waited for an earlier one ends at FORCE, because behind it none
+/// waits for another.
+TEST_F(W_RAC_01_Wire, ForceEndsWhatHasWaited) {
+    RingDevice device;
+    device.latencies().set(kTx, 0, DmaStep::element, kStuck);
+    offer(device, kTx, 0, 60);
+    offer(device, kTx, 1, 60);
+    device.start(kTx, kLineRate);
+    device.run_to(10'000);
+    trigger(value(device, kTx, REG_Q_INFLIGHT) == 2, "two chains that wait for one element");
+    device.write(kTx, REG_Q_CMD, kAbort);
+    EXPECT_EQ(state(device, kTx), kAborting);
+    device.write(kTx, REG_Q_CMD, kForce);
+    EXPECT_EQ(state(device, kTx), kHalted);
+    device.run_to(20'000);
+    device.card().finish_dma(0, DmaStep::element);
+    device.run_to(30'000);
+    // At FORCE the index of the first chain and both of the second one.
+    EXPECT_EQ(device.record().times(Observed::dma_end, kTx),
+              (Times{1'000, 1'000, 10'100, 10'100, 10'100, 20'000}));
+    const auto ends = device.record().of(Observed::dma_end, kTx);
+    EXPECT_EQ(std::ranges::count_if(
+                  ends, [](const auto& entry) { return (entry.value & nic::NO_EFFECT) != 0; }),
+              4);
+    EXPECT_EQ(device.memory().used(kTx), 0U);
+    EXPECT_EQ(counter(device, kDiscardedToSend), 2U);
+    device.bench().finish({CheckId::harness, CheckId::registers, CheckId::chain, CheckId::count});
 }
 
 TEST_F(W_RAC_01_Wire, NeighborStopSendsBoth) {
