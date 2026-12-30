@@ -123,6 +123,23 @@ def test_the_lowest_part_decides(project, without):
     assert ("limiter_test" in link) == (not without)
 
 
+def test_a_row_with_a_test_of_both_kinds(project):
+    """The driver reload is a row of tests/directed, and one with Linux."""
+    text = CANDIDATE.replace('part.txt" "0"', 'part.txt" "2"')
+    tests = ["W_RST_08.DriverReload", "W_RST_08.NeighborPowerLoss"]
+    directory = project(text.replace("{tests}", " ".join(f'"{test}"' for test in tests)))
+    asked = []
+
+    def run_process(files):
+        asked.extend(files)
+        return [Result(test="W-RST-08", state=State.PASS)]
+
+    results = directed.run_rows(["W-RST-08"], jobs.run_ctest, run_process, directory)
+    assert [result.state for result in results] == [State.PASS] * 3
+    assert asked == ["tests/process/test_w_rst_08.py"]
+    assert (jobs.ROOT / asked[0]).exists()
+
+
 @pytest.mark.parametrize("part", ["0", "1"])
 def test_a_row_of_a_later_part_is_not_run(project, monkeypatch, part):
     """With the part, a row needs a test, and one about the process is one of pytest."""
@@ -196,6 +213,12 @@ def test_guest_smoke_runs_the_rows_about_the_process(monkeypatch):
     monkeypatch.setattr(jobs, "run_in_guests", run_in_guests)
     assert jobs.run_guest_smoke([]) == built
     assert set(directed.PROCESS.values()) <= set(asked)
+    # Those of a part that is not qualified wait for it.
+    waiting = directed.WITH_PROCESS["W-RST-08"]
+    assert waiting not in asked
+    monkeypatch.setattr(directed, "LAST_QUALIFIED_PART", 2)
+    jobs.run_guest_smoke([])
+    assert waiting in asked
     assert not set(directed.PROCESS) & set(directed.qualified_rows())
 
 

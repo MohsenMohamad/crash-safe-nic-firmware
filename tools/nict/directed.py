@@ -50,6 +50,8 @@ PROCESS = {
     "W-GST-07": "tests/process/test_w_gst_07.py",
     "W-VHU-17": "tests/process/test_w_vhu_17.py",
 }
+# These rows have a test of tests/directed, and one with the device process and Linux.
+WITH_PROCESS = {"W-RST-08": "tests/process/test_w_rst_08.py"}
 # In the name of a parametrized test the row comes behind a slash. A dot in front of that
 # belongs to a rehearsal of tests/rehearsal, which is no run of the row.
 # CTest reads this, too, and knows no other kind of group.
@@ -75,6 +77,13 @@ def qualified_rows() -> list[str]:
     """The rows of stage 3 that every build runs. Those about the process are not among them."""
     parts = [rows for part, rows in PARTS_OF_STAGE_3.items() if part <= LAST_QUALIFIED_PART]
     return [row for row in itertools.chain.from_iterable(parts) if row not in PROCESS]
+
+
+def process_files() -> list[str]:
+    """The tests about the process that the job `guest-smoke` runs."""
+    parts = [rows for part, rows in PARTS_OF_STAGE_3.items() if part <= LAST_QUALIFIED_PART]
+    processes = PROCESS | WITH_PROCESS
+    return [processes[row] for rows in parts for row in rows if row in processes]
 
 
 def row_of(test: str) -> str:
@@ -137,7 +146,8 @@ def run_rows(
     not_built = {result.test for result in beyond}
     built = [row for row in wanted if row not in not_built]
     results = []
-    if files := [PROCESS[row] for row in built if row in PROCESS]:
+    processes = PROCESS | WITH_PROCESS
+    if files := [processes[row] for row in built if row in processes]:
         results += run_process(files)
     if suites := [row for row in built if row not in PROCESS]:
         names = "|".join(row.replace("-", "_") for row in suites)
