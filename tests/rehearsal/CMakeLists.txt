@@ -172,3 +172,8 @@ finds_life(R-06 W_QUE_05.StuckChain "CHK-HARNESS . R-06" W_RAC_01.NeighborNothin
 set_tests_properties(defect.life.M-11 defect.life.M-11.neighbor
     defect.life.M-31 defect.life.M-31.neighbor PROPERTIES
     ENVIRONMENT "NICT_CHECK_OFF=CHK-RING")
+# A chain that sticks while the host wants the queue to run.
+finds_life(F-13 W_QUE_07.Enabled "CHK-TIME . QRC-03" W_QUE_06.Neighbor)
+# CHK-QUEUE misses the command at once. The row shows that the time is seen as well.
+set_tests_properties(defect.life.F-13 defect.life.F-13.neighbor PROPERTIES
+    ENVIRONMENT "NICT_CHECK_OFF=CHK-QUEUE")

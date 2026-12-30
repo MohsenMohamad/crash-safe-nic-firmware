@@ -215,9 +215,12 @@ void Engine::discard(std::uint32_t queue, std::uint64_t number) {
     const auto found = std::ranges::find(at.chains, number, &Chain::number);
     const Chain gone = std::move(*found);
     at.chains.erase(found);
-    if (at.direction == Direction::control) {
-        at.next = has("M-11") ? at.next : gone.index;
-    } else if (!has("discard not counted")) {
+    if (!has(at.direction == Direction::control ? "M-11" : "discarded chains are lost")) {
+        at.next = std::min(at.next, gone.index, [&](std::uint16_t one, std::uint16_t other) {
+            return static_cast<std::uint16_t>(one - other) >= 0x8000U;
+        });
+    }
+    if (at.direction != Direction::control && !has("discard not counted")) {
         counters_.add(gone.frame ? Counter::rx_discard : Counter::tx_discard);
     }
     if (!has("silent discard")) {

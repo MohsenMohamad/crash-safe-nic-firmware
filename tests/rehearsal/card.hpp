@@ -193,6 +193,8 @@ class Card final : private Surroundings {
     std::uint32_t host_state_ = 0;
     /// The firmware has not read HOST_STATE since the request of a reset.
     bool reset_unseen_ = false;
+    bool reset_asked_ = false;  ///< At least once since power-on.
+    bool link_owed_ = false;    ///< The link has changed since then, without a notification.
     std::array<std::uint32_t, 2> offered_{};
     std::uint64_t features_ = 0;
     std::uint32_t link_ = 1;

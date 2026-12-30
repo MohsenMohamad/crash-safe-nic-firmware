@@ -96,8 +96,11 @@ class NotifyCheck final : public Check {
     void check_settled(const Observation& entry, const Timeline& before);
     void check_status(const Observation& entry, const Timeline& before);
 
-    /// When the shown link state changed with DRIVER_OK set, until the host has heard of it.
+    /// When a notification is due, until the host has got it.
     std::optional<std::uint64_t> status_ns_;
+    bool reset_asked_ = false;  ///< At least one reset request since power-on.
+    /// The link state changed behind the last reset request, and DRIVER_OK has not risen since.
+    bool owed_ = false;
 };
 
 }  // namespace nic::checks

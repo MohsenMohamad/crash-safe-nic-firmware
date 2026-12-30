@@ -315,10 +315,17 @@ A 60-byte frame of a TX queue in RUN: `fetch` at 0, left at 1,048, used index at
 | Row | Stimulus | Expected | Neighbor |
 | --- | --- | --- | --- |
 | W-QUE-02 | Queue 1, Z(60, 0), index stuck. The host disables the queue. The index ends at `D(STOPPING)` + 19,899 µs. Unit: the time comparison with elapsed 19,999, 20,000 and 20,001 from 0, 5,000,000, `0xFFFFD8F0`, `0xFFFFB1E0` and `0xFFFFFFFF` | STOP and nothing else. HALTED at the end, used index 1, one `notify`, counter 15: 0. Unit: no, yes, yes | Ends at 20,000 µs: HALTED with ABORT or without. Used index + counter 15 = 1, used index = counter 12 |
+| W-QUE-03 | Queue 1, Z(60, 0), index stuck, disabled. The index ends at `D(STOPPING)` + 20,101 µs | STOP, ABORT at the deadline, HALTED at the end of the index. Counter 15: 1, 12: 0, used index 0, no `notify`. `next_fetch` 0 | W-QUE-02 |
+| W-QUE-04 | The same. The index ends at `D(ABORTING)` + 19,899 µs | STOP and ABORT, no FORCE. The rest as in W-QUE-03 | Ends at + 20,101 µs: FORCE at the deadline. The late end has NO_EFFECT and changes no byte of the used ring, no counter and no index |
 | W-QUE-05 | Queue 1, Z(60, 0), data stuck, disabled 1,000 later | STOP, ABORT and FORCE, once each. ABORT and FORCE at their deadlines: not before 20 and 40 ms, HALTED before 60 ms. Counter 15: 1, used index 0 | Data 200,000: STOP only, used index 1 |
 | W-QUE-06 | Queue 1, Z(60, 0), data 200,000, disabled at 50,000. At 100,000 enabled, Z(60, 1) and a doorbell | STOP, then RESUME once, not before 201,048. The second `fetch` at RESUME. Used index 2, counter 12: 2, RUN | Not enabled: STOP only, HALTED, used index 1 |
+| W-QUE-07 | Queue 1, Z(60, 0), data stuck, disabled. 100 later enabled, Z(60, 1) and a doorbell | STOP, ABORT, FORCE, RESUME, once each, ABORT and FORCE at their deadlines. FORCE and RESUME in one pass. At RESUME `fetch` of head 0 again and of head 1. Counter 15: 1, 12: 2, used index 2 | W-QUE-06 |
+| | Queue 1 from index 4 on and always enabled, three chains Z(60, `i`), the element of the first stuck, so that all three frames have left | As above. `next_fetch` 4 behind FORCE. At RESUME the same three heads again. Six frames leave. Counters 11: 6, 12: 3, 15: 3 | |
+| W-QUE-12 | PAIRS 4. Queue 0, data stuck, at 0. `02 00 05 00` at 1 ms. Queue 2, data stuck, at 50 ms | CC_DONE once, status `00`, behind the FORCE of queue 0 and before 121 ms. TBL_GEN + 1. Queues 0 and 2: STOP, ABORT, FORCE, RESUME. Queue 8: no command, Q_AGE_US 0 at 50 ms. `next_fetch` 0 of queue 0 | Data 200,000: before 11 ms, no command to a queue |
+| W-QUE-13 | `02 00 05 00` that waits in step 4. Queue 8 disabled until HALTED, then enabled | STOP, ABORT, RESUME. CC_STATE 0 at ABORT. `fetch` of head 0 twice, CC_DONE once, with 2, status `00`, one used element | Queue 0, data stuck, the same with FORCE: `discard`, counter 9: 1. The next frame takes head 0 again: element (0, 76), used index 1 |
 | W-QUE-16 | Host-enable of queue 1 off and on `[clear of the pending bit → read]` | QUEUE_PENDING 2 again. Two passes serve the queue. No command | Off only: STOP, HALTED |
 | W-QUE-20 | Queue 0, first data stuck, Z(60, 0). 1 ms later `02 00 05 00`, whose first status write is stuck too | Queue 0: STOP, ABORT, FORCE, RESUME. Queue 8 the same. CC_DONE 1, then 2. `fetch` of head 0 twice, TBL_GEN 2. One status write before 216 ms, one used element (0, 1), used index 1, one `notify` | Status 1,000: before 121 ms, no command to queue 8, TBL_GEN 1 |
+| W-QUE-21 | Queue 0, data stuck, a frame of 64 bytes. The host wants RUN | FORCE and RESUME in one pass, `next_fetch` 0 | Disabled: FORCE is the only command of its pass |
 | W-QUE-22 | Queue 1, Z(60, 0), data stuck, with a doorbell 20,001 µs before the sweep reads Q_AGE_US | The sweep reads 20,001 and writes STOP in its pass. The data ends: used index 1, RESUME once | 1 ns later: it reads 20,000, and no command follows |
 | W-LOP-10 | TIME_US `0xFFFFD8F0` at power-on. Queue 1, Z(60, 0), data stuck, disabled at 5 ms, so 5 ms before the wrap. The data ends 35 ms later | STOP. ABORT at the deadline, which lies behind the wrap. Sweeps 9,900 to 10,100 µs apart. HALTED at the end of the data | TIME_US 0: the same |
 | W-LOP-12 | Start S3 and nothing else for 100 s | 10,000 sweeps, no lost event, EVT_HEAD 0, BOOT_COUNT 1, no command, nine queues in RUN | An RSS command 3 µs before a sweep is due: the sweep is more than 5 µs late, and nothing else |
@@ -337,8 +344,9 @@ a command, from CCX-05.
 | --- | --- | --- | --- |
 | W-RAC-03, R3 | Queue 1, Z(60, 0), data 200,000, disabled at 50,000. (a) Chains 1 and 2 with doorbells at 100,000 and 110,000, enabled at 300,000. (b) Chain 1 and a doorbell at `C(STOP)` − 100, and as a host write at `C(STOP)`. (c) The same behind STOP. (d) Three chains Z(1,518, `i`) | (a) No look at the ring before RESUME. Used index 1 and HALTED at 201,048, one `notify`. At RESUME `fetch` of 1 and 2, which leave 1,048 and 1,096 later. (b) `fetch` at the doorbell, used index 2 at 201,096, one `notify` for both, TX_DISCARD 0. (c) As (a). (d) Two `fetch`, `next_fetch` 2, the third at RESUME | Chains 1 and 2 behind RESUME: `fetch` at their doorbells |
 | W-RAC-13, R13 | Queue 1 with one waiting chain. The host disables it `[read of Q_HOST → START]`, and at the time of START. The same with RESUME. (e) A bad head and a doorbell `[read of RUN → STOP]` | Refused, 13. No look at the ring. No command until the next enable, then START or RESUME once. (e) ERROR with Q_ERR 2, STOP is legal, HALTED at it | Disabled behind the command: RUN, one `fetch` at the command, STOP, used index 1, one `notify` |
+| | Queue 1, Z(60, 0), index stuck, disabled. The index ends (a) `[read of STOPPING → ABORT]`, (b) `[read of ABORTING → FORCE]`, (c) as (b), but the host wants RUN | (a) Refused, 13. HALTED, used index 1, one `notify`, counter 12: 1, 15: 0. (b) Refused, 13. HALTED, counter 15: 1, used index 0. (c) The same pass: Q_RATE 9,765, Q_BURST 3,036, RESUME, `fetch` of head 0 again, then used index 1. No trace record 2 | Ends behind ABORT, or behind FORCE: accepted, `discard`, used index 0 |
 | W-RAC-18, R14 | Queue 0, Z(64, 0), index stuck, disabled. The index ends 5,000,000 later at `E`. Enabled at `E` − 1,000, at `E`, at `E` + 1,000 | STOP and RESUME, once each. Used index 1 at `E`, one `notify`, DISCARD 0. Then Z(64, 1): used index 2 | Not enabled: HALTED, no RESUME |
-| W-RAC-19, R15, L2 | Queue 0, 200,000 for each operation, a frame of 64 bytes, STOP at `C`. The classification ends at `C` − 100, `C`, `C` + 100. Or the frame arrives at `C` with classification 0. Then the same with RESET_REQ at `C` and ABORT 1,000 later | STOP, end `e` ≤ `C`: `fetch` at `e`, used index 1 and `notify` at `e` + 400,000, counter 1. Else counter 6, `frame_end` `0x106`, no `fetch`, HALTED at `C`. RESET_REQ, `e` = `C` − 100: bytes visible, `discard` at `e` + 200,000, counter 9, `0x109`. Else counter 6, also at `C` | No command, a second frame at `C` + 100: both delivered |
+| W-RAC-19, R15, L2 | Queue 0, 200,000 for each operation, a frame of 64 bytes, STOP at `C`. The classification ends at `C` − 100, `C`, `C` + 100. Or the frame arrives at `C` with classification 0. Then the same with RESET_REQ at `C` and ABORT 1,000 later. Then ABORT at `C` without a reset | STOP, end `e` ≤ `C`: `fetch` at `e`, used index 1 and `notify` at `e` + 400,000, counter 1. Else counter 6, `frame_end` `0x106`, no `fetch`, HALTED at `C`. RESET_REQ, `e` = `C` − 100: bytes visible, `discard` at `e` + 200,000, counter 9, `0x109`. Else counter 6, also at `C`. ABORT, `e` ≤ `C`: `fetch` at `e`, bytes visible, `discard` at `e` + 200,000, counter 9, `next_fetch` 0. Else counter 6 | No command, a second frame at `C` + 100: both delivered |
 | RESUME, R16 | W-RAC-20 with RESUME in place of START. Queue 1 HALTED, one chain, doorbell 100 before RESUME, at its time, 100 behind it. Then chain and doorbell together 100 behind it | One `fetch`, at RESUME. Then: at the doorbell | No doorbell: one `fetch` at RESUME |
 
 ### Reset
@@ -351,6 +359,7 @@ address that MAC_ADDR_SET set last. RESET_DONE comes before `t0` + 40 ms.
 | W-RST-01 | Ten frames. `00 00 01`, `00 01 01`, MT(2, 3), `02 00 05 00`, VLAN 4,094, A, R, both coalescing commands with 8 and 100. Link 1,000,000. Reset. The same again | Reset values, address A. LINK_RATE 1,000,000, counters 0 and 1: 10. TBL_GEN 9, then 10. The second reset: no command to a queue, the same bank | No command before it: the same values |
 | W-RST-02 | A frame with classification 200,000. (a) `02 00 05 00` and then the reset, so that the frame holds the generation before. (b) Reset at once | (a) 9 RELEASE, TBL_CTL 1, 2, then no BEGIN before 200,000, then 1, 3, 2. (b) TBL_CTL 1, 3, 2 before it, RESET_DONE not before 200,000. Both: done within 100,000 of the end, `frame_end` `0x106` | No frame: done within 100,000 of `t0` |
 | W-RST-06 | Nine queues, data stuck in each, reset | 9 ABORT, 9 FORCE, 9 RELEASE, no STOP. Each FORCE and its RELEASE in one pass. Counters 9: 4, 15: 4 | One stuck chain, also with a change of the enable of queue 3 every 5 ms: one FORCE at its deadline |
+| W-RST-07 | Reset at `t0`. The link falls at 1 ms: (a) behind RESET_DONE, (b) before it, because a frame is stuck, (c) as (a), and comes back 100 µs later, (d) as (a), and a second reset follows, (e) as (a), but DRIVER_OK rises at the same time | HOST_STATUS 0, in (c) 1. No `config_notify` while DRIVER_OK is clear. (a) to (c) one at the rise of DRIVER_OK. (d) None. (e) None at the rise, one with the write of HOST_STATUS | Falls before the reset: HOST_STATUS 0, then one `config_notify` at this write, and none at the rise |
 | W-RST-08 | A, reset, the driver connects again. F1 to A, then F1 to D | The driver reads A in the configuration space, before and after. F1 to A in virtqueue 0, F1 to D dropped | Power-on: `02 4e 49 43 00 01`. [Linux](#linux-in-part-2) |
 | W-RST-09 | RESET_REQ `[COMMIT → CC_DONE]` of `02 00 05 00`, and of A | CC_DONE 1 before the ABORT of queue 8, status `00`, ERR_STICKY 0. No byte for the driver behind RESET_DONE. After A the address is A | Held in step 4 at the reset: no CC_DONE, status `ff`, old address |
 | W-RST-11 | W-RST-06 with every event raised again behind each clear, and a frame with classification 200,000 right before DEFAULTS | 9 FORCE. RESET_DONE not before the frame has ended, and before 40 ms | No event raised again and no frame |
@@ -399,6 +408,7 @@ so the new driver shows `02:4e:49:43:00:01` there, and all pings are answered as
 - ABORT or no ABORT, and FORCE or no FORCE, for an operation that ends at the deadline
 - the order of the queues, and which of several waiting commands a pass writes first
 - more than one `available_index` at one look at the ring
+- what `next_fetch` gives in ABORTING
 
 ### Defects of part 2
 
@@ -406,6 +416,7 @@ so the new driver shows `02:4e:49:43:00:01` there, and all pings are answered as
 | --- | --- | --- | --- |
 | F-09 | W-RAC-06, a command that waits | CHK-ACK, CCX-03: CC_DONE for an empty slot | Command over before the reset |
 | F-12 | W-LOP-10 | CHK-QUEUE, QRC-01: ABORT at the wrap | TIME_US 0 |
+| F-13 | W-QUE-07. CHK-QUEUE masked | CHK-TIME, QRC-03: no ABORT 100 µs after the deadline | W-QUE-06, nothing stuck |
 | F-14 | W-QUE-02 | CHK-QUEUE, QRC-01: ABORT after 10 ms | W-QUE-16, nothing in flight |
 | F-15 | W-RST-02 (b) | CHK-BANK, HRS-01: RESET_DONE while a frame holds the old settings | No frame |
 | F-16 | W-RAC-14 (a) | CHK-BANK, HRS-01: DEFAULTS with a queue that is not DISABLED | W-RAC-10 without a reset |
@@ -441,7 +452,6 @@ that CHK-CHAIN, QUE-08, sees a generation without an owner as well.
 
 | Not shown | Where |
 | --- | --- |
-| Recovery of RX and TX chains and a link change during a reset: W-QUE-03, 04, 07, 12, 13 and 21, W-RST-07, ABORT and FORCE in W-RAC-13, ABORT without a reset in W-RAC-19, F-13 | They follow with their own values |
 | Coalescing across STOP and ABORT, W-RAC-05 and W-RAC-16 | Part 3 |
 | CPU restart in any state of a queue | Stage 4 |
 | The order of memory accesses between two processors | [Review of the order functions](ring-order-review.md) |
