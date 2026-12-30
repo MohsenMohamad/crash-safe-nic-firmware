@@ -72,12 +72,43 @@ VIRTQUEUES = 9
 def smoke_problems(nic: NicProcess, pings: int) -> list[str]:
     """What the device has recorded otherwise than W-GST-07 expects it. The process must
     have ended, because it writes the totals of the queues at its end."""
+    problems = _traffic_problems(nic, list(range(pings)))
+    problems += [
+        f"queue {record['queue']}: {record['fetched']} fetched, {record['returned']} returned"
+        for record in nic.records("queue")
+        if record["fetched"] != record["returned"]
+    ]
+    return problems
+
+
+def reload_problems(nic: NicProcess, before: int, after: int) -> list[str]:
+    """The same for the driver reload of W-RST-08, with so many pings before and after it.
+    The reset may discard a chain, but none may be missing."""
+    problems = _traffic_problems(nic, [*range(before), *range(after)])
+    bases = [record["value"] for record in nic.records("control_queue_base")]
+    if bases != [0, 0]:
+        problems.append(f"bases of the control queue: {bases}")
+    if (ready := len(nic.records("driver_ready"))) != 2:
+        problems.append(f"the driver was ready {ready} times")
+    addresses = [record["data"] for record in nic.records("control") if record["class"] == 1]
+    if len(addresses) != 1:
+        problems.append(f"new addresses: {addresses}")
+    problems += [
+        f"queue {record['queue']}: {record['fetched']} fetched, {record['returned']} returned, "
+        f"{record['discarded']} discarded"
+        for record in nic.records("queue")
+        if record["fetched"] != record["returned"] + record["discarded"]
+    ]
+    return problems
+
+
+def _traffic_problems(nic: NicProcess, sequences: list[int]) -> list[str]:
     problems = []
     accepted = [record["value"] for record in nic.records("features")]
     if accepted[-1:] != [OFFERED_FEATURES]:
         problems.append(f"features: {accepted}")
     requests = nic.records("echo_request")
-    if [record["sequence"] for record in requests] != list(range(pings)):
+    if [record["sequence"] for record in requests] != sequences:
         problems.append(f"echo requests: {[record['sequence'] for record in requests]}")
     if not all(record["delivered"] for record in requests):
         problems.append("an echo request without an answer")
@@ -89,12 +120,7 @@ def smoke_problems(nic: NicProcess, pings: int) -> list[str]:
         for record in commands
         if record.get("status") != 0
     ]
-    queues = nic.records("queue")
-    if [record["queue"] for record in queues] != list(range(VIRTQUEUES)):
-        problems.append(f"totals of queues {[record['queue'] for record in queues]}")
-    problems += [
-        f"queue {record['queue']}: {record['fetched']} fetched, {record['returned']} returned"
-        for record in queues
-        if record["fetched"] != record["returned"]
-    ]
+    queues = [record["queue"] for record in nic.records("queue")]
+    if queues != list(range(VIRTQUEUES)):
+        problems.append(f"totals of queues {queues}")
     return problems

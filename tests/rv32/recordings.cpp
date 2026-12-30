@@ -17,6 +17,7 @@
 #include "host/checks/check.hpp"
 #include "host/checks/journal.hpp"
 #include "host/checks/judged.hpp"
+#include "host/checks/pass_view.hpp"
 #include "host/checks/spec.hpp"
 #include "host/checks/suite.hpp"
 #include "host/random/commands.hpp"
@@ -29,6 +30,7 @@
 #include "interface/registers.h"
 #include "interface/testbench.hpp"
 #include "tests/directed/rings.hpp"
+#include "tests/directed/traffic.hpp"
 
 namespace rv32 {
 namespace {
@@ -86,6 +88,10 @@ class Card final : private nic::Scheduler {
     }
 
     [[nodiscard]] nic::checks::JudgedMachine& host() { return machine_; }
+    [[nodiscard]] directed::GuestMemory& memory() { return memory_; }
+    [[nodiscard]] const nic::checks::Timeline& timeline() const {
+        return machine_.suite().timeline();
+    }
     [[nodiscard]] std::uint32_t queues() const { return spec::numbers(profile_).queues(); }
 
     void run_for(std::uint64_t time_ns) { machine_.run_until(machine_.now_ns() + time_ns); }
@@ -132,17 +138,17 @@ class Card final : private nic::Scheduler {
         run_for(100 * kUs);
     }
 
-    /// Whether one pass has written START to every queue.
-    [[nodiscard]] bool started_all_at_once() const {
-        const auto records = machine_.suite().journal().starts();
-        const auto& passes = records.back().passes;
+    /// Whether one pass, that has served this event, has written each of these commands to
+    /// every queue. It must have swept too if the event is TIMER.
+    [[nodiscard]] bool commanded_all_at_once(std::uint32_t event,
+                                             std::span<const std::uint32_t> commands) const {
+        const auto starts = machine_.suite().journal().starts();
+        const auto& passes = starts.back().passes;
         return std::ranges::any_of(passes, [&](const nic::checks::PassRecord& pass) {
-            const auto starts = std::ranges::count_if(pass.accesses, [&](const auto& access) {
-                const auto place = spec::queue_register(access.address, queues());
-                return access.write && access.value == spec::kStartQueue && place &&
-                       place->offset == REG_Q_CMD;
-            });
-            return std::cmp_equal(starts, queues());
+            return pass.event == event && (event != EVENT_TIMER || pass.swept) &&
+                   std::ranges::all_of(commands, [&](std::uint32_t command) {
+                       return std::cmp_equal(count(pass, command), queues());
+                   });
         });
     }
 
@@ -164,6 +170,14 @@ class Card final : private nic::Scheduler {
     }
 
   private:
+    /// How many queues got this command in the pass.
+    [[nodiscard]] std::ptrdiff_t count(const nic::checks::PassRecord& pass,
+                                       std::uint32_t command) const {
+        return std::ranges::count_if(pass.accesses, [&](const auto& access) {
+            const auto place = spec::queue_register(access.address, queues());
+            return access.write && access.value == command && place && place->offset == REG_Q_CMD;
+        });
+    }
     void before(const nic::Access& /*access*/, nic::Stimulus& /*stimulus*/) noexcept override {}
     void after(const nic::Access& access, nic::Stimulus& stimulus) noexcept override {
         if (access.write && access.address == spec::reg(REG_EV_PENDING)) {
@@ -366,9 +380,138 @@ std::string longest(const Setup& setup) {
         host.set_host_enable(queue, true);
     }
     card.run_for(kSweepNs);
-    if (setup.part >= 1 && !card.started_all_at_once()) {
+    if (setup.part >= 1 &&
+        !card.commanded_all_at_once(EVENT_QUEUE, std::array{spec::kStartQueue})) {
         return "no QUEUE pass has started every queue";
     }
+    return card.finish();
+}
+
+/// Every operation takes 1 us, or never ends.
+class Timing final : public nic::DmaTiming {
+  public:
+    void get_stuck(bool stuck) { stuck_ = stuck; }
+    [[nodiscard]] std::uint64_t latency_ns(std::uint32_t /*queue*/, std::uint64_t /*chain*/,
+                                           nic::DmaStep /*step*/) noexcept override {
+        return stuck_ ? STUCK : kUs;
+    }
+
+  private:
+    bool stuck_ = false;
+};
+
+/// The driver starts with fresh rings and four queue pairs. Then each queue gets a chain
+/// whose first operation never ends.
+void connect_and_get_stuck(Card& card, Timing& timing) {
+    nic::checks::JudgedMachine& host = card.host();
+    directed::GuestMemory& memory = card.memory();
+    const std::uint32_t control = card.queues() - 1;
+    constexpr std::uint16_t kPairs = 4;
+    timing.get_stuck(false);
+    for (std::uint32_t queue = 0; queue < card.queues(); ++queue) {
+        memory.set_available(queue, 0);
+        memory.set_used(queue, 0);
+        if (queue != control && queue % 2 == 0) {
+            memory.offer_receive(queue, 0);
+        }
+        host.set_host_enable(queue, false);
+        host.set_ring(queue, memory.ring(queue, 0));
+        host.set_host_enable(queue, true);
+    }
+    host.set_driver_ok(kAllFeatures);
+    card.run_for(kMs);
+    memory.offer_command(control, 0, directed::set_pairs(kPairs));
+    host.ring_doorbell(control);
+    card.run_for(kMs);
+    timing.get_stuck(true);
+    for (const directed::Flow flow :
+         {directed::Flow::f1, directed::Flow::f2, directed::Flow::f3, directed::Flow::f6}) {
+        host.receive(directed::packet(flow), host.now_ns(), 0);
+    }
+    for (std::uint32_t queue = 1; queue < control; queue += 2) {
+        memory.offer_transmit(queue, 0, directed::numbered_frame(60, 0));
+        host.ring_doorbell(queue);
+    }
+    memory.offer_command(control, 0, directed::add_vlan(5));
+    host.ring_doorbell(control);
+    card.run_for(20 * kUs);
+}
+
+/// Until both times are over other passes keep the CPU busy, so that one TIMER pass finds
+/// both. The first of them comes right before the earlier time.
+void serve_together(Card& card, std::uint64_t one_us, std::uint64_t other_us) {
+    constexpr std::uint64_t kAheadNs = 200;
+    const auto [first_us, last_us] = std::minmax(one_us, other_us);
+    // The next pass that rotates takes TIMER only if nothing else is pending.
+    card.choose_last(EVENT_TIMER);
+    card.host().run_until((first_us * kUs) - kAheadNs);
+    card.keep_pending(spec::bit(EVENT_FATAL));
+    card.raise(EVENT_FATAL);
+    card.host().run_until(last_us * kUs);
+    card.keep_pending(0);
+}
+
+/// The host resets the card while every queue is stuck, and a pass of this event finds every
+/// deadline over: nine FORCE, nine RELEASE and the whole reset step in one pass, the longest
+/// one of docs/spec/firmware.md, Deadlines in numbers. A TIMER pass sweeps too.
+bool reset_stuck_queues(Card& card, Timing& timing, std::uint32_t event) {
+    // The time from the request to the start of the deadlines depends on the firmware. Once
+    // it is known, the deadlines begin with a sweep, so they end with another one.
+    constexpr int kAttempts = 4;
+    constexpr std::uint64_t kAheadNs = 100;
+    constexpr std::array kCommands = {spec::kForceQueue, spec::kReleaseQueue};
+    nic::checks::JudgedMachine& host = card.host();
+    const auto sweep_us = [&]() -> std::uint64_t {
+        return card.timeline().cpu.next_sweep().value_or(0);
+    };
+    std::uint64_t reaction_us = 0;
+    for (int attempt = 0; attempt < kAttempts; ++attempt) {
+        connect_and_get_stuck(card, timing);
+        host.run_until((sweep_us() - reaction_us) * kUs);
+        const std::uint64_t request_us = host.now_ns() / kUs;
+        host.request_reset();
+        card.run_for(kMs);
+        const std::uint64_t deadline_us =
+            card.timeline().reconciler.earliest_deadline().value_or(0);
+        host.run_until((deadline_us * kUs) - kMs);
+        if (event == EVENT_TIMER) {
+            serve_together(card, deadline_us, sweep_us());
+        } else {
+            card.choose_last(event);
+            // The pass reads EV_PENDING right before the timer fires, and its time behind that.
+            host.run_until((deadline_us * kUs) - kAheadNs);
+            for (std::uint32_t queue = 0; event == EVENT_QUEUE && queue < card.queues(); ++queue) {
+                host.raise_queue(queue);
+            }
+            if (event == EVENT_HOST) {
+                host.raise_event(event);
+            }
+        }
+        card.run_for(kSweepNs);
+        if (card.commanded_all_at_once(event, kCommands)) {
+            return true;
+        }
+        reaction_us = deadline_us - spec::kDeadlineUs - request_us;
+    }
+    return false;
+}
+
+std::string stuck_queues(const Setup& setup) {
+    Timing timing;
+    PowerOn options;
+    options.timing = &timing;
+    Card card{setup, Profile::primary, options};
+    card.host().allow_slow_dma();
+    card.run_for(kMs);
+    for (const std::uint32_t event : {EVENT_QUEUE, EVENT_HOST, EVENT_TIMER}) {
+        if (!reset_stuck_queues(card, timing, event)) {
+            return std::format("no pass of event {} has forced and released every queue", event);
+        }
+    }
+    // Without a reset every queue recovers.
+    connect_and_get_stuck(card, timing);
+    timing.get_stuck(false);
+    card.run_for(100 * kMs);
     return card.finish();
 }
 
@@ -480,6 +623,9 @@ std::vector<Recording> recordings(std::uint32_t part) {
     add("commands-without-features",
         [](const Setup& setup) { return commands(setup, Profile::primary, kFewestFeatures); });
     add("longest-passes", longest);
+    if (part >= 2) {
+        add("stuck-queues", stuck_queues);
+    }
     add("waits", waits);
     add("restarts", restarts);
     add("watchdog", watchdog);

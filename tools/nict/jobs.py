@@ -213,7 +213,7 @@ def run_guest_smoke(selection: Sequence[str]) -> list[Result]:
         *built,
         *run_in_guests("guest-smoke", [card, *left_out, "tests/guest"]),
         *run_in_guests("guest-smoke-fixed-device", NOT_WITH_NIC_DEVICE),
-        *run_in_guests("guest-smoke-rows", [card, fixed, *directed.PROCESS.values()]),
+        *run_in_guests("guest-smoke-rows", [card, fixed, *directed.process_files()]),
     ]
 
 

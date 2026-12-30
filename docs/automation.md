@@ -328,6 +328,10 @@ The input is always the whole retained RAM. A `registers.jsonl` in the same dire
 joins the timeline, without the accesses, the passes and the reads of the configuration
 space. `--all` shows these too.
 
+Since part 2 of stage 3 an entry has a last field, `guest`, with the number of the chain or
+an address of the guest. A record without it is read as well, and its lines then say
+`a chain`.
+
 - The time is TIME_US in seconds. It wraps after 4,294.967295 s, and a line says so.
 - A trace record has the time at which its pass began, not the time of the action.
 - At the same microsecond the device comes first, then the firmware, each in its own order. A change therefore stands above the record of the pass that serves it.

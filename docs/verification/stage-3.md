@@ -351,7 +351,7 @@ address that MAC_ADDR_SET set last. RESET_DONE comes before `t0` + 40 ms.
 | W-RST-01 | Ten frames. `00 00 01`, `00 01 01`, MT(2, 3), `02 00 05 00`, VLAN 4,094, A, R, both coalescing commands with 8 and 100. Link 1,000,000. Reset. The same again | Reset values, address A. LINK_RATE 1,000,000, counters 0 and 1: 10. TBL_GEN 9, then 10. The second reset: no command to a queue, the same bank | No command before it: the same values |
 | W-RST-02 | A frame with classification 200,000. (a) `02 00 05 00` and then the reset, so that the frame holds the generation before. (b) Reset at once | (a) 9 RELEASE, TBL_CTL 1, 2, then no BEGIN before 200,000, then 1, 3, 2. (b) TBL_CTL 1, 3, 2 before it, RESET_DONE not before 200,000. Both: done within 100,000 of the end, `frame_end` `0x106` | No frame: done within 100,000 of `t0` |
 | W-RST-06 | Nine queues, data stuck in each, reset | 9 ABORT, 9 FORCE, 9 RELEASE, no STOP. Each FORCE and its RELEASE in one pass. Counters 9: 4, 15: 4 | One stuck chain, also with a change of the enable of queue 3 every 5 ms: one FORCE at its deadline |
-| W-RST-08 | A, reset, the driver connects again. F1 to A, then F1 to D | The driver reads A in the configuration space, before and after. F1 to A in virtqueue 0, F1 to D dropped | Power-on: `02 4e 49 43 00 01`. |
+| W-RST-08 | A, reset, the driver connects again. F1 to A, then F1 to D | The driver reads A in the configuration space, before and after. F1 to A in virtqueue 0, F1 to D dropped | Power-on: `02 4e 49 43 00 01`. [Linux](#linux-in-part-2) |
 | W-RST-09 | RESET_REQ `[COMMIT → CC_DONE]` of `02 00 05 00`, and of A | CC_DONE 1 before the ABORT of queue 8, status `00`, ERR_STICKY 0. No byte for the driver behind RESET_DONE. After A the address is A | Held in step 4 at the reset: no CC_DONE, status `ff`, old address |
 | W-RST-11 | W-RST-06 with every event raised again behind each clear, and a frame with classification 200,000 right before DEFAULTS | 9 FORCE. RESET_DONE not before the frame has ended, and before 40 ms | No event raised again and no frame |
 
@@ -374,6 +374,20 @@ address that MAC_ADDR_SET set last. RESET_DONE comes before `t0` + 40 ms.
 
 In W-RAC-10 the count of ABORT and RELEASE starts at the reset. In W-RAC-02 the second pass that
 a refused command causes is no fault: it writes the trace record and serves an early sweep.
+
+### Linux in part 2
+
+W-RST-08 in the guest of W-GST-07. The guest sets the address `02:11:22:33:44:55`, sends 10
+pings, unbinds and binds the driver, and sends 100 pings.
+
+| Seen at | Expected |
+| --- | --- |
+| Guest | The new driver shows the same address without a command. 10 of 10 and 100 of 100 answers to `ping -i 0.02 -s 1400`. A kernel without a warning |
+| Record | One reset between the two groups, a second `driver_ok` with the same features, 110 echo requests in order, each `control` with status 0, and at the end `returned` equal to `fetched` for each virtqueue |
+
+The neighbor runs the same steps with `fixed_device`, so that a failure of the guest or of the
+test is not taken for one of the card. This device [keeps no address](../plan.md#fixed-answer-device),
+so the new driver shows `02:4e:49:43:00:01` there, and all pings are answered as well.
 
 ### What stays free in part 2
 
