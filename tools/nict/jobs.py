@@ -8,6 +8,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from nict import (
@@ -17,6 +18,7 @@ from nict import (
     lint,
     random_host,
     rv32,
+    sanitize,
     structure,
     tables,
     tidy,
@@ -148,19 +150,48 @@ def build_and_test(preset: str, selection: Sequence[str]) -> list[Result]:
     if results[-1].state is not State.PASS:
         return results
     tests = run_ctest(preset, selection)
-    if selection:
-        return results + tests
-    # The rows of a closed stage and of a qualified part stay in every build of the change tier.
+    return results + tests + ([] if selection else missing_rows(tests))
+
+
+def missing_rows(tests: Sequence[Result]) -> list[Result]:
+    """The rows of a closed stage and of a qualified part stay in every build of the change tier."""
     needed = directed.rows(trace.LAST_CLOSED_STAGE, core_only=False) + directed.qualified_rows()
-    return results + tests + directed.missing_tests(needed, [test.test for test in tests])
+    return directed.missing_tests(needed, [test.test for test in tests])
 
 
 def run_sanitize(selection: Sequence[str]) -> list[Result]:
     """The tests, and behind them the change set of the random host."""
-    results = build_and_test("sanitize", selection)
-    if selection or any(result.state is not State.PASS for result in results):
+    results = build_and_test(sanitize.PRESET, selection)
+    return results if selection else results + change_set(results)
+
+
+def run_sanitize_part(name: str, selection: Sequence[str]) -> list[Result]:
+    """One share of `sanitize`: some directories of the build, with all their tests."""
+    build = Path("build") / sanitize.PRESET
+    results = run_steps({f"{name}: configure": ["cmake", "--preset", sanitize.PRESET]})
+    if results[-1].state is not State.PASS:
         return results
-    return results + random_host.run_set("change", Path("build/sanitize"))
+    own = sanitize.directories(name, build)
+    targets = [f"{directory}/all" for directory in own]
+    command = ["cmake", "--build", "--preset", sanitize.PRESET, "--target", *targets]
+    results += run_steps({f"{name}: build {', '.join(own)}": command})
+    if results[-1].state is not State.PASS:
+        return results
+    names = build / f"{name}.txt"
+    names.write_text("".join(f"{test}\n" for test in sanitize.tests(name, build)), encoding="utf-8")
+    results += run_ctest(sanitize.PRESET, ["--tests-from-file", str(names.absolute()), *selection])
+    if selection:
+        return results
+    if name == sanitize.ROWS:
+        return results + missing_rows(results)
+    return results + change_set(results)
+
+
+def change_set(results: Sequence[Result]) -> list[Result]:
+    """Says nothing new behind a failure."""
+    if any(result.state is not State.PASS for result in results):
+        return []
+    return random_host.run_set("change", Path("build") / sanitize.PRESET)
 
 
 def run_process_rows(files: Sequence[str]) -> list[Result]:
@@ -225,6 +256,10 @@ def tidy_job(name: str) -> Job:
     )
 
 
+def sanitize_job(run: Callable[[Sequence[str]], list[Result]]) -> Job:
+    return Job(run=run, tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"))
+
+
 def bounded_job(name: str) -> Job:
     return Job(run=lambda selection: bounded.run_bounded(name, selection), tools=("cbmc",))
 
@@ -272,10 +307,8 @@ JOBS = {
     ),
     "tidy": tidy_job("tidy"),
     "cbmc": bounded_job("cbmc"),
-    "sanitize": Job(
-        run=run_sanitize,
-        tools=("cmake", "ctest", "ninja", "gcc-15", "g++-15"),
-    ),
+    "sanitize": sanitize_job(run_sanitize),
+    **{part: sanitize_job(partial(run_sanitize_part, part)) for part in sanitize.PARTS},
     "trace": Job(run=trace.run_trace, tools=()),
     # Joins ci/jobs.txt with the firmware. Before that it checks nothing.
     "static": Job(

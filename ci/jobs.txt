@@ -15,7 +15,8 @@ tidy-5
 tidy-6
 cbmc-1
 cbmc-2
-sanitize
+sanitize-1
+sanitize-2
 static
 rv32
 trace

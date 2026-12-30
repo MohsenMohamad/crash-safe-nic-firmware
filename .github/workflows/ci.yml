@@ -87,7 +87,8 @@ jobs:
   tidy-6: *job
   cbmc-1: *job
   cbmc-2: *job
-  sanitize: *job
+  sanitize-1: *job
+  sanitize-2: *job
   static: *job
   rv32: *job
   trace: *job
@@ -107,7 +108,7 @@ jobs:
   # The only check that a merge needs (AUT-40).
   gate:
     if: always()
-    needs: [image, lint, selftest, capability, gcc, clang, tidy-1, tidy-2, tidy-3, tidy-4, tidy-5, tidy-6, cbmc-1, cbmc-2, sanitize, static, rv32, trace, guest-smoke]
+    needs: [image, lint, selftest, capability, gcc, clang, tidy-1, tidy-2, tidy-3, tidy-4, tidy-5, tidy-6, cbmc-1, cbmc-2, sanitize-1, sanitize-2, static, rv32, trace, guest-smoke]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
