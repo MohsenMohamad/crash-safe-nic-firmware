@@ -186,7 +186,7 @@ Of the jobs of T2, `random` and `fuzz` exist so far. They are a part of the dail
 | `cbmc-<n>` | L6: bounded checks on the firmware of closed stages and on samples, each job its share |
 | `static` | L0, cppcheck, `-fanalyzer` |
 | `rv32` | Build, [size and stack limits](plan.md#limits-of-the-rv32-image). From the [follow-up of stage 2](plan.md#stage-2-follow-up-time-and-tools) on, it runs the image, compares it with the native build and checks the [computing time](#computing-time) |
-| `guest-smoke` | Linux boots with `nic_device`, pings and sets a new MAC address, and the rows of `tests/process`. The driver reload and a second guest run with `fixed_device` until the card can stop a queue and serve a second connection |
+| `guest-smoke` | Linux boots with `nic_device`, pings, sets a new MAC address and reloads its driver, and the rows of `tests/process`. A second guest runs with `fixed_device` until the card can serve a second connection |
 | `trace` | Every rule has one row in `trace.csv`. In a closed stage its tests exist. `check_ids` contains the detector of every listed defect |
 | `gate` | Result of all jobs above |
 

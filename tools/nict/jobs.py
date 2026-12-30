@@ -48,13 +48,10 @@ SLOW_SECONDS = 8 * 60
 # A guest has two emulated CPUs, and a hosted runner has four.
 GUEST_WORKERS = ("-n", "3")
 
-# These need a queue that stops (part 2 of stage 3) and a second connection (stage 5).
-# Until nic_device has them, the tests run with fixed_device.
+# This needs a second connection (stage 5). Until nic_device has it, the test runs with
+# fixed_device.
 GUEST_GATE = "tests/guest/test_stage0_gate.py"
-NOT_WITH_NIC_DEVICE = (
-    f"{GUEST_GATE}::test_traffic_after_a_driver_reload",
-    f"{GUEST_GATE}::test_a_new_guest_after_qemu_was_killed",
-)
+NOT_WITH_NIC_DEVICE = (f"{GUEST_GATE}::test_a_new_guest_after_qemu_was_killed",)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

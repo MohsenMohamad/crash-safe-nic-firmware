@@ -54,8 +54,8 @@ Wrong numbers in texts and slips that an author corrected right away are left ou
 
 No mistake in the behavior of the firmware has been found so far. That says less than it
 sounds. The firmware is still small, about 1,300 lines, and it was written from a very
-detailed specification. It starts its packet queues now, but it cannot stop them yet. A crash
-under live traffic does not exist yet either.
+detailed specification. It starts and stops its packet queues now. A crash under
+live traffic does not exist yet.
 
 Two mistakes kept it from building before it was first committed. A structure had unused
 bytes in it, which a compiler flag forbids. And a 64-bit shift needed a library function that
