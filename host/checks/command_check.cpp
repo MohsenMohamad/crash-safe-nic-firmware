@@ -1,7 +1,9 @@
 #include "host/checks/command_check.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <format>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -90,6 +92,16 @@ void BankCheck::check_reset(const Observation& entry, const Timeline& before) {
     if (entry.address == spec::reg(REG_TBL_CTL)) {
         constexpr std::uint32_t kDefaults = 3;
         defaults_ = entry.value == kDefaults;
+        const auto running = [&](std::uint32_t queue) {
+            return device.value(spec::queue_reg(queue, REG_Q_STATE), entry.time_ns)
+                       .value_or(spec::kDisabled) != spec::kDisabled;
+        };
+        const auto queues = std::views::iota(0U, device.numbers().queues());
+        if (defaults_ && before.part >= 2 && device.reset_requested() &&
+            std::ranges::any_of(queues, running)) {
+            fail(entry, "HRS-01", "DEFAULTS", "behind the RELEASE of the last queue",
+                 std::format("with queue {} in use", *std::ranges::find_if(queues, running)));
+        }
     }
     if (!device.completes_reset(entry)) {
         return;

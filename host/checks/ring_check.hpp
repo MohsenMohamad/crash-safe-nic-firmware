@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include "host/checks/check.hpp"
 #include "host/checks/pass_view.hpp"
@@ -25,6 +26,9 @@ class RingCheck final : public Check {
   private:
     void check_settled(const Observation& entry, const Timeline& before);
     void check_level(const Observation& entry, const Timeline& before);
+    void check_state(const Observation& entry, const Timeline& before, std::uint32_t queue);
+    void check_halted(const Observation& entry, const Timeline& before, std::uint32_t queue);
+    bool check_aborted(const Observation& entry, const RingView::Queue& queue);
     void check_error(const Observation& entry, std::uint32_t queue, reference::Cause expected,
                      std::uint32_t told);
     void check_available(const Observation& entry, const Timeline& before);
@@ -49,6 +53,9 @@ class ChainCheck final : public Check {
                                 std::uint32_t queue);
     void check_fetch(const Observation& entry, const Timeline& before);
     void check_begin(const Observation& entry, const Timeline& before);
+    void check_discard(const Observation& entry, const Timeline& before);
+    void check_dropped(const Observation& entry, const Timeline& before,
+                       const RingView::Queue& queue);
 };
 
 /// CHK-DMA: every byte that the device writes to guest memory belongs to an operation that
@@ -63,6 +70,8 @@ class DmaCheck final : public Check {
 
   private:
     void check_settled(const Observation& entry, const Timeline& before);
+    void check_queue(const Observation& entry, const Timeline& before,
+                     const RingView::Queue& queue);
     void check_operation(const Observation& entry, const Timeline& before,
                          const RingView::Chain& chain, DmaStep step);
     void check_write(const Observation& entry, const Timeline& before);
@@ -73,8 +82,9 @@ class DmaCheck final : public Check {
                          const Timeline& before);
 };
 
-/// CHK-NOTIFY, as far as every chain is reported at once: after each used index the queue
-/// notifies if bit 0 of `avail.flags` is clear (COA-01, RNG-03).
+/// CHK-NOTIFY, as far as every chain is reported at once: after each used index in RUN and
+/// ERROR the queue notifies if bit 0 of `avail.flags` is clear (COA-01, RNG-03). A queue that
+/// leaves reports all its chains together when it is HALTED (COA-05).
 class NotifyCheck final : public Check {
   public:
     NotifyCheck() : Check{CheckId::notify} {}
@@ -84,6 +94,10 @@ class NotifyCheck final : public Check {
 
   private:
     void check_settled(const Observation& entry, const Timeline& before);
+    void check_status(const Observation& entry, const Timeline& before);
+
+    /// When the shown link state changed with DRIVER_OK set, until the host has heard of it.
+    std::optional<std::uint64_t> status_ns_;
 };
 
 }  // namespace nic::checks

@@ -1,6 +1,7 @@
 #include "host/checks/device_view.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -322,22 +323,66 @@ void DeviceView::write_queue(const Observation& entry) {
         return;
     }
     const std::uint32_t base = REG_QUEUE_BASE + (written->queue * REG_QUEUE_STRIDE);
-    if (queue_started_by(entry)) {
-        set(base + REG_Q_STATE, spec::kRun);
-        set(base + REG_Q_ERR, 0);
-    } else if (written->offset == REG_Q_RATE || written->offset == REG_Q_BURST) {
+    if (written->offset == REG_Q_RATE || written->offset == REG_Q_BURST) {
         set(base + written->offset, entry.value);
+    }
+    const auto taken = accepted(entry);
+    if (!taken) {
+        return;
+    }
+    if (empties_slot(entry)) {
+        set(REG_CC_STATE, 0);
+    }
+    if (taken->runs()) {
+        set(base + REG_Q_ERR, 0);
+    }
+    /// By command, from START on.
+    constexpr std::array<std::uint32_t, 6> kNext = {spec::kRun, spec::kStopping, spec::kAborting,
+                                                    spec::kRun, spec::kDisabled, spec::kHalted};
+    set(base + REG_Q_STATE, kNext.at(taken->command - 1));
+}
+
+void DeviceView::halt(std::uint32_t queue) {
+    set(REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_STATE, spec::kHalted);
+}
+
+bool DeviceView::legal(const QueueCommand& given) const {
+    const std::uint32_t state = queue_state(given.queue);
+    const bool may_run = host_enabled(given.queue) && driver_ok();
+    if (given.command != spec::kStartQueue && part_ < 2) {
+        return false;
+    }
+    switch (given.command) {
+        case spec::kStartQueue:
+            return state == spec::kDisabled && may_run;
+        case spec::kStopQueue:
+            return state == spec::kRun || state == spec::kError;
+        case spec::kAbortQueue:
+            return state == spec::kRun || state == spec::kStopping || state == spec::kError;
+        case spec::kResumeQueue:
+            return state == spec::kHalted && may_run;
+        case spec::kReleaseQueue:
+            return state == spec::kHalted;
+        case spec::kForceQueue:
+            return state == spec::kAborting;
+        default:
+            return false;
     }
 }
 
-std::optional<std::uint32_t> DeviceView::queue_started_by(const Observation& entry) const {
+std::optional<DeviceView::QueueCommand> DeviceView::accepted(const Observation& entry) const {
     const auto written = spec::queue_register(entry.address, numbers_.queues());
-    if (part_ == 0 || entry.kind != Observed::write || !written || written->offset != REG_Q_CMD ||
-        entry.value != spec::kStartQueue || queue_state(written->queue) != spec::kDisabled ||
-        !host_enabled(written->queue) || !driver_ok()) {
+    if (part_ == 0 || entry.kind != Observed::write || !written || written->offset != REG_Q_CMD) {
         return std::nullopt;
     }
-    return written->queue;
+    const QueueCommand given{.queue = written->queue, .command = entry.value};
+    return legal(given) ? std::optional{given} : std::nullopt;
+}
+
+bool DeviceView::empties_slot(const Observation& entry) const {
+    const auto taken = accepted(entry);
+    return taken && taken->command == spec::kAbortQueue && taken->queue == numbers_.queues() - 1 &&
+           slot_is_full();
 }
 
 bool DeviceView::completes_reset(const Observation& entry) const {
@@ -388,7 +433,7 @@ std::uint32_t DeviceView::misuse_of(const Observation& entry) const {
     }
     if (const auto written = spec::queue_register(entry.address, numbers_.queues());
         part_ >= 1 && written && written->offset == REG_Q_CMD) {
-        return queue_started_by(entry) ? 0 : kCommandMisuse;
+        return accepted(entry) ? 0 : kCommandMisuse;
     }
     bool refused = in_settings(entry.address) && settings_.listed(entry.address - SETTINGS_BASE) &&
                    !settings_.open();
@@ -409,7 +454,7 @@ std::uint32_t DeviceView::events_caused_by(const Observation& entry) const {
     if (stage_ < 2 || entry.kind != Observed::write) {
         return 0;
     }
-    if (completes_command(entry)) {
+    if (completes_command(entry) || empties_slot(entry)) {
         return spec::bit(EVENT_CTRL);
     }
     if (completes_reset(entry)) {

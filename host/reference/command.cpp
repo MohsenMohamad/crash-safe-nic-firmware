@@ -414,6 +414,13 @@ void Model::complete() {
     }
 }
 
+void Model::drop(bool committed) {
+    if (committed) {
+        complete();
+    }
+    pending_.reset();
+}
+
 void Model::reset() {
     settings_ = reset_settings(limits_, settings_.mac);
     pending_.reset();

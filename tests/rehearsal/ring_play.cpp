@@ -10,6 +10,7 @@
 #include "host/checks/limits.hpp"
 #include "host/checks/spec.hpp"
 #include "interface/observation.hpp"
+#include "interface/registers.h"
 #include "interface/testbench.hpp"
 #include "machine.hpp"
 #include "play.hpp"
@@ -81,19 +82,8 @@ RingPlay::RingPlay(const Setup& setup)
         },
         this);
     run_for(1'000'000);
-    for (std::uint32_t queue = 0; queue <= control_; ++queue) {
-        memory_.set_available(queue, setup.base);
-        memory_.set_used(queue, setup.base);
-        taken_[queue] = setup.base;
-        for (std::uint16_t head = 0;
-             queue < control_ && queue % 2 == 0 && head < memory_.ring_size(); ++head) {
-            memory_.offer_receive(queue, head);
-        }
-    }
     card_->set_memory(memory_.regions());
-    for (std::uint32_t queue = 0; queue <= control_; ++queue) {
-        card_->set_ring(queue, memory_.ring(queue, setup.base));
-    }
+    set_up_rings(setup.base);
     for (std::uint32_t queue = 0; queue <= control_; ++queue) {
         if ((setup.enabled & (1U << queue)) != 0) {
             card_->set_host_enable(queue, true);
@@ -101,6 +91,35 @@ RingPlay::RingPlay(const Setup& setup)
     }
     card_->set_driver_ok(kAllFeatures);
     run_for(100'000);
+}
+
+void RingPlay::set_up_rings(std::uint16_t base) {
+    for (std::uint32_t queue = 0; queue <= control_; ++queue) {
+        memory_.set_available(queue, base);
+        memory_.set_used(queue, base);
+        taken_[queue] = base;
+        for (std::uint16_t head = 0;
+             queue < control_ && queue % 2 == 0 && head < memory_.ring_size(); ++head) {
+            memory_.offer_receive(queue, head);
+        }
+        card_->set_ring(queue, memory_.ring(queue, base));
+    }
+}
+
+void RingPlay::restart_device() {
+    constexpr int kSteps = 600;
+    card_->request_reset();
+    for (std::uint32_t queue = 0; queue <= control_; ++queue) {
+        card_->set_host_enable(queue, false);
+    }
+    for (int step = 0; step < kSteps && card_->peek(REG_HOST_STATE) != 0; ++step) {
+        run_for(100'000);
+    }
+    set_up_rings(0);
+    for (std::uint32_t queue = 0; queue <= control_; ++queue) {
+        card_->set_host_enable(queue, true);
+    }
+    card_->set_driver_ok(kAllFeatures);
 }
 
 void RingPlay::settle() {

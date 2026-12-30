@@ -10,6 +10,7 @@
 #include "host/checks/command_view.hpp"
 #include "host/checks/device_view.hpp"
 #include "host/checks/host_view.hpp"
+#include "host/checks/reconciler_view.hpp"
 #include "host/checks/ring_view.hpp"
 #include "host/checks/sweep.hpp"
 #include "interface/observation.hpp"
@@ -61,6 +62,8 @@ class PassView {
     [[nodiscard]] std::uint32_t certain() const { return certain_; }
     [[nodiscard]] std::uint32_t possible() const { return possible_; }
 
+    /// Whether a read or a write belongs to the handler of the open pass.
+    [[nodiscard]] bool in_handler() const { return phase_ == Phase::pass && served_; }
     /// Whether the open pass is a TIMER pass that must sweep.
     [[nodiscard]] bool sweeps() const;
     [[nodiscard]] SweepResult sweep(const DeviceView& device) const;
@@ -96,6 +99,9 @@ class PassView {
     LastService last_;
     /// A command waits for TBL_OLDEST, so the table is expected not to be idle.
     bool command_waits_ = false;
+    bool command_dropped_ = false;
+    /// The open pass has written RESET_DONE.
+    bool reset_done_ = false;
     /// The open pass has emptied the command slot.
     bool completed_ = false;
 
@@ -114,6 +120,7 @@ struct Timeline {
     CommandView command;
     HostView host;
     RingView rings;
+    ReconcilerView reconciler;
 
     Timeline(Profile profile, const PowerOn& options, std::uint32_t for_stage,
              std::uint32_t for_part)
@@ -141,12 +148,31 @@ struct Timeline {
     void apply(const Observation& entry) {
         const PassView& before = cpu;
         rings.apply(entry, device, host);
+        reconciler.apply(entry, device, before);
         if (stage >= 2) {
+            const bool committed = command.commits() != 0;
             command.apply(entry, device, before);
-            host.apply(entry, device);
+            host.apply(entry, device, committed);
         }
         cpu.apply(entry, device, command);
         device.apply(entry);
+        halt_at_command(entry);
+    }
+
+    /// A queue whose last chain goes at the moment of STOP or ABORT is HALTED at once. Its
+    /// `level` is not needed, because the write has changed the state.
+    void halt_at_command(const Observation& entry) {
+        if (part < 2) {
+            return;
+        }
+        for (const std::uint32_t queue : spec::SetBits{rings.busy()}) {
+            const RingView::Queue& at = rings.queues()[queue];
+            const std::uint32_t state = device.queue_state(queue);
+            if (at.halted_ns == entry.time_ns && at.left_ns == entry.time_ns &&
+                (state == spec::kStopping || state == spec::kAborting)) {
+                device.halt(queue);
+            }
+        }
     }
 };
 

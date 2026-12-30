@@ -40,7 +40,8 @@ class HostView {
     void hold_old_generation(bool on) { holds_next_ = on; }
     void show_bank(std::uint32_t generation, BankWords words);
 
-    void apply(const Observation& entry, const DeviceView& device);
+    /// `committed`: the command in the slot has changed the settings already.
+    void apply(const Observation& entry, const DeviceView& device, bool committed);
 
     /// The command in the slot.
     [[nodiscard]] const std::optional<Command>& command() const { return command_; }

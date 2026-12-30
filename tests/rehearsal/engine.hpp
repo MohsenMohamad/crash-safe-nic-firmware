@@ -78,7 +78,12 @@ class Engine {
     void finish_dma(std::uint64_t chain, nic::DmaStep step);
 
     // What the rest of the card tells
-    void start(std::uint32_t queue);
+    /// START, or RESUME with the indices that the queue has kept.
+    void run(std::uint32_t queue, bool resumes);
+    void stop(std::uint32_t queue);
+    void abort(std::uint32_t queue);
+    void release(std::uint32_t queue);
+    void force(std::uint32_t queue);
     void set_rate(std::uint32_t queue, std::uint32_t kbit);
     void set_burst(std::uint32_t queue, std::uint32_t bytes);
     void clear_throttled(std::uint32_t queue);
@@ -105,6 +110,7 @@ class Engine {
         std::uint32_t queue = 0;
         std::uint64_t chain = 0;
         nic::DmaStep step = nic::DmaStep::data;
+        bool fenced = false;
     };
     [[nodiscard]] Due next_due() const;
     void apply(const Due& due);
@@ -118,6 +124,7 @@ class Engine {
     };
     struct Chain {
         std::uint64_t number = 0;
+        std::uint16_t index = 0;  ///< In the available ring.
         nic::reference::Chain content;
         std::shared_ptr<const std::vector<nic::GuestRegion>> memory;
         std::array<std::optional<Operation>, 4> operations;
@@ -142,6 +149,8 @@ class Engine {
         nic::RingSetup ring;
         std::uint16_t next = 0;
         std::uint16_t used = 0;
+        /// A chain was used while the queue was leaving.
+        bool unreported = false;
         std::deque<Chain> chains;
         std::uint32_t rate = 0;
         std::uint32_t burst = nic::checks::spec::kStartBurst;
@@ -163,6 +172,16 @@ class Engine {
     void fail(std::uint32_t queue, nic::reference::Cause cause);
     Chain& fetch(std::uint32_t queue, nic::reference::Chain content);
     [[nodiscard]] Due next_operation(std::uint32_t queue) const;
+    void end_fenced(const Due& due);
+    void end_aborted(std::uint32_t queue, const Chain& chain, nic::DmaStep step);
+    void leave(std::uint32_t queue, std::uint32_t state);
+    void halt(std::uint32_t queue, bool at_command);
+    void discard(std::uint32_t queue, std::uint64_t number);
+    /// Discards what has nothing under way.
+    void discard_idle(std::uint32_t queue);
+    [[nodiscard]] bool on_the_wire(const Chain& chain) const {
+        return sending_ && sending_->chain == chain.number;
+    }
     void begin(std::uint32_t queue, Chain& chain, nic::DmaStep step);
     void end_operation(std::uint32_t queue, Chain& chain, nic::DmaStep step);
     void write(std::uint32_t queue, const Chain& chain, std::uint64_t to,
@@ -190,7 +209,16 @@ class Engine {
         std::uint32_t queue = 0;
         std::uint64_t chain = 0;
         std::uint64_t end_ns = 0;
+        Bytes bytes;
     };
+    /// An operation that FORCE has fenced. It ends all the same.
+    struct Fenced {
+        std::uint32_t queue = 0;
+        Chain chain;
+        nic::DmaStep step = nic::DmaStep::data;
+        std::uint64_t end_ns = 0;
+    };
+    std::vector<Fenced> fenced_;
     std::optional<Sending> sending_;
     std::optional<std::uint32_t> last_served_;
     nic::reference::Counters counters_;

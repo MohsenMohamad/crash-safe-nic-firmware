@@ -35,6 +35,7 @@ class RingView {
         std::optional<std::uint64_t> end_ns;
         /// Bytes that `guest_write` entries have shown.
         std::uint64_t written = 0;
+        bool without_effect = false;  ///< Its end had NO_EFFECT.
     };
 
     /// What a received frame finds that has selected a queue.
@@ -61,6 +62,7 @@ class RingView {
         std::uint32_t queue = 0;
         reference::Chain content;
         std::shared_ptr<const reference::Memory> memory;  ///< That of its fetch (VHU-10).
+        std::uint16_t index = 0;                          ///< Its place in the available ring.
         std::uint16_t used = 0;                           ///< The index of its used element.
         std::array<std::optional<Operation>, 4> operations;
         std::vector<Piece> pieces;
@@ -71,9 +73,10 @@ class RingView {
         std::optional<reference::End> end;
         /// Steps 5 and 6 are over, so the return may begin.
         bool worked = false;
-        bool ready = false;  ///< The frame waits for the wire or is on it.
-        bool left = false;
-        bool returned = false;  ///< The used element is visible.
+        bool ready = false;                    ///< The frame waits for the wire or is on it.
+        std::optional<std::uint64_t> left_ns;  ///< When its frame has left the wire.
+        bool returned = false;                 ///< The used element is visible.
+        bool forced = false;                   ///< Discarded by FORCE, which fences its DMA.
 
         [[nodiscard]] const std::optional<Operation>& operation(DmaStep step) const {
             return operations.at(static_cast<std::size_t>(step));
@@ -95,30 +98,46 @@ class RingView {
     struct Report {
         std::uint64_t time_ns = 0;
         std::uint32_t used = 0;
+        /// Moments at which a notification is due, if avail.flags allows it.
+        std::uint32_t due = 0;
         std::uint32_t flag_reads = 0;
         std::uint32_t allowed = 0;  ///< Reads that found bit 0 clear.
         std::uint32_t notified = 0;
     };
 
+    /// How a queue leaves RUN and ERROR, until its last chain has gone.
+    enum class Leaving : std::uint8_t { none, finish, abort, force };
+
     struct Queue {
         reference::Direction direction = reference::Direction::receive;
         std::optional<RingSetup> setup;
-        reference::Rings rings;  ///< Since START.
+        /// The base of `setup` counts: the queue has not entered RUN since.
+        bool new_base = false;
+        reference::Rings rings;  ///< Since START or RESUME.
         std::uint16_t next = 0;
         std::uint16_t used = 0;
+        bool throttled = false;
+        Leaving leaving = Leaving::none;
         /// The available index as the device read it last, since START.
         std::optional<std::uint16_t> seen;
         /// The available index at START or at the last doorbell in RUN: the chains that the
         /// device must know.
         std::optional<std::uint16_t> announced;
-        std::deque<Chain> chains;   ///< In flight, in the order of their fetch.
+        std::deque<Chain> chains;  ///< In flight, in the order of their fetch.
+        /// Chains that ABORT or FORCE has discarded, as long as one of their operations or
+        /// their frame is still under way.
+        std::vector<Chain> discarded;
         std::vector<Frame> frames;  ///< They have selected this queue and have no chain yet.
         reference::Bucket bucket;
-        bool throttled = false;
         /// Chains whose used index is visible, and whose `dma_end` follows at the same time.
         std::vector<std::uint64_t> ending;
         std::uint64_t last_used_ns = 0;  ///< When a used index became visible last.
         Report report;
+        std::uint64_t left_ns = 0;  ///< When STOP, ABORT or FORCE came.
+        /// When the last chain had gone, so that the queue is HALTED.
+        std::optional<std::uint64_t> halted_ns;
+        /// Chains that were used while the queue was leaving, and are not reported yet.
+        std::uint32_t unreported = 0;
         /// The error that a frame has found, and when.
         std::optional<std::pair<std::uint64_t, reference::Cause>> found_error;
         /// When the device has told ERROR, and with which value of Q_ERR.
@@ -143,7 +162,10 @@ class RingView {
 
     // What the record does not hold. Each is told before the call takes effect.
     void set_memory(std::span<const GuestRegion> regions);
-    void set_ring(std::uint32_t queue, const RingSetup& ring) { queues_.at(queue).setup = ring; }
+    void set_ring(std::uint32_t queue, const RingSetup& ring) {
+        queues_.at(queue).setup = ring;
+        queues_.at(queue).new_base = true;
+    }
     void ring_doorbell(std::uint32_t queue, const DeviceView& device);
     /// The latency that the operation got when it started.
     void latency(std::uint64_t chain, DmaStep step, std::uint64_t latency_ns);
@@ -160,10 +182,12 @@ class RingView {
     [[nodiscard]] std::uint64_t now_ns() const { return now_ns_; }
     [[nodiscard]] const std::vector<Queue>& queues() const { return queues_; }
     /// The queues in which something can become due, as bits: those with a chain or a frame,
-    /// with a chain that the device must know, with an error, or with a report of this
-    /// moment. In the others there is nothing to judge while time passes.
+    /// with a chain that the device must know, with an error, those that leave RUN, or with a
+    /// report of this moment. In the others there is nothing to judge while time passes.
     [[nodiscard]] std::uint32_t busy() const { return busy_; }
     [[nodiscard]] const Chain* chain(std::uint32_t queue, std::uint64_t number) const;
+    /// The same for a chain that was discarded.
+    [[nodiscard]] const Chain* discarded(std::uint32_t queue, std::uint64_t number) const;
     [[nodiscard]] std::uint64_t next_chain() const { return next_chain_; }
     [[nodiscard]] const std::shared_ptr<const reference::Memory>& memory() const { return memory_; }
     [[nodiscard]] const reference::Counters& counters() const { return counters_; }
@@ -183,6 +207,8 @@ class RingView {
 
     /// When this operation of a chain is visible (DEV-10), if its latencies are told.
     [[nodiscard]] std::optional<std::uint64_t> visible_ns(const Chain& chain, DmaStep step) const;
+    /// When ABORT or FORCE discards this chain, as far as it is known (QUE-09).
+    [[nodiscard]] std::optional<std::uint64_t> discard_ns(const Chain& chain) const;
     /// The bytes of the command that the control queue is reading.
     [[nodiscard]] std::optional<Bytes> arriving_command() const;
     /// The frame that is on the wire at this time. The wire chooses when everything of one
@@ -214,11 +240,17 @@ class RingView {
     };
     [[nodiscard]] QueueValues queue_values(std::uint32_t queue, std::uint64_t time_ns,
                                            const DeviceView& device) const;
+    /// When the oldest unfinished operation of a queue started.
+    [[nodiscard]] std::optional<std::uint64_t> oldest_begin_ns(std::uint32_t queue) const;
     /// Rises with every entry that can change one of them.
     [[nodiscard]] std::uint64_t changes() const { return changes_; }
 
   private:
-    void start(std::uint32_t queue);
+    void run(std::uint32_t queue, bool resumes);
+    void leave(std::uint32_t queue, Leaving how, const DeviceView& device);
+    void discard(const Observation& entry, const DeviceView& device);
+    void note_halted(std::uint32_t queue, const DeviceView& device);
+    [[nodiscard]] Report& report_of_now(Queue& queue) const;
     void write(const Observation& entry, const DeviceView& device);
     void select(const Observation& entry, const DeviceView& device, const HostView& host);
     void fetch(const Observation& entry, const DeviceView& device);
@@ -226,10 +258,11 @@ class RingView {
     void begin(const Observation& entry);
     void end(const Observation& entry, const DeviceView& device);
     void complete_command(const Observation& entry);
-    void end_chain(const Observation& entry);
+    void end_chain(const Observation& entry, const DeviceView& device);
     void end_frame(const Observation& entry);
     void level(const Observation& entry);
     void report(const Observation& entry);
+    static void count_written(Queue& queue, const Observation& entry);
     void choose_frames(std::uint32_t queue, const DeviceView& device);
     void settle(const DeviceView& device);
     void remember_used_ring(std::uint32_t queue);

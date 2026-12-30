@@ -83,8 +83,8 @@ void Engine::set_memory(std::span<const nic::GuestRegion> regions) {
 }
 
 void Engine::set_ring(std::uint32_t queue, const nic::RingSetup& ring) {
+    // RESUME keeps the indices, so a new base counts at the next START.
     queues_.at(queue).ring = ring;
-    queues_.at(queue).next = ring.base;
 }
 
 void Engine::ring_doorbell(std::uint32_t queue) {
@@ -102,7 +102,9 @@ void Engine::ring_doorbell(std::uint32_t queue) {
 }
 
 std::uint16_t Engine::next_fetch(std::uint32_t queue) const {
-    return static_cast<std::uint16_t>(queues_.at(queue).next + (has("wrong next index") ? 1 : 0));
+    const Queue& at = queues_.at(queue);
+    const std::uint16_t next = at.state == spec::kDisabled ? at.ring.base : at.next;
+    return static_cast<std::uint16_t>(next + (has("wrong next index") ? 1 : 0));
 }
 
 void Engine::finish_dma(std::uint64_t chain, DmaStep step) {
@@ -115,19 +117,32 @@ void Engine::finish_dma(std::uint64_t chain, DmaStep step) {
             }
         }
     }
+    for (Fenced& fenced : fenced_) {
+        if (fenced.chain.number == chain && fenced.step == step) {
+            fenced.end_ns = card_->now_ns();
+            return;
+        }
+    }
     card_->record(Observed::fault, 0, 0, 0);
 }
 
 // What the rest of the card tells
 
-void Engine::start(std::uint32_t queue) {
+void Engine::run(std::uint32_t queue, bool resumes) {
     Queue& started = queues_.at(queue);
     started.state = spec::kRun;
     started.error = 0;
-    started.next = started.ring.base;
-    started.used = view(*memory_).load16(started.ring.used + 2);
-    started.bucket.fill(card_->now_ns());
-    started.throttled = false;
+    if (!resumes || has("RESUME like START")) {
+        started.next = started.ring.base;
+        started.used = view(*memory_).load16(started.ring.used + 2);
+    }
+    if (!resumes || !has("M-61")) {
+        started.bucket.fill(card_->now_ns());
+        started.throttled = false;
+    }
+    if (has("M-10")) {
+        return;
+    }
     if (started.direction != Direction::receive) {
         look(queue);
     } else if (has("M-45")) {
@@ -137,6 +152,117 @@ void Engine::start(std::uint32_t queue) {
             fetch(queue, std::move(*found.chain));
         }
     }
+}
+
+/// Leaves RUN or ERROR. What the queue has read of a waiting chain is dropped.
+void Engine::leave(std::uint32_t queue, std::uint32_t state) {
+    Queue& left = queues_.at(queue);
+    left.state = state;
+    left.held_bytes.reset();
+    left.link_at_limiter.reset();
+}
+
+void Engine::stop(std::uint32_t queue) {
+    leave(queue, spec::kStopping);
+    halt(queue, true);
+}
+
+void Engine::abort(std::uint32_t queue) {
+    leave(queue, spec::kAborting);
+    discard_idle(queue);
+    halt(queue, true);
+}
+
+void Engine::release(std::uint32_t queue) { queues_.at(queue).state = spec::kDisabled; }
+
+void Engine::force(std::uint32_t queue) {
+    Queue& forced = queues_.at(queue);
+    for (const Chain& chain : forced.chains) {
+        for (const DmaStep step : kSteps) {
+            if (const auto& operation = chain.operation(step); operation && !operation->over) {
+                fenced_.push_back(
+                    {.queue = queue, .chain = chain, .step = step, .end_ns = operation->end_ns});
+            }
+        }
+    }
+    while (!forced.chains.empty()) {
+        discard(queue, forced.chains.front().number);
+    }
+    halt(queue, true);
+    forced.state = spec::kHalted;
+}
+
+/// COA-05, then HALTED, as soon as nothing is in flight.
+void Engine::halt(std::uint32_t queue, bool at_command) {
+    Queue& left = queues_.at(queue);
+    if ((left.state != spec::kStopping && left.state != spec::kAborting) || !left.chains.empty()) {
+        return;
+    }
+    if (std::exchange(left.unreported, false) &&
+        (!card_->reset_requested() || has("late notification")) && !has("M-02")) {
+        report(queue, view(*memory_).load16(left.ring.available));
+    }
+    left.state = spec::kHalted;
+    if (!at_command || maybe()) {
+        card_->queue_changed(queue,
+                             {{.offset = REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE) + REG_Q_STATE,
+                               .value = spec::kHalted}});
+    }
+}
+
+void Engine::discard(std::uint32_t queue, std::uint64_t number) {
+    Queue& at = queues_.at(queue);
+    const auto found = std::ranges::find(at.chains, number, &Chain::number);
+    const Chain gone = std::move(*found);
+    at.chains.erase(found);
+    if (at.direction == Direction::control) {
+        at.next = has("M-11") ? at.next : gone.index;
+    } else if (!has("discard not counted")) {
+        counters_.add(gone.frame ? Counter::rx_discard : Counter::tx_discard);
+    }
+    if (!has("silent discard")) {
+        card_->record(Observed::discard, queue, 0, gone.number);
+    }
+    if (gone.frame) {
+        card_->record(Observed::frame_end, *gone.frame,
+                      nic::DROP_BASE + std::to_underlying(Counter::rx_discard), 0);
+        if (!has("M-39")) {
+            card_->release(*gone.frame);
+        }
+    }
+}
+
+void Engine::discard_idle(std::uint32_t queue) {
+    std::vector<std::uint64_t> idle;
+    for (const Chain& chain : queues_.at(queue).chains) {
+        const bool works = std::ranges::any_of(
+            chain.operations, [](const auto& operation) { return operation && !operation->over; });
+        if (!works && !on_the_wire(chain)) {
+            idle.push_back(chain.number);
+        }
+    }
+    if (maybe()) {
+        std::ranges::reverse(idle);
+    }
+    for (const std::uint64_t number : idle) {
+        discard(queue, number);
+    }
+}
+
+/// The end of an operation behind FORCE.
+void Engine::end_fenced(const Due& due) {
+    const auto found = std::ranges::find_if(fenced_, [&](const Fenced& fenced) {
+        return fenced.chain.number == due.chain && fenced.step == due.step;
+    });
+    const Fenced ended = std::move(*found);
+    fenced_.erase(found);
+    if (has("M-03") && ended.step == DmaStep::data && ended.chain.frame) {
+        write_buffers(due.queue, ended.chain, nic::reference::received_bytes(ended.chain.bytes));
+    }
+    card_->record(
+        Observed::dma_end, due.queue,
+        std::to_underlying(ended.step) | (has("late end without mark") ? 0 : nic::NO_EFFECT),
+        ended.chain.number);
 }
 
 void Engine::set_rate(std::uint32_t queue, std::uint32_t kbit) {
@@ -153,7 +279,10 @@ void Engine::set_burst(std::uint32_t queue, std::uint32_t bytes) {
     }
 }
 
-void Engine::clear_throttled(std::uint32_t queue) { queues_.at(queue).throttled = false; }
+void Engine::clear_throttled(std::uint32_t queue) {
+    // A frame that is held at the clear is held behind it too, also if STOP follows.
+    queues_.at(queue).throttled = queues_.at(queue).held_bytes.has_value();
+}
 
 void Engine::deliver(std::uint32_t frame, std::uint32_t outcome, std::vector<std::uint8_t> bytes) {
     if (outcome >= nic::DROP_BASE) {
@@ -169,7 +298,8 @@ void Engine::deliver(std::uint32_t frame, std::uint32_t outcome, std::vector<std
         card_->release(frame);
     };
     if (selected.state != spec::kRun || card_->reset_requested()) {
-        drop(Counter::rx_queue);
+        drop(has("M-63") && selected.state == spec::kRun ? Counter::rx_no_buffer
+                                                         : Counter::rx_queue);
         return;
     }
     Look found = examine(selected);
@@ -222,6 +352,10 @@ std::uint32_t Engine::age_us(const Queue& queue) const {
             if (operation && !operation->over) {
                 oldest = std::min(oldest, operation->begin_ns);
             }
+        }
+        const auto& data = chain.operation(DmaStep::data);
+        if (has("M-48") && queue.direction == Direction::control && data) {
+            oldest = std::min(oldest, data->begin_ns);
         }
     }
     return static_cast<std::uint32_t>((card_->now_ns() - oldest) / spec::kNsPerUs);
@@ -288,7 +422,7 @@ void Engine::look(std::uint32_t queue) {
     places += has("one place more") ? 1 : 0;
     at.held_bytes.reset();
     bool read = false;
-    const bool stopped = card_->reset_requested() && !has("fetch behind a reset");
+    const bool stopped = card_->reset_requested() && !has("fetch behind a reset") && !has("M-31");
     while (at.state == spec::kRun && !stopped && at.chains.size() < places) {
         if (!read || maybe()) {
             card_->record(Observed::available_index, queue,
@@ -356,6 +490,7 @@ Engine::Chain& Engine::fetch(std::uint32_t queue, nic::reference::Chain content)
     chain.memory = memory_;
     chain.link_at_limiter = at.link_at_limiter.value_or(card_->link_up());
     at.link_at_limiter.reset();
+    chain.index = at.next;
     if (at.direction == Direction::transmit) {
         chain.end = End::sent;
         counters_.add(Counter::tx_fetched);
@@ -423,6 +558,10 @@ void Engine::end_operation(std::uint32_t queue, Chain& chain, DmaStep step) {
     if (auto& operation = chain.operations.at(std::to_underlying(step)); operation) {
         operation->over = true;
     }
+    if (at.state == spec::kAborting) {
+        end_aborted(queue, chain, step);
+        return;
+    }
     const bool mark_first = maybe();
     const auto mark = [&](bool first) {
         if (first == mark_first) {
@@ -474,11 +613,29 @@ void Engine::end_operation(std::uint32_t queue, Chain& chain, DmaStep step) {
             ++at.used;
             card_->record(Observed::used_index, queue, at.used, chain.number);
             mark(false);
-            report(queue, flags);
+            if (at.state == spec::kStopping && !has("notification for each chain")) {
+                at.unreported = true;
+            } else {
+                report(queue, flags);
+            }
             end_chain(queue);
             break;
         }
     }
+}
+
+/// In ABORTING bytes can still arrive, and nothing is returned.
+void Engine::end_aborted(std::uint32_t queue, const Chain& chain, DmaStep step) {
+    const bool returns = step == DmaStep::element || step == DmaStep::index;
+    if (step == DmaStep::data && chain.frame) {
+        write_buffers(queue, chain, nic::reference::received_bytes(chain.bytes));
+    } else if (step == DmaStep::status) {
+        write_buffers(queue, chain, std::span{&chain.status, 1});
+    }
+    card_->record(Observed::dma_end, queue,
+                  std::to_underlying(step) | (returns ? nic::NO_EFFECT : 0), chain.number);
+    discard_idle(queue);
+    halt(queue, false);
 }
 
 /// Every chain is due for a notification as long as coalescing is off.
@@ -515,6 +672,7 @@ void Engine::end_chain(std::uint32_t queue) {
     if (at.direction != Direction::receive) {
         look(queue);
     }
+    halt(queue, false);
 }
 
 /// Element and index begin behind steps 5 and 6, in the order of the chains.
@@ -563,7 +721,10 @@ void Engine::start_wire() {
     const Chain& chain = *std::ranges::find_if(queues_.at(queue).chains, &Chain::ready);
     const std::uint64_t time = nic::reference::wire_ns(chain.frame_bytes(), card_->link_rate()) +
                                (has("slow wire") ? 1 : 0);
-    sending_ = {.queue = queue, .chain = chain.number, .end_ns = card_->now_ns() + time};
+    sending_ = {.queue = queue,
+                .chain = chain.number,
+                .end_ns = card_->now_ns() + time,
+                .bytes = chain.bytes};
     last_served_ = queue;
 }
 
@@ -573,14 +734,24 @@ void Engine::frame_left() {
     }
     const Sending left = *sending_;
     sending_.reset();
-    Chain& chain = *std::ranges::find(queues_.at(left.queue).chains, left.chain, &Chain::number);
-    chain.ready = false;
-    chain.worked = true;
     if (wire_ != nullptr) {
-        wire_->sent(card_->now_ns(), std::as_bytes(std::span{chain.bytes}));
+        wire_->sent(card_->now_ns(), std::as_bytes(std::span{left.bytes}));
     }
-    card_->record(Observed::frame_sent, left.queue, static_cast<std::uint32_t>(chain.frame_bytes()),
-                  chain.number);
+    card_->record(Observed::frame_sent, left.queue, static_cast<std::uint32_t>(left.bytes.size()),
+                  left.chain);
+    // FORCE may have discarded the chain already.
+    auto& chains = queues_.at(left.queue).chains;
+    const auto chain = std::ranges::find(chains, left.chain, &Chain::number);
+    if (chain == chains.end()) {
+        return;
+    }
+    chain->ready = false;
+    chain->worked = true;
+    if (queues_.at(left.queue).state == spec::kAborting) {
+        discard_idle(left.queue);
+        halt(left.queue, false);
+        return;
+    }
     choose_frames(left.queue);
 }
 
@@ -605,6 +776,15 @@ Engine::Due Engine::next_due() const {
                       .queue = queue});
         }
     }
+    for (const Fenced& fenced : fenced_) {
+        consider(
+            {.time_ns = fenced.end_ns == kNever ? kNever : std::max(fenced.end_ns, card_->now_ns()),
+             .kind = Kind::operation,
+             .queue = fenced.queue,
+             .chain = fenced.chain.number,
+             .step = fenced.step,
+             .fenced = true});
+    }
     if (sending_) {
         consider({.time_ns = sending_->end_ns, .kind = Kind::left});
     } else if (ready) {
@@ -624,7 +804,7 @@ Engine::Due Engine::next_operation(std::uint32_t queue) const {
             if (!operation || operation->over || (of_return && !returns)) {
                 continue;
             }
-            returns = returns && !of_return;
+            returns = returns && (!of_return || has("M-65"));
             const std::uint64_t time_ns = std::max(operation->end_ns, card_->now_ns());
             if (time_ns < next.time_ns) {
                 next = {.time_ns = time_ns,
@@ -641,6 +821,10 @@ Engine::Due Engine::next_operation(std::uint32_t queue) const {
 void Engine::apply(const Due& due) {
     switch (due.kind) {
         case Kind::operation:
+            if (due.fenced) {
+                end_fenced(due);
+                break;
+            }
             end_operation(
                 due.queue,
                 *std::ranges::find(queues_.at(due.queue).chains, due.chain, &Chain::number),

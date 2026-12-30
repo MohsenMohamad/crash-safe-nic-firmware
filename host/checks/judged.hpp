@@ -14,8 +14,10 @@
 #include "host/checks/check.hpp"
 #include "host/checks/coverage.hpp"
 #include "host/checks/device_view.hpp"
+#include "host/checks/drain_check.hpp"
 #include "host/checks/limits.hpp"
 #include "host/checks/pass_view.hpp"
+#include "host/checks/queue_coverage.hpp"
 #include "host/checks/record_check.hpp"
 #include "host/checks/spec.hpp"
 #include "host/checks/suite.hpp"
@@ -78,9 +80,18 @@ class Judged : public Card {
     [[nodiscard]] Coverage coverage() const {
         return suite_.violations().empty() ? suite_.coverage() : Coverage{};
     }
+    /// The same for the bins of the queues.
+    [[nodiscard]] QueueCoverage queue_coverage() const {
+        return suite_.violations().empty() ? suite_.queue_coverage()
+                                           : QueueCoverage{timeline().device.numbers().pairs};
+    }
     /// What is still open: a frame, a command, an old generation or an event. Empty after
     /// the shutdown of docs/verification/plan.md.
-    [[nodiscard]] std::string unfinished() const { return unfinished_work(suite_.timeline()); }
+    [[nodiscard]] std::string unfinished() const { return open_work(suite_.timeline()); }
+
+    /// The run ends with the shutdown of docs/verification/plan.md, so CHK-DRAIN judges it
+    /// in `finish`. The test has stopped new work and let every deadline expire.
+    void expect_shutdown() { shuts_down_ = true; }
 
     [[nodiscard]] std::uint64_t now_ns() const override { return card_->now_ns(); }
     // A call outside its limits fails CHK-HARNESS and does not reach the card.
@@ -151,11 +162,13 @@ class Judged : public Card {
     }
     void set_ring(std::uint32_t queue, const RingSetup& ring) override {
         const DeviceView& device = timeline().device;
+        const std::uint32_t state =
+            queue < device.numbers().queues() ? device.queue_state(queue) : 0;
         if (require_queue(queue, "set_ring") &&
-            suite_.require(
-                device.queue_state(queue) == spec::kDisabled && !device.host_enabled(queue),
-                "set_ring", "a queue in DISABLED that the host has not enabled",
-                std::format("queue {} in state {}", queue, device.queue_state(queue))) &&
+            suite_.require((state == spec::kDisabled || (part_ >= 2 && state == spec::kHalted)) &&
+                               !device.host_enabled(queue),
+                           "set_ring", "a queue at rest that the host has not enabled",
+                           std::format("queue {} in state {}", queue, device.queue_state(queue))) &&
             accept(refuse_ring(ring, *timeline().rings.memory(), profile_), "set_ring")) {
             suite_.set_ring(queue, ring);
             card_->set_ring(queue, ring);
@@ -206,6 +219,9 @@ class Judged : public Card {
     void follow_guest_clock() { guest_clock_ = true; }
     void close() override {
         show();
+        if (shuts_down_) {
+            suite_.shut_down(*card_);
+        }
         card_->close();
         suite_.finish(tally_);
     }
@@ -275,7 +291,6 @@ class Judged : public Card {
 
     [[nodiscard]] static bool completes(const nic::Access& access);
     [[nodiscard]] static bool commits(const nic::Access& access);
-    [[nodiscard]] static std::string unfinished_work(const Timeline& timeline);
 
     std::uint32_t stage_;
     Profile profile_;
@@ -285,6 +300,7 @@ class Judged : public Card {
     Taps taps_;
     std::uint32_t part_;
     bool guest_clock_ = false;
+    bool shuts_down_ = false;
     Tally tally_;
     std::unique_ptr<Card> card_;
 };

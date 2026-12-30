@@ -13,11 +13,13 @@
 #include "host/checks/class_check.hpp"
 #include "host/checks/command_check.hpp"
 #include "host/checks/coverage.hpp"
+#include "host/checks/drain_check.hpp"
 #include "host/checks/host_check.hpp"
 #include "host/checks/journal.hpp"
 #include "host/checks/loop_check.hpp"
 #include "host/checks/pass_view.hpp"
 #include "host/checks/queue_check.hpp"
+#include "host/checks/queue_coverage.hpp"
 #include "host/checks/record_check.hpp"
 #include "host/checks/register_check.hpp"
 #include "host/checks/restart_check.hpp"
@@ -70,6 +72,9 @@ class Suite final : public Observer {
     /// limits.
     bool require(bool legal, std::string_view call, std::string_view limit, std::string actual);
 
+    /// The host has stopped new work and let every deadline expire: CHK-DRAIN judges.
+    void shut_down(const Stimulus& card) { drain_.shut_down(last_, timeline_, card); }
+
     /// Ends the record with the count of the scheduler.
     void finish(const Tally& seen);
 
@@ -91,6 +96,7 @@ class Suite final : public Observer {
     [[nodiscard]] Journal& journal() { return journal_; }
     [[nodiscard]] const WaitMeter& waits() const { return waits_; }
     [[nodiscard]] const Coverage& coverage() const { return coverage_; }
+    [[nodiscard]] const QueueCoverage& queue_coverage() const { return queue_coverage_; }
     [[nodiscard]] const LoopCheck& loop() const { return loop_; }
     [[nodiscard]] const TraceCheck& trace() const { return trace_; }
     [[nodiscard]] TimeCheck& time() { return time_; }
@@ -125,12 +131,14 @@ class Suite final : public Observer {
     QueueCheck queue_;
     RateCheck rate_;
     WireCheck wire_;
+    DrainCheck drain_;
     std::vector<Member> members_;
     Observation last_;
     /// RingView::changes at the last look at the registers.
     std::uint64_t shown_changes_ = 0;
     WaitMeter waits_;
     Coverage coverage_;
+    QueueCoverage queue_coverage_;
     Journal journal_;
 };
 

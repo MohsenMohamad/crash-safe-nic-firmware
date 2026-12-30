@@ -1,0 +1,227 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstdint>
+#include <random>
+#include <string>
+
+#include "host/checks/check.hpp"
+#include "host/checks/spec.hpp"
+#include "interface/observation.hpp"
+#include "interface/registers.h"
+#include "interface/testbench.hpp"
+#include "play.hpp"
+#include "ring_play.hpp"
+#include "tests/directed/rings.hpp"
+#include "tests/directed/traffic.hpp"
+
+// No check rejects a right card and a right firmware while a host stops, starts and resets
+// queues at any moment, with operations that get stuck, late ones and lost events.
+namespace rehearsal {
+namespace {
+
+using directed::numbered_frame;
+using directed::packet;
+using nic::checks::CheckId;
+
+constexpr std::uint64_t kStuck = nic::DmaTiming::STUCK;
+
+/// Offers something new to do. Any of it may meet a queue in any state.
+class AnyHost {
+  public:
+    AnyHost(RingPlay& play, std::uint64_t seed) : play_{&play}, random_{seed} {}
+
+    void act() {
+        nic::checks::JudgedMachine& card = play_->card();
+        const std::uint32_t queue = any(play_->control() + 1);
+        switch (any(12)) {
+            case 0:
+            case 1:
+                card.set_host_enable(queue, false);
+                break;
+            case 2:
+            case 3:
+            case 4:
+                card.set_host_enable(queue, true);
+                break;
+            case 5:
+            case 6:
+                transmit();
+                break;
+            case 7:
+            case 8:
+                card.receive(packet(directed::kFlows.at(any(directed::kFlows.size()))),
+                             card.now_ns() + any(2'000), any(2'000));
+                break;
+            case 9:
+                command();
+                break;
+            case 10:
+                stick(queue);
+                break;
+            default:
+                disturb();
+                break;
+        }
+    }
+    /// The host does something between two accesses of a pass, most often right before a
+    /// queue command.
+    void interrupt(const nic::Access& access, nic::Stimulus& card) {
+        const auto place = nic::checks::spec::queue_register(access.address, play_->control() + 1);
+        const bool command = access.write && place && place->offset == REG_Q_CMD;
+        if (any(command ? 4 : 400) != 0) {
+            return;
+        }
+        const std::uint32_t queue = command ? place->queue : any(play_->control() + 1);
+        switch (any(6)) {
+            case 0:
+                card.request_reset();
+                break;
+            case 1:
+            case 2:
+                card.set_host_enable(queue, false);
+                break;
+            case 3:
+                finish_oldest(queue, card);
+                break;
+            default:
+                card.set_host_enable(queue, true);
+                break;
+        }
+    }
+    /// Everything works again, and every queue is on.
+    void calm() {
+        play_->latency().clear();
+        for (std::uint32_t queue = 0; queue <= play_->control(); ++queue) {
+            play_->card().set_host_enable(queue, true);
+        }
+    }
+    [[nodiscard]] std::uint32_t any(std::uint64_t below) {
+        return static_cast<std::uint32_t>(random_() % below);
+    }
+
+  private:
+    /// One late operation ends.
+    void finish_oldest(std::uint32_t queue, nic::Stimulus& card) {
+        const auto& chains = play_->card().suite().timeline().rings.queues()[queue].chains;
+        for (const nic::DmaStep step : {nic::DmaStep::data, nic::DmaStep::status,
+                                        nic::DmaStep::element, nic::DmaStep::index}) {
+            if (!chains.empty() && chains.front().operation(step) &&
+                !chains.front().is_over(step)) {
+                card.finish_dma(chains.front().number, step);
+                return;
+            }
+        }
+    }
+    void transmit() {
+        const std::uint32_t queue = 1 + (2 * any(play_->control() / 2));
+        const std::uint32_t frames = 1 + any(3);
+        const auto& memory = play_->memory();
+        for (std::uint32_t i = 0; i < frames; ++i) {
+            // A driver with no free descriptor waits.
+            const auto open =
+                static_cast<std::uint16_t>(memory.available(queue) - memory.used(queue));
+            if (open >= memory.ring_size()) {
+                break;
+            }
+            play_->offer(queue, numbered_frame(any(4) == 0 ? 13 : 60 + any(1'459), number_++));
+        }
+        play_->card().ring_doorbell(queue);
+    }
+    void command() {
+        // The driver reuses the place only when its last command has ended.
+        const std::uint32_t control = play_->control();
+        if (play_->memory().used(control) == play_->memory().available(control)) {
+            const std::array commands = {directed::worked_example(), directed::set_promiscuous(1),
+                                         directed::rss_config(), directed::Bytes{2, 7, 0}};
+            play_->memory().offer_command(control, 0, commands.at(any(commands.size())));
+        }
+        play_->card().ring_doorbell(control);
+    }
+    void stick(std::uint32_t queue) {
+        if (any(2) == 0) {
+            play_->latency().clear();
+            return;
+        }
+        play_->latency().set(queue, static_cast<nic::DmaStep>(any(4)), kStuck);
+    }
+    void disturb() {
+        nic::checks::JudgedMachine& card = play_->card();
+        switch (any(5)) {
+            case 4:
+                break_ring(1 + any(2));
+                break;
+            case 0:
+                card.lose_next(EVENT_QUEUE);
+                break;
+            case 1:
+                card.set_link(any(2) == 0, 10'000'000);
+                break;
+            case 2:
+                play_->refill();
+                break;
+            default:
+                card.hold_old_generation(any(2) == 0);
+                break;
+        }
+    }
+
+    /// A head outside the ring.
+    void break_ring(std::uint32_t queue) {
+        directed::GuestMemory& memory = play_->memory();
+        if (static_cast<std::uint16_t>(memory.available(queue) - memory.used(queue)) <
+            memory.ring_size()) {
+            memory.put(queue, memory.available(queue), 300);
+            memory.set_available(queue, static_cast<std::uint16_t>(memory.available(queue) + 1));
+            play_->card().ring_doorbell(queue);
+        }
+    }
+
+    RingPlay* play_;
+    std::mt19937_64 random_;
+    std::uint8_t number_ = 0;
+};
+
+class LifeFreedoms : public testing::TestWithParam<std::uint64_t> {};
+INSTANTIATE_TEST_SUITE_P(Seeds, LifeFreedoms, testing::Range(std::uint64_t{0}, std::uint64_t{16}));
+
+TEST_P(LifeFreedoms, PassEveryCheck) {
+    for (const nic::Profile profile : {nic::Profile::primary, nic::Profile::small}) {
+        RingPlay play{{.habits = {.defect = {}, .seed = GetParam(), .part = 2},
+                       .options = {},
+                       .profile = profile}};
+        play.card().allow_slow_dma();
+        AnyHost host{play, GetParam()};
+        play.interrupt([&host](const nic::Access& access, nic::Stimulus& card) {
+            host.interrupt(access, card);
+        });
+        for (int round = 0; round < 4; ++round) {
+            for (int step = 0; step < 60; ++step) {
+                host.act();
+                // Often within one pass, and now and then beyond a deadline.
+                play.run_for(host.any(6) == 0 ? host.any(12'000'000) : host.any(3'000));
+            }
+            play.card().hold_old_generation(false);
+            play.card().set_link(true, 10'000'000);
+            play.interrupt(nullptr);
+            host.calm();
+            play.run_for(1 + host.any(30'000'000));
+            play.restart_device();
+            play.interrupt([&host](const nic::Access& access, nic::Stimulus& card) {
+                host.interrupt(access, card);
+            });
+            play.run_for(200'000);
+        }
+        play.interrupt(nullptr);
+        play.restart_device();
+        play.run_for(100'000'000);
+        play.card().expect_shutdown();
+        EXPECT_EQ(play.card().unfinished(), "");
+        EXPECT_EQ(lines_of(play.finish()), "");
+        EXPECT_EQ(play.card().suite().idle_checks({CheckId::queue, CheckId::time, CheckId::drain}),
+                  "");
+    }
+}
+
+}  // namespace
+}  // namespace rehearsal

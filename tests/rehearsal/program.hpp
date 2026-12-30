@@ -13,7 +13,7 @@
 
 namespace rehearsal {
 
-/// The firmware of stage 2, as docs/spec/firmware.md describes it.
+/// The firmware up to part 2 of stage 3, as docs/spec/firmware.md describes it.
 class Program {
   public:
     Program(Card& card, const Habits& habits)
@@ -64,12 +64,22 @@ class Program {
     void serve_host();
     /// Calls the reconciler of these queues, then the reset step.
     void reconcile(std::uint32_t queues, std::uint32_t host_state);
-    void start_queue(std::uint32_t queue);
+    /// Whether it asks for one more call.
+    bool call(std::uint32_t queue, std::uint32_t host_state);
+    /// The command of the table, 0 for none.
+    [[nodiscard]] std::uint32_t decide(std::uint32_t queue, std::uint32_t state, bool enabled,
+                                       std::uint32_t host_state);
+    [[nodiscard]] std::uint32_t decide_running(std::uint32_t queue, std::uint32_t state,
+                                               bool wanted, bool reset);
+    [[nodiscard]] bool deadline_is_over(std::uint32_t queue, std::uint32_t state);
+    void command_queue(std::uint32_t queue, std::uint32_t command);
+    void write_rate(std::uint32_t queue);
     void step_reset();
+    void commit_defaults();
     void serve_link();
     void serve_fatal();
     void serve_timer();
-    void sweep();
+    [[nodiscard]] std::uint32_t sweep();
 
     void serve_command();
     void serve_table();
@@ -80,6 +90,8 @@ class Program {
                                                  const nic::reference::Settings& before) const;
     /// Steps 4 to 6, as far as they go.
     void go_on(Execution& execution);
+    /// The same in a TABLE pass, if the command is still there and no old frame is.
+    void go_on_waiting(Execution& execution);
     void change_settings(const std::vector<std::uint8_t>& bytes);
     void commit_mac_in_two_steps(const std::vector<std::uint8_t>& bytes);
     void edit(const nic::reference::Settings& before, const nic::reference::Settings& wanted);
@@ -106,8 +118,20 @@ class Program {
     std::uint32_t sweep_due_ = 0;
     bool sweep_requested_ = false;
     std::optional<Execution> execution_;
+    /// The number of the command that a recovery of the control queue took away.
+    std::optional<std::uint32_t> old_number_;
+    /// One visit of STOPPING or ABORTING.
+    struct Visit {
+        std::uint32_t state = 0;
+        std::uint32_t start_us = 0;
+    };
+    std::array<std::optional<Visit>, 9> visits_{};
+    std::uint32_t recovering_ = 0;
+    /// The queues that have left RUN and were not seen in HALTED since.
+    std::uint32_t leaving_ = 0;
     /// The defaults were committed for this request of a reset.
     bool defaults_done_ = false;
+    bool reset_waits_ = false;
     std::optional<std::uint32_t> pass_rate_;
 };
 

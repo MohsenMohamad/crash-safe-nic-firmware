@@ -102,6 +102,10 @@ class RingPlay final : public nic::Scheduler {
     [[nodiscard]] AnyLatency& latency() { return latency_; }
     [[nodiscard]] std::uint32_t control() const { return control_; }
 
+    /// Asks this before each access of the firmware from now on.
+    void interrupt(std::function<void(const nic::Access&, nic::Stimulus&)> before) {
+        before_ = std::move(before);
+    }
     void run_for(std::uint64_t time_ns) { card_->run_until(card_->now_ns() + time_ns); }
     /// Runs until no chain is in flight, 40 ms at most.
     void settle();
@@ -113,6 +117,12 @@ class RingPlay final : public nic::Scheduler {
     void command(const directed::Bytes& bytes);
     /// The driver takes the used buffers and offers them again.
     void refill();
+    /// The driver resets the device, waits for its end, 60 ms at most, and starts again with
+    /// empty TX and full RX rings.
+    void restart_device();
+    /// Sets the rings up and hands them to the card. No queue is enabled.
+    void set_up_rings(std::uint16_t base);
+
     /// Closes the record. Returns every violation.
     [[nodiscard]] std::vector<nic::checks::Violation> finish();
 

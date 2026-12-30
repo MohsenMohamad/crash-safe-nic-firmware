@@ -55,8 +55,16 @@ inline constexpr std::uint32_t kDriverOk = 2;
 // Q_STATE, Q_CMD
 inline constexpr std::uint32_t kDisabled = 0;
 inline constexpr std::uint32_t kRun = 1;
+inline constexpr std::uint32_t kStopping = 2;
+inline constexpr std::uint32_t kAborting = 3;
+inline constexpr std::uint32_t kHalted = 4;
 inline constexpr std::uint32_t kError = 5;
 inline constexpr std::uint32_t kStartQueue = 1;
+inline constexpr std::uint32_t kStopQueue = 2;
+inline constexpr std::uint32_t kAbortQueue = 3;
+inline constexpr std::uint32_t kResumeQueue = 4;
+inline constexpr std::uint32_t kReleaseQueue = 5;
+inline constexpr std::uint32_t kForceQueue = 6;
 /// Q_BURST at power-on and before each START (QRC-04).
 inline constexpr std::uint32_t kStartBurst = 3'036;
 
@@ -73,6 +81,17 @@ inline constexpr std::uint64_t kLongestStepNs = 1'000'000;
 inline constexpr std::uint64_t kWaitLimitNs = 3'300'000;
 inline constexpr std::uint32_t kSweepPeriodUs = 10'000;
 inline constexpr std::uint32_t kSweepAgeLimitUs = 50'000;
+/// The deadline of STOPPING and ABORTING, and the age of a stuck operation.
+inline constexpr std::uint32_t kDeadlineUs = 20'000;
+/// What a check allows on both sides of a deadline.
+inline constexpr std::uint32_t kDeadlineToleranceUs = 100;
+/// QRC-03, RST-05, the report of stuck DMA, and CCX-05 with one stuck operation and for
+/// each further one of the control queue.
+inline constexpr std::uint64_t kStopLimitNs = 60'000'000;
+inline constexpr std::uint64_t kResetLimitNs = 40'000'000;
+inline constexpr std::uint64_t kStuckLimitNs = 35'000'000;
+inline constexpr std::uint64_t kStuckCommandLimitNs = 120'000'000;
+inline constexpr std::uint64_t kFurtherStuckLimitNs = 95'000'000;
 
 // Loop
 inline constexpr std::uint32_t kAccessesPerPass = 256;

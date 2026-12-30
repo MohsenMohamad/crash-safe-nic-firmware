@@ -45,7 +45,9 @@ Suite::Suite(Profile profile, const PowerOn& options, Cpu cpu, std::uint32_t sta
                {.check = &notify_, .active = part >= 1},
                {.check = &wire_, .active = part >= 1},
                {.check = &queue_, .active = cpu == Cpu::firmware && part >= 1},
-               {.check = &rate_, .active = cpu == Cpu::firmware && part >= 1}} {}
+               {.check = &rate_, .active = cpu == Cpu::firmware && part >= 1},
+               {.check = &drain_, .active = part >= 2}},
+      queue_coverage_{timeline_.device.numbers().pairs} {}
 
 void Suite::observe(const Observation& entry) noexcept {
     timeline_.take_command(entry);
@@ -56,6 +58,7 @@ void Suite::observe(const Observation& entry) noexcept {
     }
     waits_.observe(entry, timeline_);
     coverage_.observe(entry, timeline_);
+    queue_coverage_.observe(entry, timeline_);
     journal_.observe(entry, timeline_);
     timeline_.apply(entry);
     last_ = entry;
