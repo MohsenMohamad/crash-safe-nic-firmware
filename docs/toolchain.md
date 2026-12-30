@@ -28,7 +28,7 @@ project.
 | riscv64-unknown-elf-gcc | 14.2.0 | RV32 firmware | Packaged bare-metal compiler with RV32 support code |
 | CMake, CTest, Ninja | 4.2.3, 4.2.3, 1.13.2 | Builds, presets, test discovery | One preset per build variant |
 | GoogleTest | 1.17.0 | Firmware and model tests | One framework for C and C++, with parameters and XML output |
-| GDB | 17.1 | Stops a run at a register access | Distribution default |
+| GDB | 17.1 | Stops a run at a register access, see [debugging](debugging.md#stop-in-gdb) | Distribution default |
 | CBMC | 6.6.0 | Bounded check of C functions | Covers all inputs up to a bound |
 | ccache | 4.12.3 | Objects of files that did not change | Distribution default. It hashes the source, the headers and the command |
 | ctcache | c56963d2ae8f | Results of clang-tidy for files that did not change | The version is the start of its SHA-256. Release 1.2.0 cannot hash comments in macros, so a later commit is installed by hash |
