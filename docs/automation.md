@@ -96,7 +96,7 @@ Stage 3 comes in parts, and `NIC_PART` gives the last part that `firmware`, `mod
 `machine` and `adapter` have. A row of a later part than the lowest one is `NOT_RUN`.
 The rows that need the device process with the firmware are in `tests/process`. They run
 with `directed` too, which then builds the guest image. The jobs `gcc`, `clang` and
-`sanitize` run the witnesses of every closed stage and of the qualified parts of stage 3,
+`sanitize-1` run the witnesses of every closed stage and of the qualified parts of stage 3,
 core and extended, and a row that is missing there is an ERROR. `guest-smoke` runs the rows
 of `tests/process`. So `directed` is never in `ci/jobs.txt`. The qualification of a stage or
 part adds its rows to these jobs.
@@ -182,7 +182,7 @@ Of the jobs of T2, `random` and `fuzz` exist so far. They are a part of the dail
 | `capability`, `selftest` | [Capability tests](toolchain.md#capability-tests), [acceptance checks](#acceptance-checks) |
 | `gcc`, `clang` | Build, L1 to L3 |
 | `tidy-<n>` | clang-tidy, each job on its share of the files |
-| `sanitize` | L1 to L3 and the change seed set of L4, with ASan and UBSan |
+| `sanitize-<n>` | L1 to L3 and the change seed set of L4, with ASan and UBSan, each job its share |
 | `cbmc-<n>` | L6: bounded checks on the firmware of closed stages and on samples, each job its share |
 | `static` | L0, cppcheck, `-fanalyzer` |
 | `rv32` | Build, [size and stack limits](plan.md#limits-of-the-rv32-image). From the [follow-up of stage 2](plan.md#stage-2-follow-up-time-and-tools) on, it runs the image, compares it with the native build and checks the [computing time](#computing-time) |
@@ -198,6 +198,7 @@ Of the jobs of T2, `random` and `fuzz` exist so far. They are a part of the dail
 - **AUT-46** A T1 job that takes more than 8 minutes shows a warning on its page, and is made faster before the next stage starts. Hosted machines differ by a factor of almost two, so a job of 8 minutes can already use up the budget.
 - **AUT-47** A job `tidy-<n>` leaves out a file that passed before, unless its source, a header, the command, the rules or the image has changed. In the same way, the builds take unchanged objects from ccache. `main` never uses a result from a pull request, because GitHub [keeps their caches apart](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching). The daily run starts without any of this, and `ci/run.sh tidy` checks every file.
 - **AUT-48** Every bounded check of `tests/cbmc` runs in exactly one of the jobs `cbmc-<n>` in `ci/jobs.txt`. The checks of the firmware join them when their stage is closed. `ci/run.sh cbmc [name...]` runs all or the named ones on the firmware of any stage, and reports `NOT_RUN` for a function that does not exist.
+- **AUT-49** Every directory of the build is compiled and tested by exactly one of the jobs `sanitize-1` and `sanitize-2`. The first has the witnesses and what rehearses them, the second everything else, also a new directory, and the change seed set. `ci/run.sh sanitize` runs all.
 - **AUT-42** T2 runs the qualification seed set and new seeds derived from its run number.
 
 `gate` is the only check that blocks a merge. A red T2 or T3 blocks closing a
