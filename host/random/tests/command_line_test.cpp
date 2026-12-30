@@ -222,7 +222,7 @@ TEST_F(CommandLine, SavesTheLastEpisodeOfAReplay) {
     const std::string registers = read(file("saved", kRegistersFile));
     EXPECT_TRUE(registers.starts_with(R"({"number":0,"time_ns":0,"kind":"cpu_start",)"));
     EXPECT_EQ(registers.rfind(R"("number":0,)"), 1) << "more than one episode";
-    EXPECT_TRUE(registers.ends_with(R"("kind":"closed","address":0,"value":0})"
+    EXPECT_TRUE(registers.ends_with(R"("kind":"closed","address":0,"value":0,"guest":0})"
                                     "\n"));
     EXPECT_EQ(std::filesystem::file_size(file("saved", kRetainedFile)), 8192);
 }

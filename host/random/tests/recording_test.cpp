@@ -44,12 +44,13 @@ class RecordingTest : public testing::Test {
 };
 
 Observation entry(std::uint64_t number, Observed kind, std::uint32_t address = 0,
-                  std::uint32_t value = 0) {
+                  std::uint32_t value = 0, std::uint64_t guest = 0) {
     return {.number = number,
             .time_ns = number * 100,
             .address = address,
             .value = value,
-            .kind = kind};
+            .kind = kind,
+            .guest = guest};
 }
 
 /// The name of a kind in its declaration, or nothing for a number that is no kind. GCC and
@@ -84,16 +85,16 @@ TEST_F(RecordingTest, WritesEachEntryAndTheRetainedRamAtOnce) {
     // Neither of these is a word of the retained RAM.
     recording.observe(entry(4, Observed::write, 0x40031009, 0xFFFFFFFF));
     recording.observe(entry(5, Observed::write, 0x40032000, 0xFFFFFFFF));
-    recording.observe(entry(6, Observed::level, 0x40030000, 0xFFFFFFFF));
+    recording.observe(entry(6, Observed::guest_write, 0x40030000, 0xFFFFFFFF, ~std::uint64_t{0}));
 
     EXPECT_EQ(read(directory() / kRegistersFile),
-              R"({"number":0,"time_ns":0,"kind":"cpu_start","address":0,"value":0}
-{"number":1,"time_ns":100,"kind":"read","address":1073942520,"value":1414676803}
-{"number":2,"time_ns":200,"kind":"write","address":1073942528,"value":25000}
-{"number":3,"time_ns":300,"kind":"write","address":1073942532,"value":65795}
-{"number":4,"time_ns":400,"kind":"write","address":1073942537,"value":4294967295}
-{"number":5,"time_ns":500,"kind":"write","address":1073946624,"value":4294967295}
-{"number":6,"time_ns":600,"kind":"level","address":1073938432,"value":4294967295}
+              R"({"number":0,"time_ns":0,"kind":"cpu_start","address":0,"value":0,"guest":0}
+{"number":1,"time_ns":100,"kind":"read","address":1073942520,"value":1414676803,"guest":0}
+{"number":2,"time_ns":200,"kind":"write","address":1073942528,"value":25000,"guest":0}
+{"number":3,"time_ns":300,"kind":"write","address":1073942532,"value":65795,"guest":0}
+{"number":4,"time_ns":400,"kind":"write","address":1073942537,"value":4294967295,"guest":0}
+{"number":5,"time_ns":500,"kind":"write","address":1073946624,"value":4294967295,"guest":0}
+{"number":6,"time_ns":600,"kind":"guest_write","address":1073938432,"value":4294967295,"guest":18446744073709551615}
 )");
     using std::string_view_literals::operator""sv;
     std::string retained(0x2000, '\0');
@@ -114,8 +115,9 @@ TEST_F(RecordingTest, NamesEveryKind) {
         }
         recording.observe(entry(number, static_cast<Observed>(kind)));
         expected += std::format(
-            "{{\"number\":{},\"time_ns\":{},\"kind\":\"{}\",\"address\":0,\"value\":0}}\n", number,
-            number * 100, kDeclaredNames.at(kind));
+            "{{\"number\":{},\"time_ns\":{},\"kind\":\"{}\",\"address\":0,\"value\":0,\"guest\":0}}"
+            "\n",
+            number, number * 100, kDeclaredNames.at(kind));
         ++number;
     }
     EXPECT_EQ(read(directory() / kRegistersFile), expected);
@@ -124,8 +126,9 @@ TEST_F(RecordingTest, NamesEveryKind) {
 TEST_F(RecordingTest, TakesThePlaceOfAnOlderOne) {
     Recording{directory()}.observe(entry(0, Observed::write, 0x40030000, 1));
     Recording{directory()}.observe(entry(0, Observed::closed));
-    EXPECT_EQ(read(directory() / kRegistersFile),
-              "{\"number\":0,\"time_ns\":0,\"kind\":\"closed\",\"address\":0,\"value\":0}\n");
+    EXPECT_EQ(
+        read(directory() / kRegistersFile),
+        "{\"number\":0,\"time_ns\":0,\"kind\":\"closed\",\"address\":0,\"value\":0,\"guest\":0}\n");
     EXPECT_EQ(read(directory() / kRetainedFile), std::string(0x2000, '\0'));
 }
 

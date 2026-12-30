@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -18,8 +20,9 @@
 
 #include "host/checks/limits.hpp"
 #include "host/checks/spec.hpp"
+#include "host/random/driver.hpp"
 #include "host/random/operation.hpp"
-#include "host/random/player.hpp"
+#include "interface/observation.hpp"
 #include "interface/registers.h"
 #include "interface/testbench.hpp"
 
@@ -120,6 +123,46 @@ void put_action(Line& line, const Action& action) {
             line->text("op", "hold").number("on", hold.on ? 1 : 0);
         }
         void operator()(const Wait& /*wait*/) const { line->text("op", "wait"); }
+        void operator()(const OfferChains& chains) const {
+            std::string pieces;
+            for (const Piece& piece : chains.pieces) {
+                pieces += std::format("{}{}{}", pieces.empty() ? "" : " ",
+                                      piece.writable ? 'w' : 'r', piece.size);
+            }
+            line->text("op", "offer")
+                .number("queue", chains.queue)
+                .number("copies", chains.copies)
+                .number("cause", chains.cause)
+                .number("variant", chains.variant)
+                .number("kick", chains.kick ? 1 : 0)
+                .text("pieces", pieces)
+                .bytes(chains.bytes);
+        }
+        void operator()(const RingDoorbell& doorbell) const {
+            line->text("op", "doorbell").number("queue", doorbell.queue);
+        }
+        void operator()(const SetQuiet& quiet) const {
+            line->text("op", "quiet").number("queue", quiet.queue).number("on", quiet.on ? 1 : 0);
+        }
+        void operator()(const SetEnable& enable) const {
+            line->text("op", "enable")
+                .number("queue", enable.queue)
+                .number("on", enable.on ? 1 : 0)
+                .number("repair", enable.repair ? 1 : 0);
+        }
+        void operator()(const RequestReset& /*reset*/) const { line->text("op", "reset"); }
+        void operator()(const BringUp& start) const {
+            line->text("op", "start")
+                .text("negotiated", hex64(start.features))
+                .number("left_off", start.left_off);
+        }
+        void operator()(const Stick& stick) const { put_dma("stick", stick.chain, stick.step); }
+        void operator()(const FinishDma& finish) const {
+            put_dma("finish", finish.chain, finish.step);
+        }
+        void put_dma(std::string_view name, std::uint64_t chain, DmaStep step) const {
+            line->text("op", name).number("chain", chain).number("step", std::to_underlying(step));
+        }
     };
     std::visit(Visitor{&line}, action);
 }
@@ -294,19 +337,130 @@ Read<Action> read_link(const Fields& fields) {
         });
 }
 
-Read<Action> read_event(const Fields& fields, bool lost) {
+Read<Action> read_event(const Fields& fields, bool lost, bool queues) {
     return with_number(fields, "event", EVENT_COUNT - 1,
                        [](std::uint32_t event) { return RaiseEvent{.event = event}; })
         .and_then([&](const Action& action) -> Read<Action> {
             const std::uint32_t event = std::get<RaiseEvent>(action).event;
-            if (event == EVENT_QUEUE || (lost && event == EVENT_TIMER)) {
+            if ((event == EVENT_QUEUE && !(lost && queues)) || (lost && event == EVENT_TIMER)) {
                 return problem(std::format("event: {} is not possible here", event));
             }
             return lost ? Action{LoseNext{.event = event}} : action;
         });
 }
 
-Read<Action> read_action(const Fields& fields, Profile profile) {
+/// `r12 r60 w1`: the descriptors of a chain, readable or writable, and their sizes.
+Read<std::vector<Piece>> read_pieces(std::string_view text) {
+    std::vector<Piece> pieces;
+    for (const auto part : std::views::split(text, ' ')) {
+        const std::string_view word{part};
+        const auto size = to_number<std::uint32_t>(word.substr(word.empty() ? 0 : 1), 10);
+        if (!size || (word.front() != 'r' && word.front() != 'w')) {
+            return problem(std::format("pieces: '{}' is no descriptor", word));
+        }
+        pieces.push_back({.size = *size, .writable = word.front() == 'w'});
+    }
+    return pieces;
+}
+
+Read<Action> read_offer(const Fields& fields, Profile profile) {
+    const checks::spec::Numbers numbers = checks::spec::numbers(profile);
+    const auto queue = fields.number("queue", 0, numbers.queues() - 1);
+    const auto copies = fields.number("copies", 1, kMostEntries);
+    const auto cause = fields.number("cause", 0, kLastCause);
+    const auto variant = fields.number("variant", 0, 0xFFFFFFFF);
+    const auto kick = fields.number("kick", 0, 1);
+    const auto pieces = fields.text("pieces").and_then(read_pieces);
+    auto bytes = fields.bytes(0);
+    if (!queue || !copies || !cause || !variant || !kick || !pieces || !bytes) {
+        return first_problem(queue, copies, cause, variant, kick, pieces, bytes);
+    }
+    OfferChains chains{.queue = static_cast<std::uint32_t>(*queue),
+                       .copies = static_cast<std::uint32_t>(*copies),
+                       .cause = static_cast<std::uint32_t>(*cause),
+                       .variant = static_cast<std::uint32_t>(*variant),
+                       .kick = *kick == 1,
+                       .pieces = *pieces,
+                       .bytes = std::move(*bytes)};
+    if (!is_legal(chains, numbers)) {
+        return problem("pieces: no legal chain for this queue");
+    }
+    return chains;
+}
+
+Read<Action> read_enable(const Fields& fields, Profile profile) {
+    const auto queue = fields.number("queue", 0, checks::spec::numbers(profile).queues() - 1);
+    const auto on = fields.number("on", 0, 1);
+    const auto repair = fields.number("repair", 0, 1);
+    if (!queue || !on || !repair) {
+        return first_problem(queue, on, repair);
+    }
+    return SetEnable{
+        .queue = static_cast<std::uint32_t>(*queue), .on = *on == 1, .repair = *repair == 1};
+}
+
+Read<Action> read_quiet(const Fields& fields, Profile profile) {
+    const auto queue = fields.number("queue", 0, checks::spec::numbers(profile).queues() - 1);
+    const auto on = fields.number("on", 0, 1);
+    if (!queue || !on) {
+        return first_problem(queue, on);
+    }
+    return SetQuiet{.queue = static_cast<std::uint32_t>(*queue), .on = *on == 1};
+}
+
+Read<Action> read_start(const Fields& fields, Profile profile) {
+    const auto features = fields.hexadecimal("negotiated");
+    const auto left_off = fields.number("left_off", 0, checks::spec::numbers(profile).queue_mask());
+    if (!features || !left_off) {
+        return first_problem(features, left_off);
+    }
+    if (!checks::may_negotiate(*features)) {
+        return problem("negotiated: a driver cannot negotiate these features");
+    }
+    return BringUp{.features = *features, .left_off = static_cast<std::uint32_t>(*left_off)};
+}
+
+template <typename Dma>
+Read<Action> read_dma(const Fields& fields) {
+    const auto chain = fields.number("chain", 0, ~std::uint64_t{0});
+    const auto step = fields.number("step", 0, std::to_underlying(DmaStep::index));
+    if (!chain || !step) {
+        return first_problem(chain, step);
+    }
+    return Dma{.chain = *chain, .step = static_cast<DmaStep>(*step)};
+}
+
+/// The operations that only a card with queues has.
+Read<Action> read_queue_action(const Fields& fields, std::string_view kind, Profile profile) {
+    if (kind == "offer") {
+        return read_offer(fields, profile);
+    }
+    if (kind == "doorbell") {
+        return with_number(fields, "queue", checks::spec::numbers(profile).queues() - 1,
+                           [](std::uint32_t queue) { return RingDoorbell{.queue = queue}; });
+    }
+    if (kind == "quiet") {
+        return read_quiet(fields, profile);
+    }
+    if (kind == "enable") {
+        return read_enable(fields, profile);
+    }
+    if (kind == "reset") {
+        return RequestReset{};
+    }
+    if (kind == "start") {
+        return read_start(fields, profile);
+    }
+    if (kind == "stick") {
+        return read_dma<Stick>(fields);
+    }
+    if (kind == "finish") {
+        return read_dma<FinishDma>(fields);
+    }
+    return problem(std::format("op: {} is unknown", kind));
+}
+
+Read<Action> read_action(const Fields& fields, Profile profile, bool queues) {
     const auto kind = fields.text("op");
     if (!kind) {
         return std::unexpected{kind.error()};
@@ -326,7 +480,7 @@ Read<Action> read_action(const Fields& fields, Profile profile) {
         return ReadConfig{};
     }
     if (*kind == "raise" || *kind == "lose") {
-        return read_event(fields, *kind == "lose");
+        return read_event(fields, *kind == "lose", queues);
     }
     if (*kind == "raise_queue") {
         return with_number(fields, "queue", checks::spec::numbers(profile).queues() - 1,
@@ -339,15 +493,19 @@ Read<Action> read_action(const Fields& fields, Profile profile) {
     if (*kind == "wait") {
         return Wait{};
     }
-    return problem(std::format("op: {} is unknown", *kind));
+    return read_queue_action(fields, *kind, profile);
 }
 
-Read<Operation> read_operation(const Fields& fields, Profile profile) {
+Read<Operation> read_operation(const Fields& fields, Profile profile, bool queues) {
     const auto id = fields.number("id", 0, ~std::uint64_t{0});
     const auto run = fields.number("run_ns", 0, kLongestRunNs);
-    auto action = read_action(fields, profile);
+    auto action = read_action(fields, profile, queues);
     if (!id || !run || !action) {
         return first_problem(id, run, action);
+    }
+    if (!fits(*action, queues)) {
+        return problem(std::format("op: a file of version {} has no such operation",
+                                   queues ? kQueueVersion : kReplayVersion));
     }
     Operation operation{.id = *id, .action = std::move(*action), .place = {}, .run_ns = *run};
     for (const bool after : {false, true}) {
@@ -368,7 +526,22 @@ Read<Operation> read_operation(const Fields& fields, Profile profile) {
     return operation;
 }
 
-Read<Beginning> read_beginning(const Fields& fields) {
+Read<RingPlan> read_rings(const Fields& fields, Profile profile) {
+    const auto entries = fields.number("ring_entries", kFewestEntries, most_entries(profile));
+    const auto base = fields.number("ring_base", 0, 0xFFFF);
+    const auto latencies = fields.number("latencies", 0, 0xFFFFFFFF);
+    if (!entries || !base || !latencies) {
+        return first_problem(entries, base, latencies);
+    }
+    if (!std::has_single_bit(*entries)) {
+        return problem("ring_entries: no power of two");
+    }
+    return RingPlan{.entries = static_cast<std::uint32_t>(*entries),
+                    .base = static_cast<std::uint32_t>(*base),
+                    .latencies = static_cast<std::uint32_t>(*latencies)};
+}
+
+Read<Beginning> read_beginning(const Fields& fields, Profile profile, bool queues) {
     const auto features = fields.hexadecimal("features");
     const auto time = fields.number("time_us", 0, 0xFFFFFFFF);
     const auto generation = fields.number("tbl_gen", 0, 0xFFFFFFFF);
@@ -379,10 +552,18 @@ Read<Beginning> read_beginning(const Fields& fields) {
     if (!checks::may_negotiate(*features)) {
         return problem("features: a driver cannot negotiate them");
     }
-    return Beginning{.features = *features,
-                     .time_us = static_cast<std::uint32_t>(*time),
-                     .tbl_gen = static_cast<std::uint32_t>(*generation),
-                     .cc_seq = static_cast<std::uint32_t>(*number)};
+    Beginning beginning{.features = *features,
+                        .time_us = static_cast<std::uint32_t>(*time),
+                        .tbl_gen = static_cast<std::uint32_t>(*generation),
+                        .cc_seq = static_cast<std::uint32_t>(*number)};
+    if (queues) {
+        const auto rings = read_rings(fields, profile);
+        if (!rings) {
+            return std::unexpected{rings.error()};
+        }
+        beginning.rings = *rings;
+    }
+    return beginning;
 }
 
 /// Reads line by line. Each line has to be the one that this program writes for what was
@@ -448,9 +629,9 @@ class Reader {
         if (!version) {
             return problem("no replay file: " + version.error().what);
         }
-        if (*version != kReplayVersion) {
-            return problem(std::format("version {} is unknown, this program reads version {}",
-                                       *version, kReplayVersion));
+        if (*version != kReplayVersion && *version != kQueueVersion) {
+            return problem(std::format("version {} is unknown, this program reads {} and {}",
+                                       *version, kReplayVersion, kQueueVersion));
         }
         const auto commit = fields.text("commit");
         const auto build = fields.text("build");
@@ -465,14 +646,15 @@ class Reader {
         replay_.identity = {.commit = *commit, .build = *build};
         replay_.profile = *profile == name(Profile::small) ? Profile::small : Profile::primary;
         replay_.seed = *seed;
-        return header_line(replay_.identity, replay_.profile, replay_.seed);
+        replay_.queues = *version == kQueueVersion;
+        return header_line(replay_.identity, replay_.profile, replay_.seed, replay_.queues);
     }
 
     Read<std::string> take_beginning(const Fields& fields) {
         if (open_) {
             return problem("an episode begins before the end of the last one");
         }
-        const auto beginning = read_beginning(fields);
+        const auto beginning = read_beginning(fields, replay_.profile, replay_.queues);
         if (!beginning) {
             return std::unexpected{beginning.error()};
         }
@@ -485,7 +667,7 @@ class Reader {
         if (!open_) {
             return problem("an operation outside of an episode");
         }
-        auto operation = read_operation(fields, replay_.profile);
+        auto operation = read_operation(fields, replay_.profile, replay_.queues);
         if (!operation) {
             return std::unexpected{operation.error()};
         }
@@ -493,6 +675,8 @@ class Reader {
             bytes_ += command->bytes.size();
         } else if (const auto* frame = std::get_if<SendFrame>(&operation->action)) {
             bytes_ += frame->bytes.size();
+        } else if (const auto* chains = std::get_if<OfferChains>(&operation->action)) {
+            bytes_ += chains->bytes.size();
         }
         if (bytes_ > kMostBytesOfAll) {
             return problem("the operations hold more than 256 MiB");
@@ -557,9 +741,10 @@ class Reader {
 
 }  // namespace
 
-std::string header_line(const Identity& identity, Profile profile, std::uint64_t seed) {
+std::string header_line(const Identity& identity, Profile profile, std::uint64_t seed,
+                        bool queues) {
     return Line{}
-        .number("replay", kReplayVersion)
+        .number("replay", queues ? kQueueVersion : kReplayVersion)
         .text("commit", identity.commit)
         .text("build", identity.build)
         .text("profile", name(profile))
@@ -568,12 +753,17 @@ std::string header_line(const Identity& identity, Profile profile, std::uint64_t
 }
 
 std::string episode_line(const Beginning& beginning) {
-    return Line{}
-        .text("features", hex64(beginning.features))
+    Line line;
+    line.text("features", hex64(beginning.features))
         .number("time_us", beginning.time_us)
         .number("tbl_gen", beginning.tbl_gen)
-        .number("cc_seq", beginning.cc_seq)
-        .str();
+        .number("cc_seq", beginning.cc_seq);
+    if (beginning.rings) {
+        line.number("ring_entries", beginning.rings->entries)
+            .number("ring_base", beginning.rings->base)
+            .number("latencies", beginning.rings->latencies);
+    }
+    return line.str();
 }
 
 std::string operation_line(const Operation& operation) {
@@ -601,7 +791,7 @@ std::string ending_line(std::string_view text, Ending ending, const Failure& fai
 }
 
 std::string to_text(const Replay& replay) {
-    std::string text = header_line(replay.identity, replay.profile, replay.seed);
+    std::string text = header_line(replay.identity, replay.profile, replay.seed, replay.queues);
     for (const RecordedEpisode& recorded : replay.episodes) {
         text += episode_line(recorded.episode.beginning);
         for (const Operation& operation : recorded.episode.operations) {

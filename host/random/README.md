@@ -57,6 +57,7 @@ the card.
 | [random.hpp](random.hpp) | The only source of chance, with a published algorithm |
 | [generator.hpp](generator.hpp) | Traits of a seed, beginning of an episode, next operation by weights |
 | [commands.hpp](commands.hpp), [frames.hpp](frames.hpp) | Bytes for a command with one chosen fault, and for a frame with one aim |
+| [driver.hpp](driver.hpp) | What a legal driver keeps in guest memory: rings, buffers, chains that are out, the damage of a ring. Also the latency of each DMA operation |
 | [player.hpp](player.hpp) | Runs an episode on a judged card and applies the schedule |
 | [replay.hpp](replay.hpp), [shrink.hpp](shrink.hpp) | Replay files, and smaller episodes with the same failure |
 | [recording.hpp](recording.hpp) | The files of a saved run |
@@ -91,15 +92,15 @@ that it would write itself.
 
 | Line | Fields |
 | --- | --- |
-| Header | `replay`: format version 1. `commit`, with a `+` if the source had local changes. `build`: build ID. `profile`. `seed` |
-| Episode | `features`: 16 hexadecimal digits. `time_us`, `tbl_gen`, `cc_seq`: the first values |
+| Header | `replay`: format version, 2 for a card with queues and otherwise 1. `commit`, with a `+` if the source had local changes. `build`: build ID. `profile`. `seed` |
+| Episode | `features`: 16 hexadecimal digits. `time_us`, `tbl_gen`, `cc_seq`: the first values. In version 2 also `ring_entries`, `ring_base`: the first index, and `latencies`: a number that gives all of them, 0 for 1 µs each |
 | Operation | `id`. `run_ns`: how long the card runs then. `before_access` or `after_access`, if it acts inside a pass. `op` and its values |
 | End of an episode | `steps`. `hash`: final state hash |
 | Ending | `end`: `pass`, `fail`, `error` or `crash`. `check`, `rule`, `field` of a failure. `sum`: checksum of all lines above |
 
 | `op` | Values |
 | --- | --- |
-| `command` | `size`, `bytes` |
+| `command` | `size`, `bytes`. Version 1 only |
 | `frame` | `delay_ns` until its arrival, `classify_ns`, `size`, `bytes` |
 | `link` | `up`, `rate_kbit` |
 | `raise`, `lose` | `event` |
@@ -107,12 +108,25 @@ that it would write itself.
 | `hold` | `on` |
 | `config`, `wait` | None |
 
+These need version 2:
+
+| `op` | Values |
+| --- | --- |
+| `offer` | `queue`. `copies` of the chain. `cause`: 0, or the [cause](../../docs/spec/host-interface.md#rings) that the last one deserves. `variant`: which descriptor is damaged, and how. `kick`: the doorbell follows. `pieces`: one word for each descriptor, `r` or `w` and its size. `size`, `bytes`: what the device reads first |
+| `doorbell` | `queue` |
+| `quiet` | `queue`, `on`: bit 0 of `avail.flags` |
+| `enable` | `queue`, `on`. `repair`: undo the damage first |
+| `reset` | None |
+| `start` | `negotiated`: feature bits. `left_off`: one bit for each queue that stays disabled |
+| `stick`, `finish` | `chain`: its number in the episode. `step`: 0 to 3 as in [observation.hpp](../../interface/observation.hpp) |
+
 `bytes` leaves out zeros at the end, and `size` counts them. The final state hash covers
 every entry of the record and the active settings at the end. A FNV-1a checksum shows
 damage. It does not protect against a person, so all values are checked too.
 
 The same commit gives the same operations and hashes with every compiler. Only `build`
-differs. A file of another commit is refused, because its record cannot be promised.
+differs. A file of another commit is refused, because its record cannot be promised. Files of version
+1 stay readable, also on a card with queues.
 After a crash or an expired step, the file ends with the operation in which it happened,
 and with `crash`.
 
@@ -122,7 +136,7 @@ and with `crash`.
 
 | File | Content |
 | --- | --- |
-| `registers.jsonl` | One line for each entry of [observation.hpp](../../interface/observation.hpp), with the fields `number`, `time_ns`, `kind`, `address` and `value`. The last line has the kind `closed`. Without it the file is not complete |
+| `registers.jsonl` | One line for each entry of [observation.hpp](../../interface/observation.hpp), with the fields `number`, `time_ns`, `kind`, `address`, `value` and `guest`. The last line has the kind `closed`. Without it the file is not complete |
 | `firmware.bin` | The 8 KiB of [retained RAM](../../docs/spec/management.md#retained-ram-layout), as far as the accesses show it. A word that nobody has read or written since the power-on is 0 |
 
 ## Fuzzing

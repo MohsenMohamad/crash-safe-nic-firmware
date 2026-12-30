@@ -15,7 +15,10 @@
 /// file comes from outside, so every line is checked before anything runs.
 namespace nic::random {
 
+/// Of a card without queues, as in stage 2.
 inline constexpr std::uint32_t kReplayVersion = 1;
+/// Of a card with queues. It has rings and their operations, and no slot for commands.
+inline constexpr std::uint32_t kQueueVersion = 2;
 
 /// The program that wrote a file.
 struct Identity {
@@ -39,6 +42,7 @@ struct Replay {
     Identity identity;
     Profile profile = Profile::primary;
     std::uint64_t seed = 0;
+    bool queues = false;  ///< Version 2.
     std::vector<RecordedEpisode> episodes;
     Ending ending = Ending::pass;
     Failure failure;  ///< With Ending::fail.
@@ -47,8 +51,8 @@ struct Replay {
 
 // The lines of a file, each with its end. A run writes them one by one, so that a crash
 // leaves everything up to the operation that caused it.
-[[nodiscard]] std::string header_line(const Identity& identity, Profile profile,
-                                      std::uint64_t seed);
+[[nodiscard]] std::string header_line(const Identity& identity, Profile profile, std::uint64_t seed,
+                                      bool queues = false);
 [[nodiscard]] std::string episode_line(const Beginning& beginning);
 [[nodiscard]] std::string operation_line(const Operation& operation);
 [[nodiscard]] std::string episode_end_line(std::uint64_t steps, std::uint64_t hash);
