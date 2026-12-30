@@ -44,14 +44,13 @@ with the same settings. The [specification](docs/spec/behavior.md) has the exact
   how often the card interrupts.
 - An unmodified Ubuntu kernel uses the simulated card with its normal driver. The firmware
   starts the packet queues and carries out the commands that the driver sends, and pings
-  are answered. The driver cannot be stopped and started again yet.
+  are answered. The driver can be stopped and started again.
 - The firmware also compiles for a 32-bit RISC-V processor. That version runs in an
   emulator, where it must talk to the card exactly as the normal one does.
 
-Next, the packet queues learn to stop and to go on, and to interrupt Linux less often.
-Then comes the test the project is named after: crash the firmware at every single access
-to the card, and compare the result with a run that never crashed. The
-[plan](docs/plan.md) has all the steps.
+Next, the packet queues learn to interrupt Linux less often. Then comes the test the
+project is named after: crash the firmware at every single access to the card, and compare
+the result with a run that never crashed. The [plan](docs/plan.md) has all the steps.
 
 ## Try it
 
