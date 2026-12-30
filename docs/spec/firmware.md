@@ -265,7 +265,11 @@ nothing holds an old generation. Otherwise the TABLE event or the sweep continue
 - **CCX-05** If one DMA operation never finishes, a command completes within 120 ms, through recovery of the stuck queue. Each further stuck operation of the control queue adds at most 95 ms.
 
 A command *completes* when its status byte is visible to the host. The [table of the
-deadlines](#deadlines-in-numbers) shows the sums.
+deadlines](#deadlines-in-numbers) shows the sums. The times of CCX-04 and CCX-05 hold
+while the control queue may run: it is host-enabled, no reset is requested and its ring
+is good. They start again when the host enables the queue, and when a test stops holding
+an old generation without a frame. After a bad ring a command waits until the host has
+stopped and enabled the queue again (QRC-02).
 
 One *execution* is one run from step 1 to step 6, over several passes if it waits.
 An execution that waits continues in a TABLE pass. This pass reads TBL_OLDEST and
