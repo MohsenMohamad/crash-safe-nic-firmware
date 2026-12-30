@@ -10,6 +10,6 @@ add_library(machine STATIC machine.cpp native_cpu.c)
 target_link_libraries(machine PUBLIC model)
 
 # The stage whose parts are complete, by docs/automation.md.
-set_target_properties(model machine PROPERTIES NIC_STAGE 2 NIC_PART 1)
+set_target_properties(model machine PROPERTIES NIC_STAGE 2 NIC_PART 2)
 
 add_subdirectory(tests)

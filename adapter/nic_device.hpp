@@ -64,10 +64,10 @@ class NicDevice final : private Observer, private Wire {
 
     struct Queue {
         std::uint16_t size = 0;
-        /// Of a SET_VRING_BASE that the machine has not got yet.
-        std::optional<std::uint16_t> base;
-        RingAddresses addresses;   ///< Of the QEMU process.
-        bool ring_changed = true;  ///< Since the machine got it.
+        std::uint16_t base = 0;     ///< Of the last SET_VRING_BASE.
+        bool base_is_next = false;  ///< The queue has not entered RUN since then.
+        RingAddresses addresses;    ///< Of the QEMU process.
+        bool ring_changed = true;   ///< Since the machine got it.
         UniqueFd kick;
         UniqueFd call;
         bool enabled = false;
@@ -83,6 +83,7 @@ class NicDevice final : private Observer, private Wire {
     void sent(std::uint64_t time_ns, std::span<const std::byte> frame) noexcept override;
     [[nodiscard]] std::optional<Chain> last_fetched(std::uint32_t queue) const;
     void end_chain(std::uint64_t chain);
+    void note_run(std::uint32_t queue);
     static void signal(const Queue& queue);
 
     [[nodiscard]] Handled on_socket();
@@ -107,6 +108,7 @@ class NicDevice final : private Observer, private Wire {
 
     [[nodiscard]] std::uint64_t offered_features() const;
     [[nodiscard]] std::uint16_t next_index(std::uint32_t queue) const;
+    [[nodiscard]] std::uint32_t state(std::uint32_t queue) const;
     [[nodiscard]] bool is_stopped(std::uint32_t queue) const;
 
     LineSink sink_;

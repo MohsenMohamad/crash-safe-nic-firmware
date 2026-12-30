@@ -9,7 +9,7 @@ add_executable(nic_device nic_device_main.cpp)
 target_link_libraries(nic_device PRIVATE adapter machine firmware)
 
 # The part of stage 3 that is complete, by docs/automation.md.
-set_target_properties(adapter PROPERTIES NIC_PART 1)
+set_target_properties(adapter PROPERTIES NIC_PART 2)
 
 add_executable(fixed_device fixed_device_main.cpp)
 target_link_libraries(fixed_device PRIVATE adapter)
