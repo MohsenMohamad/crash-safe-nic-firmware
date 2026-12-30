@@ -36,6 +36,11 @@ constexpr std::size_t kMemory = 0x40000;
 constexpr std::uint64_t kBuffers = 0x20000;  // Behind the rings.
 constexpr std::uint32_t kHeader = sizeof(virtio::NetHeader);
 
+// Q_STATE.
+constexpr std::uint32_t kDisabled = 0;
+constexpr std::uint32_t kRun = 1;
+constexpr std::uint32_t kHalted = 4;
+
 constexpr std::uint64_t kFeatures = 0x1020000100CF0020;  // HIF-01.
 constexpr std::uint64_t kProtocol = std::uint64_t{1} << 30U;
 
@@ -139,11 +144,15 @@ class Process : public testing::Test {
         const RingSetup& ring = rings_.at(queue)->setup();
         send_state(Request::set_vring_num, queue, ring.size);
         send_state(Request::set_vring_base, queue, base);
+        send_addresses(queue);
+        send_kick(queue);
+    }
+    void send_addresses(std::uint32_t queue) {
+        const RingSetup& ring = rings_.at(queue)->setup();
         constexpr std::uint64_t kShift = kUser - kGuest;
         send(Request::set_vring_addr,
              FrontEnd::payload(queue, std::uint32_t{0}, ring.descriptors + kShift,
                                ring.used + kShift, ring.available + kShift, std::uint64_t{0}));
-        send_kick(queue);
     }
     void send_kick(std::uint32_t queue) {
         send(Request::set_vring_kick, FrontEnd::payload(std::uint64_t{queue}),
@@ -157,6 +166,9 @@ class Process : public testing::Test {
     void start() {
         connect();
         send(Request::set_features, FrontEnd::payload(kFeatures | kProtocol));
+        start_rings();
+    }
+    void start_rings() {
         send_memory(memory_);
         for (std::uint32_t queue = 0; queue < kQueueCount; ++queue) {
             send_ring(queue, 0);
@@ -170,8 +182,22 @@ class Process : public testing::Test {
         }
         run(kMs);
         for (std::uint32_t queue = 0; queue < kQueueCount; ++queue) {
-            EXPECT_EQ(state(queue), 1);
+            EXPECT_EQ(state(queue), kRun);
         }
+    }
+    /// Leaves the machine ahead of the clock by one pass. So it does nothing until run().
+    void hold() {
+        machine_->raise_event(EVENT_MBOX);
+        serve();
+    }
+    /// The messages of QEMU 10.2 for a queue that stops. Returns the index of the reply.
+    std::uint32_t stop(std::uint32_t queue) {
+        send_state(Request::set_vring_enable, queue, 0);
+        send_state(Request::get_vring_base, queue, 0);
+        run(kMs);
+        const Bytes reply = front_end_.reply(Request::get_vring_base).value_or(Bytes(8, 0xFF));
+        EXPECT_EQ(reply.at(0), queue);
+        return reply.at(4) | (std::uint32_t{reply.at(5)} << 8U);
     }
 
     [[nodiscard]] std::uint32_t state(std::uint32_t queue) const {
@@ -423,7 +449,7 @@ TEST_F(Process, RingOutsideGuestMemory) {
     EXPECT_FALSE(has_fault(tee_->entries()));
 }
 
-/// VHU-04, as far as a queue can stop yet.
+/// VHU-04
 TEST_F(Process, BaseOfAQueueThatNeverRan) {
     connect();
     send_memory(memory_);
@@ -446,16 +472,149 @@ TEST_F(Process, BaseOfAQueueThatNeverRan) {
 /// The reply waits for the queue, and so does every later message.
 TEST_F(Process, StopOfAQueueThatRuns) {
     start();
-    static_cast<void>(take_lines());
+    hold();
+    transmit(1, ping(1));
+    serve();
     send_state(Request::set_vring_enable, 1, 0);
     send_state(Request::get_vring_base, 1, 0);
     send(Request::get_queue_num);
-    run(5 * kMs);
+    EXPECT_EQ(state(1), kRun);
     EXPECT_FALSE(front_end_.reply(Request::get_vring_base));
-    EXPECT_EQ(take_lines(), Lines{});
-    front_end_.close();
     run(kMs);
+    EXPECT_EQ(state(1), kHalted);
+    EXPECT_EQ(front_end_.reply(Request::get_vring_base),
+              FrontEnd::payload(std::uint32_t{1}, std::uint32_t{1}));
+    EXPECT_TRUE(front_end_.reply(Request::get_queue_num));
+    EXPECT_EQ(rings_.at(1)->used_index(), 1);
+}
+
+TEST_F(Process, EndOfTheConnectionWhileAQueueStops) {
+    start();
+    static_cast<void>(take_lines());
+    hold();
+    send_state(Request::get_vring_base, 1, 0);
+    EXPECT_EQ(state(1), kRun);
+    front_end_.close();
+    serve();
     EXPECT_EQ(take_lines(), Lines{R"({"event":"disconnect","reason":"closed"})"});
+}
+
+/// The messages of a guest that is paused: the queues go on, without a reset.
+TEST_F(Process, PauseOfAGuest) {
+    start();
+    transmit(1, ping(1));
+    run(kMs);
+    static_cast<void>(take_lines());
+    for (std::uint32_t queue = 0; queue < kQueueCount; ++queue) {
+        EXPECT_EQ(stop(queue), queue == 1 ? 1 : 0);
+    }
+    transmit(1, ping(2));  // Nobody listens to this kick.
+    run(kMs);
+    EXPECT_EQ(rings_.at(1)->used_index(), 1);
+    for (std::uint32_t queue = 0; queue < kControlQueue; ++queue) {
+        send_ring(queue, queue == 1 ? 1 : 0);
+        send_state(Request::set_vring_enable, queue, 1);
+    }
+    run(kMs);
+    EXPECT_EQ(rings_.at(1)->used_index(), 2);
+    EXPECT_EQ(state(kControlQueue), kHalted);
+    EXPECT_EQ(
+        take_lines(),
+        Lines{R"({"event":"echo_request","identifier":4660,"sequence":2,"delivered":false})"});
+    EXPECT_FALSE(has_fault(tee_->entries()));
+}
+
+/// The messages of a driver that is loaded again: a reset, and every ring from 0.
+TEST_F(Process, ReloadOfTheDriver) {
+    start();
+    for (std::uint8_t number = 0; number < 3; ++number) {
+        transmit(1, ping(number));
+        run(kMs);
+        static_cast<void>(command({4, 0, 1, 0}));
+        run(kMs);
+    }
+    for (std::uint32_t queue = 0; queue < kQueueCount; ++queue) {
+        EXPECT_EQ(stop(queue), queue == 1 || queue == kControlQueue ? 3 : 0);
+        rings_.at(queue) = std::make_unique<DriverRing>(ram_, kGuest + (queue * DriverRing::BYTES),
+                                                        std::uint16_t{256});
+        static_cast<void>(calls_.at(queue).take());
+    }
+    static_cast<void>(take_lines());
+    start_rings();
+    transmit(1, ping(7));
+    static_cast<void>(command({4, 0, 1, 0}));
+    run(kMs);
+    EXPECT_EQ(rings_.at(1)->used_index(), 1);
+    EXPECT_EQ(
+        take_lines(),
+        (Lines{
+            R"({"event":"control_queue_base","value":0})", R"({"event":"driver_ready"})",
+            R"({"event":"echo_request","identifier":4660,"sequence":7,"delivered":false})",
+            R"({"event":"control","class":4,"command":0,"length":2,"data":"0100","status":0})"}));
+    device_.finish();
+    EXPECT_EQ(take_lines().at(1),
+              R"({"event":"queue","queue":1,"fetched":4,"returned":4,"discarded":0})");
+    EXPECT_FALSE(has_fault(tee_->entries()));
+}
+
+/// VHU-04: a new base is the answer until the queue runs, also if the device has the ring.
+TEST_F(Process, BaseOfAHaltedQueue) {
+    start();
+    transmit(1, ping(1));
+    run(kMs);
+    EXPECT_EQ(stop(1), 1);
+    EXPECT_EQ(stop(1), 1);
+    hold();
+    send_ring(1, 90);
+    send_state(Request::set_vring_enable, 1, 1);
+    EXPECT_EQ(machine_->peek(queue_at(1, REG_Q_HOST) - REGISTER_BASE), 1);
+    EXPECT_EQ(state(1), kHalted);  // No time has passed for the firmware.
+    EXPECT_EQ(stop(1), 90);
+    // Once it has run, the index of the device counts. RESUME has not used the base.
+    send_kick(1);
+    send_state(Request::set_vring_enable, 1, 1);
+    run(kMs);
+    EXPECT_EQ(state(1), kRun);
+    EXPECT_EQ(stop(1), 1);
+}
+
+/// A new place of the ring does not change the base that START takes after a reset.
+TEST_F(Process, NewAddressKeepsTheBase) {
+    start();
+    transmit(3, ping(1));
+    run(kMs);
+    EXPECT_EQ(stop(3), 1);
+    rings_.at(3) =
+        std::make_unique<DriverRing>(ram_, kGuest + (9 * DriverRing::BYTES), std::uint16_t{256});
+    send_addresses(3);
+    send_kick(3);
+    send_state(Request::set_vring_enable, 3, 1);
+    machine_->request_reset();
+    run(kMs);
+    EXPECT_EQ(state(3), kRun);
+    EXPECT_EQ(machine_->next_fetch(3), 0);
+}
+
+/// A reset gives up the chain in flight, and START fetches it again.
+TEST_F(Process, DiscardedChain) {
+    start();
+    EXPECT_EQ(stop(kControlQueue), 0);
+    static_cast<void>(take_lines());
+    hold();
+    transmit(1, ping(1));
+    serve();
+    send_state(Request::set_vring_base, kControlQueue, 0);
+    run(kMs);
+    EXPECT_EQ(state(1), kDisabled);
+    EXPECT_EQ(rings_.at(1)->used_index(), 0);
+    send_kick(kControlQueue);
+    send_state(Request::set_vring_enable, kControlQueue, 1);
+    run(kMs);
+    EXPECT_EQ(rings_.at(1)->used_index(), 1);
+    device_.finish();
+    EXPECT_TRUE(std::ranges::contains(
+        take_lines(), R"({"event":"queue","queue":1,"fetched":2,"returned":1,"discarded":1})"));
+    EXPECT_FALSE(has_fault(tee_->entries()));
 }
 
 /// VHU-10.
@@ -483,6 +642,7 @@ TEST_F(Process, EndOfTheConnection) {
     EXPECT_TRUE(device_.waits().empty());
     for (std::uint32_t queue = 0; queue < kQueueCount; ++queue) {
         EXPECT_EQ(machine_->peek(queue_at(queue, REG_Q_HOST) - REGISTER_BASE), 0);
+        EXPECT_EQ(state(queue), kHalted);
     }
     run(300 * kMs);  // The firmware goes on and feeds its watchdog.
     EXPECT_EQ(machine_->peek(REG_BOOT_COUNT), 1);

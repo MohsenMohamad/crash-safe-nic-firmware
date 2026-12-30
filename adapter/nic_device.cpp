@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -40,6 +41,7 @@ constexpr std::uint64_t kProtocolFeatures = (1U << 0U) | (1U << 3U) | (1U << 5U)
 
 // Q_STATE.
 constexpr std::uint32_t kDisabled = 0;
+constexpr std::uint32_t kRun = 1;
 constexpr std::uint32_t kHalted = 4;
 
 constexpr std::uint32_t queue_register(std::uint32_t queue, std::uint32_t offset) {
@@ -143,6 +145,12 @@ void NicDevice::observe(const Observation& entry) noexcept {
         case Observed::discard:
             end_chain(entry.guest);
             break;
+        case Observed::pending:
+            // QUE-01: every change of a queue comes by here.
+            if (entry.address - REGISTER_BASE == REG_QUEUE_PENDING) {
+                note_run(static_cast<std::uint32_t>(std::countr_zero(entry.value)));
+            }
+            break;
         case Observed::notify:
             signal(queues_.at(entry.address));
             break;
@@ -190,6 +198,13 @@ void NicDevice::end_chain(std::uint64_t chain) {
     if (found != chains_.end()) {
         --found->second->chains;
         chains_.erase(found);
+    }
+}
+
+/// VHU-04: from here on the device counts, and no longer the front-end.
+void NicDevice::note_run(std::uint32_t queue) {
+    if (state(queue) == kRun) {
+        queues_.at(queue).base_is_next = false;
     }
 }
 
@@ -372,6 +387,7 @@ NicDevice::Handled NicDevice::set_ring_part(const Message& message) {
         return {};
     }
     queue.base = value;
+    queue.base_is_next = true;
     if (state.queue == kControlQueue) {
         record_.add("control_queue_base", std::format(R"("value":{})", value));
         if (value == 0) {
@@ -432,7 +448,6 @@ NicDevice::Handled NicDevice::update(std::uint32_t index) {
         }
         machine_->set_ring(index, *setup);
         queue.ring_changed = false;
-        queue.base.reset();
     }
     queue.on = wanted;
     machine_->set_host_enable(index, wanted);
@@ -456,7 +471,7 @@ std::optional<RingSetup> NicDevice::translated(std::uint32_t index) const {
                      .available = *available,
                      .used = *used,
                      .size = queue.size,
-                     .base = next_index(index)};
+                     .base = queue.base};
 }
 
 /// VHU-04: answers GET_VRING_BASE as soon as the queue has stopped.
@@ -474,14 +489,18 @@ std::uint64_t NicDevice::offered_features() const {
            machine_->peek(REG_FEAT_OFFER_LOW);
 }
 
-/// VHU-04: the base of the last SET_VRING_BASE until the machine goes on from there.
+/// VHU-04
 std::uint16_t NicDevice::next_index(std::uint32_t queue) const {
-    return queues_.at(queue).base.value_or(machine_->next_fetch(queue));
+    const Queue& own = queues_.at(queue);
+    return own.base_is_next ? own.base : machine_->next_fetch(queue);
+}
+
+std::uint32_t NicDevice::state(std::uint32_t queue) const {
+    return machine_->peek(queue_register(queue, REG_Q_STATE));
 }
 
 bool NicDevice::is_stopped(std::uint32_t queue) const {
-    const std::uint32_t state = machine_->peek(queue_register(queue, REG_Q_STATE));
-    return state == kDisabled || state == kHalted;
+    return state(queue) == kDisabled || state(queue) == kHalted;
 }
 
 }  // namespace nic
