@@ -12,13 +12,10 @@
 
 #include "host/random/player.hpp"
 #include "host/random/replay.hpp"
+#include "interface/testbench.hpp"
 
 /// A seed from its first to its last episode, and the verdict on several seeds.
 namespace nic::random {
-
-/// The counts of host/checks/coverage.hpp by name. A seed runs in a process of its own,
-/// so they reach the program that adds them up as text.
-using Counts = std::map<std::string, std::uint64_t>;
 
 struct SeedReport {
     State state = State::error;
@@ -64,15 +61,22 @@ void run_seed(const Card& card, const SeedRun& run,
 /// What several seeds of one profile have reached together.
 class Total {
   public:
+    explicit Total(Profile profile = Profile::primary, bool queues = false)
+        : profile_{profile}, queues_{queues} {}
+
     void add(const SeedReport& report);
     [[nodiscard]] std::uint64_t steps() const { return steps_; }
     [[nodiscard]] const Counts& bins() const { return bins_; }
     [[nodiscard]] const Counts& activity() const { return activity_; }
     /// What docs/verification/plan.md asks for and is not there: a step, 10 hits in each
-    /// bin, the minimum activity, and a sample for each check. One line for each.
+    /// bin, the minimum activity, and a sample for each check. One line for each. On a card
+    /// with queues a smaller set than the one for qualification needs its share of the
+    /// activity, and no hits in the bins of the queues.
     [[nodiscard]] std::vector<std::string> missing() const;
 
   private:
+    Profile profile_;
+    bool queues_;
     std::uint64_t steps_ = 0;
     Counts bins_;
     Counts activity_;
@@ -80,5 +84,10 @@ class Total {
 };
 /// The smallest number of this activity that the qualification set needs.
 [[nodiscard]] std::uint64_t minimum_of(std::string_view activity);
+/// The steps of one profile in the qualification set.
+inline constexpr std::uint64_t kQualificationSteps = 20ULL * 200'000;
+/// Whether a correct firmware can come to this bin of the queues. The others of
+/// docs/verification/plan.md need its tests with a wrong one.
+[[nodiscard]] bool is_reachable(std::string_view bin);
 
 }  // namespace nic::random

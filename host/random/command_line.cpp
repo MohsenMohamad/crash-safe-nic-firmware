@@ -280,7 +280,8 @@ int run_one(const Options& options, const Program& program, std::ostream& out) {
     try {
         const Card card{.profile = options.profiles.front(),
                         .make = program.make,
-                        .step_limit = scaled(kStepLimit)};
+                        .step_limit = scaled(kStepLimit),
+                        .queues = program.queues};
         run_seed(card,
                  {.seed = options.seeds.front(),
                   .steps = options.steps,
@@ -300,7 +301,11 @@ int run_one(const Options& options, const Program& program, std::ostream& out) {
 class Campaign {
   public:
     Campaign(Options options, Program program, std::ostream& out)
-        : options_{std::move(options)}, program_{std::move(program)}, out_{&out} {}
+        : options_{std::move(options)},
+          program_{std::move(program)},
+          out_{&out},
+          totals_{Total{Profile::primary, program_.queues},
+                  Total{Profile::small, program_.queues}} {}
 
     State run() {
         for (const Profile profile : options_.profiles) {
@@ -353,8 +358,10 @@ class Campaign {
             works_.push_back(program(seed_command(program_, profile, job.run)));
             return;
         }
-        const Card card{
-            .profile = profile, .make = program_.make, .step_limit = scaled(kStepLimit)};
+        const Card card{.profile = profile,
+                        .make = program_.make,
+                        .step_limit = scaled(kStepLimit),
+                        .queues = program_.queues};
         works_.emplace_back([job, card](const auto& send) {
             run_seed(card, job.run, [&](const SeedReport& report) { send(to_text(report)); });
         });
@@ -447,6 +454,9 @@ State run_file(const Options& options, const Program& program, std::ostream& out
     if (!std::ranges::contains(options.profiles, replay->profile)) {
         return error(out, std::format("the file is for the profile {}", name(replay->profile)));
     }
+    if (replay->queues && !program.queues) {
+        return error(out, "the file needs a card with part 2 of stage 3");
+    }
     const std::optional<std::string> other = foreign(replay->identity, this_program());
     if (other && !options.other_program) {
         return error(out, *other + ". --other-program runs it without comparing the record");
@@ -454,7 +464,8 @@ State run_file(const Options& options, const Program& program, std::ostream& out
     const Card card{.profile = replay->profile,
                     .make = program.make,
                     .step_limit = scaled(kStepLimit),
-                    .save = options.save};
+                    .save = options.save,
+                    .queues = program.queues};
     const std::array<Work, 1> work = {
         [&](const auto& send) { send(to_text(rerun(card, *replay, !other))); }};
     const std::vector<WorkResult> results = run_workers(work, 1, scaled(options.limit));

@@ -4,12 +4,16 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "host/checks/check.hpp"
 #include "host/checks/coverage.hpp"
+#include "host/checks/queue_coverage.hpp"
+#include "host/checks/spec.hpp"
 #include "host/checks/suite.hpp"
 #include "host/random/generator.hpp"
 #include "host/random/player.hpp"
@@ -23,9 +27,9 @@ namespace {
 /// The same numbers with every compiler, and with and without the sanitizers. A change of
 /// the generator, the stand-in or the record changes them.
 TEST(Seed17, HasTheSameRecordInEveryBuild) {
-    const auto hash = [](Profile profile) {
+    const auto hash = [](Profile profile, bool queues = false) {
         std::uint64_t result = 0;
-        run_seed({.profile = profile, .make = with(Flaw::none)},
+        run_seed({.profile = profile, .make = with(Flaw::none, queues), .queues = queues},
                  {.seed = 17, .steps = 1'000, .identity = {}, .directory = {}},
                  [&](const SeedReport& report) {
                      EXPECT_EQ(report.state, State::pass) << report.reason;
@@ -35,6 +39,8 @@ TEST(Seed17, HasTheSameRecordInEveryBuild) {
     };
     EXPECT_EQ(hash(Profile::primary), 0xE4A1B37487512F48U);
     EXPECT_EQ(hash(Profile::small), 0xA28D8572B009D03AU);
+    EXPECT_EQ(hash(Profile::primary, true), 0x14D8A176066383EEU);
+    EXPECT_EQ(hash(Profile::small, true), 0x159D9546D546191CU);
 }
 
 TEST(SeedReport, ComesBackFromItsTextAndTheLastCompleteOneCounts) {
@@ -114,6 +120,74 @@ TEST(Total, AsksForEachBinAndEachCheck) {
         less.judged.erase(check);
         EXPECT_EQ(missing(less), std::vector{check + " never had anything to judge"});
     }
+}
+
+/// Everything that a set of this size needs on a card with queues, and nothing more.
+SeedReport just_enough(Profile profile, std::uint64_t steps) {
+    SeedReport report;
+    report.steps = steps;
+    const auto share = [&](std::uint64_t least) {
+        return least == 0 ? 0 : std::max<std::uint64_t>(least * steps / kQualificationSteps, 1);
+    };
+    const checks::Coverage names;
+    for (const auto& [name, count] : names.bins()) {
+        report.bins[name] = 10;
+    }
+    const checks::QueueCoverage of_queues{checks::spec::numbers(profile).pairs};
+    for (const auto& [name, count] : of_queues.bins()) {
+        report.bins[name] = steps == kQualificationSteps && is_reachable(name) ? 10 : 0;
+    }
+    for (const auto& [name, count] : names.activity()) {
+        report.activity[name] = share(minimum_of(name));
+    }
+    report.activity["resets"] = share(200);
+    report.activity["forced stops"] = share(200);
+    for (const std::string_view reason :
+         {"QUEUE", "NO_BUFFER", "BUFFER_SIZE", "DISCARD", "RING_ERROR"}) {
+        report.activity[std::format("drops with {}", reason)] = share(10'000);
+    }
+    for (const checks::CheckId check : checks_of(true)) {
+        report.judged.emplace(checks::name(check));
+    }
+    return report;
+}
+
+TEST(Total, AsksForTheQueuesOfTheQualificationSet) {
+    for (const Profile profile : {Profile::primary, Profile::small}) {
+        const auto missing = [&](const SeedReport& one) {
+            Total total{profile, true};
+            total.add(one);
+            return total.missing();
+        };
+        for (const std::uint64_t steps : {kQualificationSteps, std::uint64_t{160'000}}) {
+            const SeedReport report = just_enough(profile, steps);
+            ASSERT_EQ(missing(report), std::vector<std::string>{}) << steps;
+            for (const auto& [name, count] : report.activity) {
+                SeedReport less = report;
+                less.activity[name] = count - (count == 0 ? 0 : 1);
+                ASSERT_EQ(missing(less).size(), count == 0 ? 0 : 1) << name;
+            }
+            for (const auto& [name, count] : report.bins) {
+                SeedReport less = report;
+                less.bins[name] = 0;
+                ASSERT_EQ(missing(less).size(), count == 0 ? 0 : 1) << name;
+            }
+        }
+    }
+}
+
+/// By docs/spec/firmware.md the reconciler writes 9 of the 36 pairs. Two more come from a
+/// queue that reaches HALTED in between.
+TEST(Total, KnowsTheBinsThatNeedAWrongFirmware) {
+    const checks::QueueCoverage names{4};
+    std::uint64_t unreachable = 0;
+    for (const auto& [name, count] : names.bins()) {
+        unreachable += is_reachable(name) ? 0 : 1;
+    }
+    EXPECT_EQ(unreachable, 25);
+    EXPECT_FALSE(is_reachable("X-05 RUN, START"));
+    EXPECT_TRUE(is_reachable("X-05 HALTED, FORCE"));
+    EXPECT_TRUE(is_reachable("X-05 START without DRIVER_OK"));
 }
 
 }  // namespace

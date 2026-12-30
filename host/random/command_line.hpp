@@ -15,6 +15,8 @@ struct Program {
     checks::JudgedMachine::Make make;
     /// Starts a program for the same cards: a path, and words that go before the command.
     std::vector<std::string> start;
+    /// Whether these cards have part 2 of stage 3.
+    bool queues = false;
 };
 /// The path of the program that runs.
 inline constexpr const char* kThisProgram = "/proc/self/exe";

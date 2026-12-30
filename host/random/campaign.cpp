@@ -1,6 +1,7 @@
 #include "host/random/campaign.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdint>
 #include <filesystem>
@@ -18,6 +19,8 @@
 
 #include "host/checks/check.hpp"
 #include "host/checks/coverage.hpp"
+#include "host/checks/queue_coverage.hpp"
+#include "host/checks/spec.hpp"
 #include "host/checks/suite.hpp"
 #include "host/random/generator.hpp"
 #include "host/random/hash.hpp"
@@ -56,9 +59,9 @@ class File {
 /// The files of one seed. Every function does nothing without a directory.
 class Files {
   public:
-    Files(const SeedRun& run, Profile profile)
+    Files(const SeedRun& run, const Card& card)
         : directory_{run.directory},
-          header_{header_line(run.identity, profile, run.seed)},
+          header_{header_line(run.identity, card.profile, run.seed, card.queues)},
           recorded_{header_} {
         if (!directory_) {
             return;
@@ -122,6 +125,12 @@ Ending ending_of(State state) {
             break;
     }
     return Ending::error;
+}
+
+void add(Counts& sum, const Counts& counts) {
+    for (const auto& [name, count] : counts) {
+        sum[name] += count;
+    }
 }
 
 void add_episode(SeedReport& report, const Played& played) {
@@ -193,12 +202,14 @@ std::optional<SeedReport> parse_report(std::string_view text) {
 
 void run_seed(const Card& card, const SeedRun& run,
               const std::function<void(const SeedReport&)>& send) {
-    Generator generator{run.seed, card.profile};
-    Files files{run, card.profile};
+    Generator generator{run.seed, card.profile, card.queues};
+    Files files{run, card};
     SeedReport report;
     report.reason = "no step was executed";
     report.traits = to_string(generator.traits());
     checks::Coverage coverage;
+    Counts queue_bins;
+    Counts queue_activity;
     Hash hash;
     RecordedEpisode last;
     Played played;
@@ -224,16 +235,21 @@ void run_seed(const Card& card, const SeedRun& run,
             break;
         }
         coverage.add(played.coverage);
+        add(queue_bins, played.queue_bins);
+        add(queue_activity, played.queue_activity);
     }
     report.hash = hash.value();
     report.bins = coverage.bins();
     report.activity = coverage.activity();
+    add(report.bins, queue_bins);
+    add(report.activity, queue_activity);
     if (report.state != State::pass && report.episodes != 0) {
         last.steps = played.steps;
         last.hash = played.hash;
         Replay replay{.identity = run.identity,
                       .profile = card.profile,
                       .seed = run.seed,
+                      .queues = card.queues,
                       .episodes = {last},
                       .ending = ending_of(played.state),
                       .failure = played.failure};
@@ -287,22 +303,33 @@ SeedReport rerun(const Card& card, const Replay& replay, bool same_program) {
 
 void Total::add(const SeedReport& report) {
     steps_ += report.steps;
-    for (const auto& [name, count] : report.bins) {
-        bins_[name] += count;
-    }
-    for (const auto& [name, count] : report.activity) {
-        activity_[name] += count;
-    }
+    random::add(bins_, report.bins);
+    random::add(activity_, report.activity);
     judged_.insert(report.judged.begin(), report.judged.end());
 }
 
 std::uint64_t minimum_of(std::string_view activity) {
     constexpr std::uint64_t kCommands = 1'000;
     constexpr std::uint64_t kDropsOfEachReason = 10'000;
+    constexpr std::uint64_t kResetsAndForcedStops = 200;
     if (activity.starts_with("drops")) {
         return kDropsOfEachReason;
     }
+    if (activity == kResets || activity == kForcedStops) {
+        return kResetsAndForcedStops;
+    }
     return activity.ends_with("commands") ? kCommands : 0;
+}
+
+bool is_reachable(std::string_view bin) {
+    // The commands of the reconciler, and those that the races R11 and R13 make illegal.
+    constexpr std::array<std::string_view, 11> kCommands = {
+        "DISABLED, START", "RUN, STOP",     "RUN, ABORT",    "STOPPING, ABORT",
+        "ABORTING, FORCE", "HALTED, ABORT", "HALTED, FORCE", "HALTED, RELEASE",
+        "HALTED, RESUME",  "ERROR, STOP",   "ERROR, ABORT"};
+    constexpr std::string_view kStateAndCommand = "X-05 ";
+    return !bin.starts_with(kStateAndCommand) || !bin.contains(',') ||
+           std::ranges::contains(kCommands, bin.substr(kStateAndCommand.size()));
 }
 
 std::vector<std::string> Total::missing() const {
@@ -319,13 +346,31 @@ std::vector<std::string> Total::missing() const {
             lines.push_back(std::format("{}: {} of {}", name, count, least));
         }
     };
+    const bool whole = steps_ >= kQualificationSteps;
+    const auto share = [&](std::uint64_t least) {
+        return queues_ && !whole && least != 0
+                   ? std::max<std::uint64_t>(least * steps_ / kQualificationSteps, 1)
+                   : least;
+    };
     for (const auto& [name, count] : names.bins()) {
         require(bins_, name, kHitsOfEachBin);
     }
     for (const auto& [name, count] : names.activity()) {
-        require(activity_, name, minimum_of(name));
+        require(activity_, name, share(minimum_of(name)));
     }
-    for (const checks::CheckId check : checks_of(false)) {
+    if (queues_) {
+        const checks::QueueCoverage more{checks::spec::numbers(profile_).pairs};
+        for (const auto& [name, count] : more.bins()) {
+            require(bins_, name, whole && is_reachable(name) ? kHitsOfEachBin : 0);
+        }
+        for (const std::string_view name : {kResets, kForcedStops}) {
+            require(activity_, std::string{name}, share(minimum_of(name)));
+        }
+        for (const auto& [name, counter] : kQueueDrops) {
+            require(activity_, std::string{name}, share(minimum_of(name)));
+        }
+    }
+    for (const checks::CheckId check : checks_of(queues_)) {
         if (!judged_.contains(std::string{name(check)})) {
             lines.push_back(std::format("{} never had anything to judge", name(check)));
         }
