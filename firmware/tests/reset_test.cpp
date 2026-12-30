@@ -1,4 +1,4 @@
-// The host reset while every queue is DISABLED: docs/spec/firmware.md, "Host reset",
+// The steps of the host reset behind the last queue command: docs/spec/firmware.md, "Host reset",
 // HRS-01 and HRS-02.
 
 #include <gtest/gtest.h>
@@ -132,12 +132,13 @@ TEST_F(Reset, DoesNotEndWhileAQueueIsNotDisabled) {
     for (const std::uint32_t queue : {0U, 3U, 8U}) {
         SCOPED_TRACE(queue);
         const int resets = device.resets();
-        device.set_queue_state(queue, 1);
+        device.set_in_flight(queue);
+        device.set_queue_state(queue, 3);
         device.request_reset();
         EXPECT_TRUE(settle().empty());
         EXPECT_EQ(device.resets(), resets);
-        // Its own event continues the reset, in a QUEUE pass.
-        device.set_queue_state(queue, 0);
+        // Its own event continues the reset. The QUEUE pass counts its own RELEASE.
+        device.finish_dma(queue);
         EXPECT_EQ(steps(pass()), (std::vector{begin, defaults, commit, reset_done}));
         EXPECT_EQ(device.resets(), resets + 1);
         device.settle();

@@ -1,5 +1,5 @@
-// The reconciler as far as part 1 of stage 3 has it: START and nothing else.
-// docs/spec/firmware.md, "Queue reconciler", QRC-01 and QRC-04, and HIF-03.
+// START of the queues: docs/spec/firmware.md, "Queue reconciler", QRC-01 and QRC-04, and
+// HIF-03.
 
 #include <gtest/gtest.h>
 
@@ -10,74 +10,26 @@
 #include <vector>
 
 #include "firmware/tests/commands.hpp"
+#include "firmware/tests/queue_fixture.hpp"
 #include "firmware/tests/scripted_device.hpp"
 #include "interface/registers.h"
 
 namespace {
 
 constexpr std::uint32_t pass_time = 25'000;
-constexpr std::uint32_t control = 8;  // The control queue of the primary profile.
 constexpr std::uint64_t version_1 = 1ULL << 32U;
 
-// An idle firmware at `pass_time`, with every queue DISABLED. The start left the records
-// of itself, FATAL, HOST and LINK, so the next one is number 4.
-class Queues : public testing::Test {
+class Queues : public QueueTest {
   public:
-    explicit Queues(std::uint32_t capabilities = ScriptedDevice::primary) : device(capabilities) {
-        device.negotiate(offered);
-        EXPECT_TRUE(device.start());
-        device.settle();
-        device.set_time(pass_time);
-        device.take_accesses();
-    }
-
-    // The host sets a queue, and nobody notices.
-    void enable_silently(std::uint32_t queue) { device.queue_reg(queue, REG_Q_HOST) = 1; }
-
-    void enable_all_silently() {
-        for (std::uint32_t queue = 0; queue < device.queues(); queue++) {
-            enable_silently(queue);
-        }
-    }
-
-    // One pass that runs a handler.
-    std::vector<Access> pass() {
-        device.take_accesses();
-        EXPECT_EQ(device.pass(), true);
-        return device.take_accesses();
-    }
-
-    ScriptedDevice device;
+    Queues() : QueueTest(pass_time) {}
 };
 
-// The writes to queue registers among these accesses.
-std::vector<Access> queue_writes(std::span<const Access> accesses) {
-    std::vector<Access> writes;
-    std::ranges::copy_if(accesses, std::back_inserter(writes), [](const Access& access) {
-        return access.kind == 'W' && access.address >= address_of(REG_QUEUE_BASE) &&
-               access.address < address_of(REG_QUEUE_BASE + (9 * REG_QUEUE_STRIDE));
-    });
-    return writes;
-}
-
-// QRC-04: floor(C / 1,024) and two frames of 1,518 bytes, before the command.
 std::vector<Access> start_of(std::uint32_t queue, std::uint32_t rate) {
-    std::vector<Access> writes;
-    if (queue % 2 == 1) {
-        writes.push_back(writes_queue(queue, REG_Q_RATE, rate));
-        writes.push_back(writes_queue(queue, REG_Q_BURST, 3'036));
-    }
-    writes.push_back(writes_queue(queue, REG_Q_CMD, 1));
-    return writes;
+    return writes_of(queue, {command::start}, rate);
 }
 
-// Record 3 of START on this queue, as record `number` of the trace.
-std::vector<Access> record_of(std::uint32_t queue, std::uint32_t number) {
-    return {
-        writes_retained(0x1000 + (8 * number), pass_time),
-        writes_retained(0x1004 + (8 * number), 0x00010003 | queue << 8U),
-        writes_retained(0x0FFC, number + 1),
-    };
+std::vector<Access> record_of_start(std::uint32_t queue, std::uint32_t number) {
+    return record_of(number, pass_time, queue, command::start);
 }
 
 TEST_F(Queues, DriverOkStartsEveryQueueInOneHostPass) {
@@ -99,11 +51,10 @@ TEST_F(Queues, DriverOkStartsEveryQueueInOneHostPass) {
         expected.push_back(reads_queue(queue, REG_Q_STATE, 0));
         expected.push_back(reads_queue(queue, REG_Q_HOST, 1));
         expected.append_range(start_of(queue, 9'765));
-        expected.append_range(record_of(queue, 5 + queue));
+        expected.append_range(record_of_start(queue, 5 + queue));
     }
     expected.push_back(writes(REG_WDOG_FEED, 1));
     EXPECT_EQ(pass(), expected);
-    // The largest HOST pass of this part.
     EXPECT_EQ(expected.size(), 73U);
     for (std::uint32_t queue = 0; queue < 9; queue++) {
         EXPECT_EQ(device.queue_reg(queue, REG_Q_STATE), 1U);
@@ -137,7 +88,7 @@ TEST_F(Queues, AQueuePassStartsTheServedQueuesOnly) {
         expected.push_back(reads_queue(queue, REG_Q_STATE, 0));
         expected.push_back(reads_queue(queue, REG_Q_HOST, 1));
         expected.append_range(start_of(queue, 9'765));
-        expected.append_range(record_of(queue, number++));
+        expected.append_range(record_of_start(queue, number++));
     }
     expected.push_back(writes(REG_WDOG_FEED, 1));
     EXPECT_EQ(pass(), expected);
@@ -240,31 +191,11 @@ TEST(QueuesAndRates, TheRateFollowsTheLinkRate) {
     }
 }
 
-// Every other state gets no command in this part, wanted or not.
-TEST_F(Queues, OnlyADisabledQueueGetsACommand) {
-    for (std::uint32_t state = 1; state <= 5; state++) {
-        for (const std::uint32_t host_state : {0U, 1U, 2U}) {
-            for (const bool enabled : {false, true}) {
-                SCOPED_TRACE(testing::Message() << state << host_state << enabled);
-                device.queue_reg(3, REG_Q_HOST) = enabled ? 1 : 0;
-                device.set_queue_state(3, state);
-                device.reg(REG_HOST_STATE) = host_state;
-                device.raise(EVENT_HOST);
-                device.take_accesses();
-                device.settle();
-                EXPECT_TRUE(queue_writes(device.take_accesses()).empty());
-                EXPECT_EQ(device.reg(REG_ERR_STICKY), 0U);
-                EXPECT_EQ(device.resets(), 0);
-            }
-        }
-    }
-    EXPECT_TRUE(device.faults().empty());
-}
-
 // The column RESET_REQ decides alone. Queue 8 keeps the reset from ending.
 TEST_F(Queues, NothingStartsWhileAResetIsRequested) {
     enable_all_silently();
-    device.set_queue_state(control, 1);
+    device.set_in_flight(control);
+    device.set_queue_state(control, state::aborting);
     device.reg(REG_HOST_STATE) = 3;
     device.raise(EVENT_HOST);
     device.settle();
@@ -294,20 +225,19 @@ TEST_F(Queues, AStartThatMeetsAResetIsRefusedAndTheResetGoesOn) {
     EXPECT_EQ(device.resets(), 1);
 }
 
-// R11, the command first: accepted. What the reset then does to RUN is part 2.
+// R11, the command first: accepted, and the reset takes the queue back.
 TEST_F(Queues, AStartBeforeAResetIsAccepted) {
     device.enable_queue(0);
     device.set_driver_ok();
     device.after_access([this](const Access& access) {
-        if (access == writes_queue(0, REG_Q_CMD, 1)) {
+        if (access == writes_queue(0, REG_Q_CMD, command::start)) {
             device.after_access(nullptr);
             device.request_reset();
         }
     });
-    device.settle();
-    EXPECT_EQ(device.queue_reg(0, REG_Q_STATE), 1U);
+    EXPECT_EQ(settle(), writes_of(0, {command::start, command::abort, command::release}));
     EXPECT_EQ(device.reg(REG_ERR_STICKY), 0U);
-    EXPECT_EQ(device.resets(), 0);
+    EXPECT_EQ(device.resets(), 1);
 }
 
 // R13: the host takes the queue back between the read and the command.

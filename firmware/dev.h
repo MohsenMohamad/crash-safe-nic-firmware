@@ -35,7 +35,7 @@ void dev_offer_features(void);
 /* Whether this value of HOST_STATE has RESET_REQ set. */
 [[nodiscard]] bool dev_is_reset_requested(uint32_t host);
 
-/* Which queues the host lets run. `host` is the HOST_STATE that this pass has read.
+/* What the host wants of the queues. `host` is the HOST_STATE that this pass has read.
  * Reads FEAT_DRIVER and LINK_RATE only as far as the answer depends on them. */
 [[nodiscard]] struct queue_permit dev_read_permit(uint32_t host);
 
@@ -49,6 +49,6 @@ void dev_offer_features(void);
 /* LNK-01: shows the link state to the host. */
 void dev_serve_link(struct dev_state* dev);
 
-/* Reads the levels of HOST and LINK. Returns the bits of the events whose level
- * differs from the last service. */
-[[nodiscard]] uint32_t dev_changed_events(const struct dev_state* dev);
+/* Reads the level of LINK. `host` is the level of HOST, which this pass has read. Returns
+ * the bits of the events whose level differs from the last service. */
+[[nodiscard]] uint32_t dev_changed_events(const struct dev_state* dev, uint32_t host);

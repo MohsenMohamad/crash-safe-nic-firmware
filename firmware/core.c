@@ -33,7 +33,7 @@ struct firmware_memory firmware_state(void) {
  * value comes first, so an armed timer always has the right one. If the CPU stops
  * between the writes, the next start arms the timer again. */
 static void arm_timer(void) {
-    hal_write(REG_TIMER_CMP, state.next_sweep);
+    hal_write(REG_TIMER_CMP, queue_earliest_due(&state.queue, state.next_sweep));
     hal_write(REG_TIMER_ON, 1);
 }
 
@@ -71,13 +71,14 @@ void firmware_start(void) {
 }
 
 /* LOP-05. Before an event is served for the first time after a start, its
- * software-pending bit is still set. What the sweep finds then changes nothing. */
-static void sweep(void) {
+ * software-pending bit is still set. What the sweep finds then changes nothing.
+ * `host` is the HOST_STATE of this pass. Returns the queues that are stuck. */
+static uint32_t sweep(uint32_t host) {
     uint32_t changed = health_changed_events();
-    changed |= dev_changed_events(&state.dev);
+    changed |= dev_changed_events(&state.dev, host);
     changed |= ctrl_changed_events(&state.ctrl, state.dev.reset_waits);
     changed |= mgmt_changed_events(&state.mgmt);
-    const uint32_t changed_queues = queue_changed(&state.queue);
+    const struct queue_findings queues = queue_sweep(&state.queue, dev_is_reset_requested(host));
 
     /* The pending bits are read after every level. In the other order, a change
      * between the two reads would look like a lost event. */
@@ -85,10 +86,11 @@ static void sweep(void) {
     const uint32_t pending_queues = hal_read(REG_QUEUE_PENDING);
     uint32_t lost = changed & ~pending;
     /* Queue by queue, so that a pending queue does not hide the loss of another. */
-    if ((changed_queues & ~pending_queues) != 0U) {
+    if ((queues.changed & ~pending_queues) != 0U) {
         lost |= 1U << EVENT_QUEUE;
     }
     pending_raise(&state.pending, lost);
+    return queues.stuck;
 }
 
 /* The end of every pass that reconciles queues. `host` is its HOST_STATE. */
@@ -102,7 +104,7 @@ static void continue_reset(uint32_t host, uint32_t now) {
 static void serve_host(uint32_t now) {
     const uint32_t host = dev_serve_host(&state.dev);
     const struct queue_permit permit = dev_read_permit(host);
-    queue_reconcile_all(&state.queue, &permit, &state.trace, now);
+    queue_reconcile(&state.queue, QUEUE_ALL, &permit, &state.trace, now);
     continue_reset(host, now);
 }
 
@@ -131,9 +133,21 @@ static void serve_timer(uint32_t now) {
         state.next_sweep += SWEEP_PERIOD_US;
         wanted = true;
     }
+    /* One read of HOST_STATE for the sweep and for all calls of the reconciler. */
+    uint32_t queues = queue_overdue(&state.queue, now);
+    uint32_t host = 0;
     if (wanted) {
-        sweep();
+        host = dev_read_host();
+        queues |= sweep(host);
         state.last_sweep = now;
+    }
+    if (queues != 0U) {
+        if (!wanted) {
+            host = dev_read_host();
+        }
+        const struct queue_permit permit = dev_read_permit(host);
+        queue_reconcile(&state.queue, queues, &permit, &state.trace, now);
+        continue_reset(host, now);
     }
     /* Also when nothing was due: the clear can have erased a timer that fired
      * just before it. */
