@@ -7,9 +7,10 @@ existed. The rows themselves are in [witnesses](witnesses.md) and
 [detectors](detectors.md). A later change of a value names its cause and a rule. The
 notation and the values of [stage 1](stage-1.md) and [stage 2](stage-2.md) hold here too.
 
-This page has part 1, the first working queue, and [part 2](#part-2-life-of-a-queue), the
-life of a queue. Part 3 follows with its rows. The target property `NIC_PART` of firmware, device model and adapter decides which rows run. A
-row of a part that one of them does not have is `NOT_RUN`.
+This page has part 1, the first working queue, [part 2](#part-2-life-of-a-queue), the life of a
+queue, and [part 3](#part-3-coalescing-exploration-and-packet-capture), fewer notifications, the
+exploration and the packet capture. The target property `NIC_PART` of firmware, device model and
+adapter decides which rows run. A row of a part that one of them does not have is `NOT_RUN`.
 
 ## Limits of the stimuli
 
@@ -459,3 +460,157 @@ that CHK-CHAIN, QUE-08, sees a generation without an owner as well.
 | Coalescing across STOP and ABORT, W-RAC-05 and W-RAC-16 | Part 3 |
 | CPU restart in any state of a queue | Stage 4 |
 | The order of memory accesses between two processors | [Review of the order functions](ring-order-review.md) |
+
+## Part 3: coalescing, exploration and packet capture
+
+Everything above holds here too. The rules are COA-01 to COA-05 with their
+[table](../spec/host-interface.md#notification-coalescing), TBL-02 and RNG-03.
+
+### Notation of part 3
+
+| Item | Meaning |
+| --- | --- |
+| (`p`, `u`) | `max_packets` and `max_usecs` of the queue in the active bank |
+| *Used at `t`* | The used index becomes visible at `t` |
+| *Notified at `t`* | One `available_flags` and, if bit 0 is 0, one `notify` for the queue at `t`. A row that says how often names every one |
+| *Waiting* | A chain is used, and no notification has been due since |
+| `t0` | 10,000 after the mark. The rows about notifications count from here |
+
+The L2 rows run on virtqueue 0 and again on virtqueue 1, each started with rate 10,000,000 and
+burst 3,036. A chain that shall be used at `t` begins earlier:
+
+| Queue | Stimulus | Arithmetic |
+| --- | --- | --- |
+| 0 | Z(60, `i`) arrives at `t` − 2,000, classification 0 | Data 1,000, element and index 1,000 |
+| 1 | Chain Z(60, `i`) and a doorbell at `t` − 2,048 | Data 1,000, wire 48, element and index 1,000 |
+
+A setting before `t0` is one transaction before the first chain. A COMMIT *at `t`* is the access
+at `t`, and BEGIN, the packets and the microseconds of the queue are written 300, 200 and 100
+before it. The test feeds the watchdog.
+
+### Limits of the stimuli of part 3
+
+| Stimulus | Limit | From | Used here |
+| --- | --- | --- | --- |
+| `COAL_TX_SET`, `COAL_RX_SET`, coalescing words | Any two values from 0 to `0xFFFFFFFF` | COA-02 | 0, 1, 2, 3, 4, 5, 8. 0, 20, 50, 51, 100, 1,000, 1,000,000. `0xFFFFFFFF` for both |
+| `expire_coalescing` | A queue that exists, at any time, also between two accesses. Nothing happens in a queue without a running timer: nothing waits, a value is 0, or the queue is not in RUN or ERROR. The control queue never has one | `interface/testbench.hpp` | At the end of each L3 row, so that nothing waits |
+| `avail.flags` | 0 or 1 at any time, as in part 1 | RNG-03 | 1 until 20,000 |
+| `request_reset`, `finish_dma`, `set_host_enable` | As in part 2 | | |
+| `ring_doorbell` | In every state, also between RESET_DONE and DRIVER_OK | QUE-03 | All nine queues |
+| `PowerOn.time_us` | Any value | DEV-01 | So that TIME_US is 1,000 at `t0` |
+| `save`, `restore` | Between two calls of `run_pass` only. The caller restores guest memory itself | `interface/testbench.hpp` | The explorer only |
+
+### Count and time
+
+L2. Settings in packets and µs, all times in ns from `t0`.
+
+| Row | Setting, and chains used at | Notified at | Neighbor |
+| --- | --- | --- | --- |
+| W-COA-01 | (4, 100). 0, 10,000, 20,000 | 100,000 | A fourth at 30,000: 30,000, and not at 100,000. A fifth at 40,000 as well: 140,000 |
+| W-COA-02 | (4, 100), and in another run (5, 100). 0, 10,000, 20,000, 100,000 | 100,000 only, behind the fourth used index. Nothing at 200,000 | The fourth at 101,000: 100,000 and 201,000 |
+| W-COA-03 | (0, 100), and in another run (4, 0). 0, 10,000, 20,000 | 0, 10,000, 20,000 | (1, 100): the same |
+| W-COA-04 | (4, 1,000). 0, 10,000, 20,000. COMMIT of (3, 1,000) at 50,000 | 50,000 | COMMIT of (4, 51): 51,000 |
+| W-COA-05 | The same with COMMIT of (4, 50), of (4, 20) and of (0, 0), one run each | 50,000 | COMMIT of (5, 1,000): 1,000,000 |
+| W-COA-06 | TIME_US 1,000 at `t0`, (2, `0xFFFFFFFF`). 0 | Nothing until 10,000,000,000, and then at 4,294,967,295,000. A sum of 32 bits would be 999 µs | A second at 10,000,000,000: at this time |
+| W-COA-10 | (2, 100). `avail.flags` 1. 0, 10,000. The host clears the flags at 20,000. 200,000, 210,000 | 10,000 without `notify`, 210,000 with it. Nothing at 100,000 | Flags 0: `notify` at 10,000 and 210,000 |
+| | (4, 100). The same without the chain at 10,000 | 100,000 without `notify` if the flags are 1 until 150,000. 300,000 with it | Flags 0: `notify` at 100,000 and 300,000 |
+
+In W-COA-02 the setting (4, 100) makes count and time due together, and (5, 100) leaves it to the
+time alone. In both the chain counts first, because completions come before timers. In W-COA-05
+the first unreported chain is 50 µs old at the COMMIT, so 50 has just been reached and 20 is over.
+
+### Queues that stop
+
+L2 unless a row says L3. `C(x)` is the time from `t0` at which the test writes the command.
+
+| Row | Stimulus | Expected | Neighbor |
+| --- | --- | --- | --- |
+| W-COA-08 | (4, 1,000). One chain used at 0. STOP at 10,000 | Notified once, at 10,000. HALTED at 10,000. Nothing at 1,000,000 | A second chain with stuck data. STOP at 10,000, ABORT at 20,000, the data ends at 30,000: `discard`, HALTED and notified once at 30,000. RESET_REQ at 25,000: nothing |
+| W-COA-11 | (2, 1,000). Four chains in flight, used at 10,000, 20,000, 30,000 and 40,000. STOP at 0 | Notified once, at 40,000, with HALTED. Used index 4 | RUN: 20,000 and 40,000. A fifth chain with head 256 is looked at at 5,000: ERROR, Q_ERR 2, and 20,000 and 40,000 |
+| W-RAC-05, R5 | (4, 100). Chain 1 used at 0, chain 2 in flight until 150,000. STOP at 90,000 | Nothing at 100,000. Notified once, at 150,000, with HALTED | RESET_REQ at 95,000 and ABORT at 96,000: `discard` and HALTED at 150,000, no `available_flags` |
+| | STOP at 100,000, and at 110,000 | Notified at 100,000 and at 150,000 | |
+| | ABORT at 90,000 | Chain 2 is discarded at 150,000. Notified once, then | |
+| | ABORT at 100,000, and at 110,000 | Notified once, at 100,000. Nothing at 150,000 | |
+| W-RAC-16, L3 | `06 00` with (8, 1,000,000). Queue 1, Z(60, 0) to Z(60, 3) with one doorbell at 0, the data of the fourth stuck. The host wants RUN | Used index 3 at 2,144. STOP, ABORT, FORCE, RESUME, once each. Notified once until then, at `C(FORCE)`. The fourth head is fetched again at RESUME, used index 4 at `C(RESUME)` + 2,048, notified 1,000,000,000 later. Counters 11: 5, 12: 4, 15: 1 | RESET_REQ at 5,000,000: ABORT, FORCE, RELEASE. No `available_flags` |
+
+In W-RAC-05 STOP at 100,000 comes behind the timer of this time, because a firmware access comes
+behind the timers. In W-COA-11 and W-RAC-05 the latency of the index alone differs: the data of
+all chains has ended before the first command, so that nothing else waits.
+
+### Settings of the driver
+
+L3, from the mark, commands through queue 8.
+
+| Row | Stimulus | Expected | Neighbor |
+| --- | --- | --- | --- |
+| W-SET-08 | `06 01` with (4, 1,000). Z(60, `i`) at 0, 10,000 and 20,000. `06 01` with (3, 1,000) at 50,000 | Queue 0 is notified once, at the time of COMMIT, before the next access | `02 00 05 00`: nothing at COMMIT, notified at 1,002,000 |
+| W-COA-07 | `06 00` with (4, 100), `06 01` with (0, 0). Each TX queue gets Z(60, `i`) at 0 and 10,000. Each RX queue gets Z(60, `i`) at two times 10,000 apart, by RSS with `unclassified` 0 to 3 | RX queues: at each used index. TX queues: 2,048 + 100,000 = 102,048 and not at 2,048 or 12,048 | The settings exchanged: TX at 2,048 and 12,048. RX once, 100,000 after the first used index |
+| W-COA-09 | Both commands with `0xFFFFFFFF` twice. `02 00 05 00`. Z(60, 0) arrives at the time of CC_DONE, so that both used indices are visible 2,000 later | Queue 8 is notified at its used index | Queue 0 at the same time: used index 1, not notified |
+| W-RST-04 | `06 00` with (4, 1,000). Z(60, 0) in queue 1 at 0, used at 2,048. Reset at 10,000. Behind RESET_DONE new rings with one chain in every TX queue and `02 00 05 00` in queue 8, all queues enabled and a doorbell on all nine. DRIVER_OK 2,000,000 later | From the reset to DRIVER_OK no `available_flags`, no `notify`, and behind RESET_DONE no `available_index` and no `fetch`. Used index 0 in the new rings | From DRIVER_OK on every chain is served, and each is notified at its used index, because the reset has set both values to 0 |
+
+### What the exploration asks
+
+The [explorer](plan.md#exhaustive-small-profile) moves through states that no single run
+reaches in this order, and it changes times in the firmware state. So the checks of deadlines and
+counts cannot follow it. It asks only for these three statements, and
+[host/checks](../../host/checks/README.md) says how.
+
+| Statement | Holds if |
+| --- | --- |
+| INV-1 | Behind the time at which a queue is HALTED or DISABLED it has no `guest_write`, `used_element`, `used_index` and `notify` until START or RESUME. Behind RESET_DONE no queue has one, and there is no `config_notify` until DRIVER_OK. Entries at the time of HALTED belong to the stop |
+| INV-2, settings | Behind each COMMIT the active bank is the old set, the one that a pending command makes of it, or, while a reset is requested, the reset values with the address of one of them. At the used index of a command it is the one that the command makes. At RESET_DONE it is the reset values |
+| INV-2, chains | A `used_index` or a `discard` names a chain that was fetched and has not ended |
+| INV-3 | In the graph of all states without changes by the host: from each state one is reachable that is *as wanted*, and one without a pending command. No cycle avoids it for ever, although each running deadline expires at some time and each operation ends or is forced |
+
+*As wanted*: with a reset requested nothing is. Otherwise each queue with its enable and
+DRIVER_OK is in RUN or ERROR, and each other queue is DISABLED or HALTED. ERROR counts, because
+only the host ends it. A command is *pending* until its used index, as long as its queue can
+serve it: with its enable and DRIVER_OK, without a requested reset and not in ERROR.
+
+### Packet capture with Linux
+
+W-GST-07 runs again with `--capture wire.pcap`. The capture is judged against the record of the
+same run.
+
+| Seen in the file | Expected |
+| --- | --- |
+| First 24 bytes | `4d 3c b2 a1 02 00 04 00 00 00 00 00 00 00 00 00 ff ff 00 00 01 00 00 00` |
+| Each record | Nanoseconds below 1,000,000,000, both lengths equal, from 14 to 65,535, and all their bytes are there. The file ends behind a whole record |
+| Times | Never earlier than the record before |
+| Echo requests | Each one of the record once, in the same order, with 1,400 bytes behind the ICMP header and right checksums |
+| Echo replies | One behind each request, with the same identifier, number and bytes |
+| Everything else | Allowed: ARP, IPv6 and whatever else the guest sends |
+
+The guest sees what it sees without the option. The neighbor is a run of the same steps
+without it: no file.
+
+### What stays free in part 3
+
+- the order of the entries of different queues at one time, also of their notifications at one COMMIT
+- the place of `available_flags` among the used indices of one time, as long as the number of reads is right
+- the place of `available_flags` and `notify` at HALTED: before or behind the `level`, the `discard` and the `dma_end` of this time
+- whether `expire_coalescing` acts inside the call or when the machine goes on. So the host can write to the ring in between, and a chain that `finish_dma` ends at the same time is covered or begins a new count
+- the order of a coalescing timer, the firmware timer and the limiter at one time
+- in the capture, the order of two frames of one time
+
+A used index that is visible at the time of the timer without any doing of the test is not
+free: it comes first.
+
+### Defects of part 3
+
+| ID | Test and trigger | Check, rule and entry | Neighbor |
+| --- | --- | --- | --- |
+| M-49 | W-RAC-16, HALTED at FORCE | CHK-NOTIFY, COA-05: three waiting chains and no read of `avail.flags` | The same with a reset |
+| M-53 | W-RAC-05, STOP at 90,000 | CHK-NOTIFY, COA-05: read of `avail.flags` at 100,000 | W-COA-08, the timer is due after HALTED |
+| M-54 | W-COA-10 | CHK-NOTIFY, RNG-03: read of `avail.flags` at 100,000 with nothing waiting | Flags 0 |
+
+M-01, M-02, M-13 and M-29 belong to the [mutation
+run](detectors.md#rows-that-the-mutation-run-replaces). The samples of CHK-NOTIFY find them too.
+
+### Limits of the rows of part 3
+
+| Not shown | Where |
+| --- | --- |
+| A CPU restart while a notification waits | Stage 4 |
+| What Linux does with fewer interrupts | Stage 5 |
+| INV-1 to INV-3 on the real parts | The explorer of the random host |
