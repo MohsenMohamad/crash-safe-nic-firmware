@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <random>
 #include <string>
+#include <tuple>
 
 #include "host/checks/check.hpp"
 #include "host/checks/spec.hpp"
@@ -16,7 +17,8 @@
 #include "tests/directed/traffic.hpp"
 
 // No check rejects a right card and a right firmware while a host stops, starts and resets
-// queues at any moment, with operations that get stuck, late ones and lost events.
+// queues at any moment, with operations that get stuck, late ones and lost events, and from
+// part 3 on with any setting of the coalescing.
 namespace rehearsal {
 namespace {
 
@@ -29,12 +31,13 @@ constexpr std::uint64_t kStuck = nic::DmaTiming::STUCK;
 /// Offers something new to do. Any of it may meet a queue in any state.
 class AnyHost {
   public:
-    AnyHost(RingPlay& play, std::uint64_t seed) : play_{&play}, random_{seed} {}
+    AnyHost(RingPlay& play, std::uint64_t seed, std::uint32_t part)
+        : play_{&play}, random_{seed}, coalesces_{part >= 3} {}
 
     void act() {
         nic::checks::JudgedMachine& card = play_->card();
         const std::uint32_t queue = any(play_->control() + 1);
-        switch (any(12)) {
+        switch (any(coalesces_ ? 18 : 12)) {
             case 0:
             case 1:
                 card.set_host_enable(queue, false);
@@ -58,6 +61,22 @@ class AnyHost {
                 break;
             case 10:
                 stick(queue);
+                break;
+            case 12:
+            case 13:
+                coalesce();
+                break;
+            case 14:
+                card.expire_coalescing(queue);
+                break;
+            case 15:
+                play_->memory().set_flags(queue, static_cast<std::uint16_t>(any(2)));
+                break;
+            case 16:
+            case 17:
+                // Several chains for one notification.
+                transmit();
+                transmit();
                 break;
             default:
                 disturb();
@@ -96,6 +115,7 @@ class AnyHost {
     void calm() {
         play_->latency().clear();
         for (std::uint32_t queue = 0; queue <= play_->control(); ++queue) {
+            play_->memory().set_flags(queue, 0);
             play_->card().set_host_enable(queue, true);
         }
     }
@@ -131,13 +151,23 @@ class AnyHost {
         }
         play_->card().ring_doorbell(queue);
     }
+    /// Most often a setting that waits, now and then one that is off.
+    void coalesce() {
+        const std::uint32_t packets = any(6);
+        const std::uint32_t usecs = any(8) == 0 ? 0xFFFFFFFF : any(4) * any(100);
+        command(any(2) == 0 ? directed::coalesce_tx(packets, usecs)
+                            : directed::coalesce_rx(packets, usecs));
+    }
     void command() {
+        const std::array commands = {directed::worked_example(), directed::set_promiscuous(1),
+                                     directed::rss_config(), directed::Bytes{2, 7, 0}};
+        command(commands.at(any(commands.size())));
+    }
+    void command(const directed::Bytes& bytes) {
         // The driver reuses the place only when its last command has ended.
         const std::uint32_t control = play_->control();
         if (play_->memory().used(control) == play_->memory().available(control)) {
-            const std::array commands = {directed::worked_example(), directed::set_promiscuous(1),
-                                         directed::rss_config(), directed::Bytes{2, 7, 0}};
-            play_->memory().offer_command(control, 0, commands.at(any(commands.size())));
+            play_->memory().offer_command(control, 0, bytes);
         }
         play_->card().ring_doorbell(control);
     }
@@ -183,18 +213,23 @@ class AnyHost {
     RingPlay* play_;
     std::mt19937_64 random_;
     std::uint8_t number_ = 0;
+    bool coalesces_;
 };
 
-class LifeFreedoms : public testing::TestWithParam<std::uint64_t> {};
-INSTANTIATE_TEST_SUITE_P(Seeds, LifeFreedoms, testing::Range(std::uint64_t{0}, std::uint64_t{16}));
+/// A seed and a part of stage 3.
+class LifeFreedoms : public testing::TestWithParam<std::tuple<std::uint64_t, std::uint32_t>> {};
+INSTANTIATE_TEST_SUITE_P(Seeds, LifeFreedoms,
+                         testing::Combine(testing::Range(std::uint64_t{0}, std::uint64_t{16}),
+                                          testing::Values(2U, 3U)));
 
 TEST_P(LifeFreedoms, PassEveryCheck) {
+    const auto [seed, part] = GetParam();
     for (const nic::Profile profile : {nic::Profile::primary, nic::Profile::small}) {
-        RingPlay play{{.habits = {.defect = {}, .seed = GetParam(), .part = 2},
+        RingPlay play{{.habits = {.defect = {}, .seed = seed, .part = part},
                        .options = {},
                        .profile = profile}};
         play.card().allow_slow_dma();
-        AnyHost host{play, GetParam()};
+        AnyHost host{play, seed, part};
         play.interrupt([&host](const nic::Access& access, nic::Stimulus& card) {
             host.interrupt(access, card);
         });

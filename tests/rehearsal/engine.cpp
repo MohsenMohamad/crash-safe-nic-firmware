@@ -127,7 +127,26 @@ void Engine::finish_dma(std::uint64_t chain, DmaStep step) {
     card_->record(Observed::fault, 0, 0, 0);
 }
 
+void Engine::expire_coalescing(std::uint32_t queue) {
+    if (timer_ns(queue) != kNever) {
+        queues_.at(queue).expired_ns = card_->now_ns();
+    }
+}
+
 // What the rest of the card tells
+
+/// TBL-02, for every queue in any order.
+void Engine::settings_changed() {
+    const bool backwards = maybe();
+    for (std::uint32_t i = 0; i < numbers_.queues(); ++i) {
+        const std::uint32_t queue = backwards ? numbers_.queues() - 1 - i : i;
+        const Queue& at = queues_[queue];
+        if (at.unreported != 0 && (at.state == spec::kRun || at.state == spec::kError) &&
+            !has("M-13") && (enough(queue) || timer_ns(queue) <= card_->now_ns())) {
+            report(queue, view(*memory_).load16(at.ring.available));
+        }
+    }
+}
 
 void Engine::run(std::uint32_t queue, bool resumes) {
     Queue& started = queues_.at(queue);
@@ -210,8 +229,9 @@ bool Engine::settle_halted(std::uint32_t queue) {
     if ((left.state != spec::kStopping && left.state != spec::kAborting) || !left.chains.empty()) {
         return false;
     }
-    if (std::exchange(left.unreported, false) &&
-        (!card_->reset_requested() || has("late notification")) && !has("M-02")) {
+    const bool forgotten = has("M-02") || (has("M-49") && left.state == spec::kAborting);
+    if (std::exchange(left.unreported, 0) != 0 &&
+        (!card_->reset_requested() || has("late notification")) && !forgotten) {
         report(queue, view(*memory_).load16(left.ring.available));
     }
     left.state = spec::kHalted;
@@ -649,11 +669,7 @@ void Engine::end_operation(std::uint32_t queue, Chain& chain, DmaStep step) {
             ++at.used;
             card_->record(Observed::used_index, queue, at.used, chain.number);
             mark(false);
-            if (at.state == spec::kStopping && !has("notification for each chain")) {
-                at.unreported = true;
-            } else {
-                report(queue, flags);
-            }
+            count_used(queue, flags);
             end_chain(queue);
             break;
         }
@@ -674,8 +690,73 @@ void Engine::end_aborted(std::uint32_t queue, const Chain& chain, DmaStep step) 
     halt(queue, false);
 }
 
-/// Every chain is due for a notification as long as coalescing is off.
+bool Engine::enough(std::uint32_t queue) const {
+    const auto setting = card_->coalescing(queue);
+    if (has("M-29") && setting.packets == 0 && setting.usecs != 0) {
+        return false;
+    }
+    if (setting.packets == 0 || setting.usecs == 0) {
+        return true;
+    }
+    return queues_.at(queue).unreported >= setting.packets + (has("one chain more") ? 1 : 0);
+}
+
+/// When the coalescing timer is due.
+std::uint64_t Engine::timer_ns(std::uint32_t queue) const {
+    const Queue& at = queues_.at(queue);
+    if (at.stale_ns != kNever) {
+        return at.stale_ns;
+    }
+    const auto setting = card_->coalescing(queue);
+    const bool runs = at.state == spec::kRun || at.state == spec::kError ||
+                      (at.state == spec::kStopping && has("M-53"));
+    if (!runs || at.unreported == 0 || setting.usecs == 0 ||
+        (setting.packets == 0 && !has("M-29"))) {
+        return kNever;
+    }
+    std::uint64_t time = std::uint64_t{setting.usecs} * spec::kNsPerUs;
+    if (has("a time of 32 bits")) {
+        time = static_cast<std::uint32_t>(time);
+    }
+    return std::min(at.first_used_ns + time, at.expired_ns);
+}
+
+/// A used index is visible.
+void Engine::count_used(std::uint32_t queue, std::uint16_t flags_before) {
+    Queue& at = queues_.at(queue);
+    if (++at.unreported == 1 || has("time from the last chain")) {
+        at.first_used_ns = card_->now_ns();
+        at.expired_ns = kNever;
+    }
+    const bool counts =
+        at.state != spec::kStopping || has("notification for each chain") || has("M-53");
+    if (counts && enough(queue)) {
+        report(queue, flags_before);
+    }
+}
+
+/// A notification is due.
 void Engine::report(std::uint32_t queue, std::uint16_t flags_before) {
+    Queue& at = queues_.at(queue);
+    const bool withheld = (view(*memory_).load16(at.ring.available) & 1U) != 0;
+    at.stale_ns = kNever;
+    if (has("M-01") && at.unreported != 0) {
+        const std::uint64_t timer = timer_ns(queue);
+        at.stale_ns = timer > card_->now_ns() ? timer : kNever;
+    }
+    if (has("M-54") && withheld) {
+        at.first_used_ns = std::max(at.first_used_ns, card_->now_ns() - 1);
+    } else {
+        at.unreported = 0;
+    }
+    if (habits_.part >= 3 && takes("late read of the flags")) {
+        ++at.late_reads;
+    } else {
+        read_flags(queue, flags_before);
+    }
+}
+
+void Engine::read_flags(std::uint32_t queue, std::uint16_t flags_before) {
     if (has("M-66")) {
         card_->record(Observed::notify, queue, 0, 0);
         return;
@@ -795,30 +876,41 @@ void Engine::frame_left() {
 
 // Time
 
+Engine::Due Engine::earlier(const Due& a, const Due& b) {
+    return std::tie(b.time_ns, b.kind) < std::tie(a.time_ns, a.kind) ? b : a;
+}
+
+Engine::Due Engine::next_of(std::uint32_t queue) const {
+    const Queue& at = queues_[queue];
+    const std::uint64_t now_ns = card_->now_ns();
+    Due next = next_operation(queue);
+    if (at.looks_later && !in_finish_) {
+        next = earlier(next, {.time_ns = now_ns, .kind = Kind::limiter, .queue = queue});
+    }
+    if (const std::uint64_t due = at.late_reads != 0 ? now_ns : timer_ns(queue); due != kNever) {
+        next = earlier(
+            next, {.time_ns = std::max(due, now_ns), .kind = Kind::coalescing, .queue = queue});
+    }
+    // A reset leaves a frame that waits where it is.
+    if (at.held && !card_->reset_requested()) {
+        const auto passes = at.bucket.passes_at(now_ns, transmit_length(*at.held));
+        next = earlier(next, {.time_ns = passes ? *passes + (has("late limiter") ? 1 : 0) : kNever,
+                              .kind = Kind::limiter,
+                              .queue = queue});
+    }
+    return next;
+}
+
 Engine::Due Engine::next_due() const {
     Due next;
-    const auto consider = [&](const Due& due) {
-        if (std::tie(due.time_ns, due.kind) < std::tie(next.time_ns, next.kind)) {
-            next = due;
-        }
-    };
     bool ready = false;
     for (std::uint32_t queue = 0; queue < numbers_.queues(); ++queue) {
-        const Queue& at = queues_[queue];
-        consider(next_operation(queue));
-        ready |= std::ranges::any_of(at.chains, &Chain::ready);
-        if (at.looks_later && !in_finish_) {
-            consider({.time_ns = card_->now_ns(), .kind = Kind::limiter, .queue = queue});
-        }
-        if (at.held) {
-            const auto passes = at.bucket.passes_at(card_->now_ns(), transmit_length(*at.held));
-            consider({.time_ns = passes ? *passes + (has("late limiter") ? 1 : 0) : kNever,
-                      .kind = Kind::limiter,
-                      .queue = queue});
-        }
+        next = earlier(next, next_of(queue));
+        ready |= std::ranges::any_of(queues_[queue].chains, &Chain::ready);
     }
     for (const Fenced& fenced : fenced_) {
-        consider(
+        next = earlier(
+            next,
             {.time_ns = fenced.end_ns == kNever ? kNever : std::max(fenced.end_ns, card_->now_ns()),
              .kind = Kind::operation,
              .queue = fenced.queue,
@@ -827,9 +919,16 @@ Engine::Due Engine::next_due() const {
              .fenced = true});
     }
     if (sending_) {
-        consider({.time_ns = sending_->end_ns, .kind = Kind::left});
+        next = earlier(next, {.time_ns = sending_->end_ns, .kind = Kind::left});
     } else if (ready) {
-        consider({.time_ns = card_->now_ns(), .kind = Kind::wire});
+        next = earlier(next, {.time_ns = card_->now_ns(), .kind = Kind::wire});
+    }
+    if (has("timer before the used index")) {
+        for (std::uint32_t queue = 0; queue < numbers_.queues(); ++queue) {
+            if (const std::uint64_t due = timer_ns(queue); due != kNever && due <= next.time_ns) {
+                next = {.time_ns = due, .kind = Kind::coalescing, .queue = queue};
+            }
+        }
     }
     return next;
 }
@@ -879,6 +978,14 @@ void Engine::apply(const Due& due) {
             break;
         case Kind::limiter:
             look(due.queue);
+            break;
+        case Kind::coalescing:
+            if (queues_.at(due.queue).late_reads != 0) {
+                --queues_[due.queue].late_reads;
+                read_flags(due.queue, 0);
+            } else {
+                report(due.queue, 0);
+            }
             break;
     }
 }

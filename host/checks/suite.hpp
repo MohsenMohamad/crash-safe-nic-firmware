@@ -54,6 +54,7 @@ class Suite final : public Observer {
     void set_ring(std::uint32_t queue, const RingSetup& ring);
     void ring_doorbell(std::uint32_t queue, std::uint64_t now_ns);
     void finish_dma(std::uint64_t chain, DmaStep step, std::uint64_t now_ns);
+    void expire_coalescing(std::uint32_t queue, std::uint64_t now_ns);
     /// The latency that this operation gets.
     void latency(std::uint64_t chain, DmaStep step, std::uint64_t latency_ns);
     /// A frame has come out of the cable.

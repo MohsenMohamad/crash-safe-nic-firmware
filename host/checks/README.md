@@ -64,6 +64,13 @@ deadline is judged from both sides.
 - `allow_slow_dma()` permits operations that take longer than the limit or never end.
 - A run that ends with a shutdown calls `expect_shutdown()` before `finish`. CHK-DRAIN then asks for every chain that the queues have fetched. Before it, stop new work, restore the normal DMA latency and run on for 100 ms.
 
+From part 3 on the coalescing settings count, and CHK-NOTIFY judges each read of `avail.flags`
+by the number and the time of the used chains. Before part 3 a queue with coalescing on is not
+judged.
+
+- `expire_coalescing(queue)` makes the timer of a queue due now. It does nothing if none runs.
+- `unfinished()` also counts the used chains that wait for a notification. They end with their timer, so make the timers due or run on.
+
 ## End of an episode
 
 Stop new work, switch a held generation off, wait for the end of every frame, and run on
@@ -88,7 +95,8 @@ counts of one episode, and 0 everywhere if a check failed. `add` sums them up.
 
 [queue_coverage.hpp](queue_coverage.hpp) does the same for queues, with `bins()`, `empty_bins()`
 and `add` of `card.queue_coverage()`: the 266 bins of X-02, X-04 to X-08 and X-14 that need no
-CPU restart.
+CPU restart, and from part 3 on the 8 of X-09. A sum over episodes starts as
+`QueueCoverage{pairs, part}`.
 
 A command counts in a bin of X-01 other than OK only if that fault is its only one. A
 command with two faults is judged and counts as rejected. To choose bytes and to know
@@ -112,4 +120,5 @@ A call outside its limits judges nothing. `CHK-HARNESS` rejects it with the rule
 | `set_ring` | A queue in DISABLED, or from part 2 on in HALTED, that the host has not enabled. A size that is a power of two, up to 256 in the primary and 8 in the small profile. Aligned to 16, 2 and 4, and each ring in one region |
 | `set_host_enable`, `set_driver_ok` | Each enabled queue has its rings before DRIVER_OK |
 | `ring_doorbell` | Any queue that exists, in every state |
+| `expire_coalescing` | Any queue that exists, in every state |
 | `finish_dma` | An operation that has started and has not ended, also behind FORCE |

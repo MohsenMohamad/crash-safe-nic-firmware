@@ -123,6 +123,7 @@ class Card final : private Surroundings {
     [[nodiscard]] bool link_up() const override { return link_ == 1; }
     [[nodiscard]] std::uint32_t link_rate() const override { return rate_; }
     [[nodiscard]] bool reset_requested() const override { return (host_state_ & 1U) != 0; }
+    [[nodiscard]] nic::reference::Coalescing coalescing(std::uint32_t queue) const override;
     void queue_changed(std::uint32_t queue, const std::vector<Level>& levels) override {
         changed(EVENT_QUEUE, levels, queue);
     }

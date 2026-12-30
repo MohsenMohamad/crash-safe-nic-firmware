@@ -82,8 +82,9 @@ class Judged : public Card {
     }
     /// The same for the bins of the queues.
     [[nodiscard]] QueueCoverage queue_coverage() const {
-        return suite_.violations().empty() ? suite_.queue_coverage()
-                                           : QueueCoverage{timeline().device.numbers().pairs};
+        return suite_.violations().empty()
+                   ? suite_.queue_coverage()
+                   : QueueCoverage{timeline().device.numbers().pairs, part_};
     }
     /// What is still open: a frame, a command, an old generation or an event. Empty after
     /// the shutdown of docs/verification/plan.md.
@@ -193,7 +194,13 @@ class Judged : public Card {
         card_->finish_dma(chain, step);
         show();
     }
-    void expire_coalescing(std::uint32_t queue) override { card_->expire_coalescing(queue); }
+    void expire_coalescing(std::uint32_t queue) override {
+        if (require_queue(queue, "expire_coalescing")) {
+            suite_.expire_coalescing(queue, now_ns());
+            card_->expire_coalescing(queue);
+            show();
+        }
+    }
     void hold_old_generation(bool on) override {
         suite_.hold_old_generation(on);
         card_->hold_old_generation(on);

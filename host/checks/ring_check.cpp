@@ -16,6 +16,7 @@
 #include "host/checks/pass_view.hpp"
 #include "host/checks/ring_view.hpp"
 #include "host/checks/spec.hpp"
+#include "host/reference/coalescing.hpp"
 #include "host/reference/ring.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
@@ -876,14 +877,57 @@ void DmaCheck::check_used_ring(const Observation& entry, const RingView::UsedRin
 
 namespace {
 
-/// COA-01: a queue with coalescing off reports every chain at once.
-bool reports_at_once(const Timeline& before, std::uint32_t queue) {
-    if (before.rings.queues().at(queue).direction == Direction::control) {
+using Reason = reference::Unreported::Reason;
+
+/// Whether the reads of avail.flags of this queue are counted. Before part 3 the settings have
+/// no effect in the card, so a queue with coalescing on is not judged.
+bool is_counted(const Timeline& before, std::uint32_t queue) {
+    if (before.part >= 3 || before.rings.queues().at(queue).direction == Direction::control) {
         return true;
     }
     const std::uint32_t offset = SET_COALESCING + (queue * SET_COALESCING_STRIDE);
     return before.device.settings().active(offset + SET_MAX_PACKETS) == 0 ||
            before.device.settings().active(offset + SET_MAX_USECS) == 0;
+}
+
+std::string_view rule_of(Reason reason) {
+    switch (reason) {
+        case Reason::count:
+        case Reason::time:
+            return "COA-02";
+        case Reason::setting:
+            return "COA-03";
+        case Reason::halted:
+            return "COA-05";
+        default:
+            return "COA-01";
+    }
+}
+
+/// What a read of avail.flags without a due notification breaks.
+std::string_view rule_of_extra(const RingView::Queue& queue) {
+    if (queue.leaving != RingView::Leaving::none) {
+        return "COA-05";
+    }
+    return queue.unreported.number() != 0 ? "COA-02" : "RNG-03";
+}
+
+/// Whether the last chain of a queue in ABORTING may go at this time, so that it is HALTED.
+bool may_halt_now(const RingView::Queue& queue, const Timeline& before, std::uint64_t now_ns) {
+    return queue.leaving != RingView::Leaving::finish &&
+           std::ranges::all_of(queue.chains, [&](const RingView::Chain& chain) {
+               const auto gone = before.rings.discard_ns(chain);
+               return gone && *gone <= now_ns;
+           });
+}
+
+/// Whether a used index of this time is still to come without any doing of the test.
+bool has_index_now(const RingView::Queue& queue, const Timeline& before, std::uint64_t now_ns) {
+    if (queue.chains.empty()) {
+        return false;
+    }
+    const auto visible = before.rings.visible_ns(queue.chains.front(), DmaStep::index);
+    return visible && *visible <= now_ns;
 }
 
 }  // namespace
@@ -940,38 +984,85 @@ void NotifyCheck::observe(const Observation& entry, const Timeline& before) {
         return;
     }
     pass_time(entry, before);
-    if (entry.kind != Observed::available_flags || entry.address >= before.rings.queues().size()) {
-        return;
+    if (entry.kind == Observed::available_flags && entry.address < before.rings.queues().size()) {
+        check_flags(entry, before);
+    } else if (before.part >= 3 &&
+               (entry.kind == Observed::read || entry.kind == Observed::write)) {
+        check_before_access(entry, before);
     }
+}
+
+void NotifyCheck::check_flags(const Observation& entry, const Timeline& before) {
     sampled();
     const auto& queue = before.rings.queues()[entry.address];
     const std::uint16_t shown = before.rings.memory()->load16(queue.rings.available);
     const bool now = queue.report.time_ns == entry.time_ns;
     // A queue that reaches HALTED may read them ahead of the entry of its last chain.
-    const bool leaves = queue.leaving != RingView::Leaving::none && queue.unreported != 0 &&
-                        !before.device.reset_requested() && (!now || queue.report.flag_reads == 0);
+    const bool leaves = queue.leaving != RingView::Leaving::none &&
+                        queue.unreported.number() != 0 && !before.device.reset_requested() &&
+                        (!now || queue.report.flag_reads == 0) &&
+                        (before.part < 3 || may_halt_now(queue, before, entry.time_ns));
     const bool due = now && queue.report.due > queue.report.flag_reads;
-    if (!leaves && !due) {
-        fail(entry, "RNG-03", std::format("read of avail.flags of queue {}", entry.address),
-             "behind a used index in RUN or ERROR, or once at HALTED (COA-05)", "without one");
+    const auto timer = before.rings.timer_due_ns(entry.address, before.device);
+    const bool timed = timer && *timer == entry.time_ns;
+    if (!leaves && !due && !timed) {
+        fail(entry, before.part < 3 ? "RNG-03" : rule_of_extra(queue),
+             std::format("read of avail.flags of queue {}", entry.address),
+             before.part < 3 ? "behind a used index in RUN or ERROR, or once at HALTED (COA-05)"
+                             : "only when a notification is due",
+             before.part < 3 ? "without one"
+                             : std::format("with {} chains waiting", queue.unreported.number()));
+    } else if (!leaves && !due && has_index_now(queue, before, entry.time_ns)) {
+        fail(entry, "BEH-01", std::format("timer of queue {}", entry.address),
+             "behind the used index of this time", "before it");
     } else if (entry.value != shown) {
         fail(entry, "RNG-03", std::format("avail.flags of queue {}", entry.address),
              std::to_string(shown), std::to_string(entry.value));
     }
 }
 
-void NotifyCheck::check_settled(const Observation& entry, const Timeline& before) {
+/// Everything that is due up to an access has happened before it (BEH-01).
+void NotifyCheck::check_before_access(const Observation& entry, const Timeline& before) {
     for (const std::uint32_t queue : spec::SetBits{before.rings.busy()}) {
         const auto& report = before.rings.queues()[queue].report;
-        if (report.time_ns != before.rings.now_ns() || !reports_at_once(before, queue)) {
+        const auto timer = before.rings.timer_due_ns(queue, before.device);
+        const bool now = report.time_ns == entry.time_ns;
+        std::string_view rule;
+        if (timer && *timer == entry.time_ns) {
+            rule = "COA-02";
+        } else if (now && report.flag_reads < report.due) {
+            rule = rule_of(report.reason);
+        } else if (now && report.notified < report.allowed) {
+            rule = "RNG-03";
+        } else {
+            continue;
+        }
+        fail(entry, rule, std::format("notification of queue {}", queue),
+             "one before the access of the time at which it is due", "none");
+    }
+}
+
+void NotifyCheck::check_settled(const Observation& entry, const Timeline& before) {
+    for (const std::uint32_t queue : spec::SetBits{before.rings.busy()}) {
+        if (const auto timer = before.rings.timer_due_ns(queue, before.device);
+            timer && *timer < entry.time_ns) {
+            fail(entry, "COA-02", std::format("notification of queue {}", queue),
+                 std::format("one at {} ns, when the time of the first chain is over", *timer),
+                 "none");
+        }
+        const auto& report = before.rings.queues()[queue].report;
+        if (report.time_ns != before.rings.now_ns() || !is_counted(before, queue)) {
             continue;
         }
         if (report.flag_reads != report.due) {
             const bool halted = before.rings.queues()[queue].halted_ns == before.rings.now_ns();
-            fail(entry, halted ? "COA-05" : "COA-01",
+            const std::string_view early = halted ? "COA-05" : "COA-01";
+            fail(entry, before.part < 3 ? early : rule_of(report.reason),
                  std::format("reads of avail.flags of queue {}", queue),
-                 std::format("{}, one for each used chain in RUN and one for all at HALTED",
-                             report.due),
+                 before.part < 3
+                     ? std::format("{}, one for each used chain in RUN and one for all at HALTED",
+                                   report.due)
+                     : std::to_string(report.due),
                  std::to_string(report.flag_reads));
         } else if (report.notified != report.allowed) {
             fail(entry, "RNG-03", std::format("notifications of queue {}", queue),

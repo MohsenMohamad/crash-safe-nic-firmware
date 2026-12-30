@@ -94,6 +94,8 @@ class NotifyCheck final : public Check {
 
   private:
     void check_settled(const Observation& entry, const Timeline& before);
+    void check_flags(const Observation& entry, const Timeline& before);
+    void check_before_access(const Observation& entry, const Timeline& before);
     void check_status(const Observation& entry, const Timeline& before);
 
     /// When a notification is due, until the host has got it.

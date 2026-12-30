@@ -13,13 +13,13 @@
 
 namespace nic::checks {
 
-/// The bins X-02, X-04 to X-08 and X-14 of docs/verification/plan.md, as far as they need no
-/// restart. Each name exists from the start, with count 0.
+/// The bins X-02, X-04 to X-08, X-14 and from part 3 on X-09 of docs/verification/plan.md, as far
+/// as they need no restart. Each name exists from the start, with count 0.
 class QueueCoverage {
   public:
     using Bins = std::map<std::string, std::uint64_t>;
 
-    explicit QueueCoverage(std::uint32_t pairs);
+    explicit QueueCoverage(std::uint32_t pairs, std::uint32_t part = 2);
 
     void observe(const Observation& entry, const Timeline& before);
     /// Adds the counts of a run in which every check passed.
@@ -52,6 +52,8 @@ class QueueCoverage {
     void count_frame(const Observation& entry, const Timeline& before);
     void count_drop(std::uint32_t frame, std::string_view reason, const Timeline& before);
     void count_steering(std::uint32_t frame, const Timeline& before);
+    void count_coalescing(const Observation& entry, const Timeline& before);
+    void count_silent_timers(const Observation& entry, const Timeline& before);
 
     Bins bins_;
     // Since the command in the slot arrived
@@ -67,6 +69,8 @@ class QueueCoverage {
     };
     std::array<std::optional<Stuck>, kMaxQueues> stuck_{};
     std::map<std::uint32_t, std::uint32_t> generations_;  ///< By frame.
+    /// The time of the timer that was counted last, although the queue was leaving.
+    std::array<std::optional<std::uint64_t>, kMaxQueues> silent_ns_{};
 };
 
 }  // namespace nic::checks
