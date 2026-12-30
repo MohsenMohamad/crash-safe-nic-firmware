@@ -1,5 +1,6 @@
 """One device process and one Linux guest that uses it."""
 
+from collections.abc import Sequence
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -26,13 +27,17 @@ class Testbed:
 
     __test__ = False  # not a pytest class
 
-    def __init__(self, program: Path, image: GuestImage, directory: Path) -> None:
+    def __init__(
+        self, program: Path, image: GuestImage, directory: Path, options: Sequence[str] = ()
+    ) -> None:
+        """The options go to the device."""
         self._program = program
+        self._options = options
         self._image = image
         self._directory = directory
 
     def __enter__(self) -> Self:
-        self.nic = NicProcess(self._program, self._directory)
+        self.nic = NicProcess(self._program, self._directory, self._options)
         try:
             self.nic.wait_until_ready()
             self.guest = self.boot_guest()
