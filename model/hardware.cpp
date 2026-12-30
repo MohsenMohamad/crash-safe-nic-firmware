@@ -183,6 +183,7 @@ bool Hardware::access(Access& access, Scheduler& scheduler, Stimulus& stimulus) 
     if (restarted()) {
         return false;
     }
+    settle();                               // What before() has made due now.
     take_effect(access);                    // 3
     scheduler.after(access, stimulus);      // 4
     advance_to(state_.now_ns + kAccessNs);  // 5
