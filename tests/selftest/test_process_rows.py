@@ -70,15 +70,20 @@ def smoke_record():
     return [features, command | {"status": 0}, *requests, *totals]
 
 
+ADDRESS = "02:11:22:33:44:55"
+
+
 def reload_record():
-    """Two pings, the reload, one ping."""
+    """Two pings, the reload, one ping. The driver sends its lists with each link up."""
     features = {"event": "features", "value": 0x1020000100CF0020}
     ready: list[dict[str, object]] = [
         features,
         {"event": "control_queue_base", "value": 0},
         {"event": "driver_ready"},
     ]
-    address = {"event": "control", "class": 1, "command": 1, "length": 6, "status": 0}
+    command = {"event": "control", "class": 1, "status": 0}
+    address = command | {"command": 1, "length": 6, "data": "021122334455"}
+    lists = command | {"command": 0, "length": 14, "data": "0000000001000000333300000001"}
     requests = [
         {"event": "echo_request", "identifier": 7, "sequence": sequence, "delivered": True}
         for sequence in (0, 1, 0)
@@ -87,14 +92,13 @@ def reload_record():
         {"event": "queue", "queue": queue, "fetched": 4, "returned": 3, "discarded": 1}
         for queue in range(9)
     ]
-    command = address | {"data": "021122334455"}
     # The driver says the same twice, and a test changes one of them.
-    again = [dict(line) for line in ready]
-    return [*ready, command, *requests[:2], *again, requests[2], *totals]
+    again = [dict(line) for line in [*ready, lists]]
+    return [*ready, address, lists, *requests[:2], *again, requests[2], *totals]
 
 
 def test_a_right_reload_has_no_problem(tmp_path):
-    assert nic.reload_problems(RecordedRun(tmp_path, reload_record()), 2, 1) == []
+    assert nic.reload_problems(RecordedRun(tmp_path, reload_record()), 2, 1, ADDRESS) == []
 
 
 @pytest.mark.parametrize(
@@ -103,16 +107,22 @@ def test_a_right_reload_has_no_problem(tmp_path):
         (1, {"value": 3}, "bases of the control queue: [3, 0]"),
         (2, {"event": "other"}, "the driver was ready 1 times"),
         (3, {"status": 1}, "control command 1 1: status 1"),
-        (7, {"event": "control", "class": 1, "command": 1, "data": "00", "status": 0}, "new addr"),
-        (9, {"sequence": 2}, "echo requests: [0, 1, 2]"),
-        (10, {"discarded": 0}, "queue 0: 4 fetched, 3 returned, 0 discarded"),
-        (10, {"event": "other"}, "totals of queues [1, 2, 3, 4, 5, 6, 7, 8]"),
+        (3, {"event": "other"}, "new addresses: []"),
+        (3, {"data": "021122334400"}, "new addresses: ['021122334400']"),
+        (
+            10,
+            {"command": 1, "data": "021122334455"},
+            "new addresses: ['021122334455', '021122334455']",
+        ),
+        (11, {"sequence": 2}, "echo requests: [0, 1, 2]"),
+        (12, {"discarded": 0}, "queue 0: 4 fetched, 3 returned, 0 discarded"),
+        (12, {"event": "other"}, "totals of queues [1, 2, 3, 4, 5, 6, 7, 8]"),
     ],
 )
 def test_a_wrong_reload_is_found(tmp_path, line, change, problem):
     record = reload_record()
     record[line] |= change
-    found = nic.reload_problems(RecordedRun(tmp_path, record), 2, 1)
+    found = nic.reload_problems(RecordedRun(tmp_path, record), 2, 1, ADDRESS)
     assert any(each.startswith(problem) for each in found)
 
 

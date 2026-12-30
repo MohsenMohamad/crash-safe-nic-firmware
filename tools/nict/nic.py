@@ -67,6 +67,8 @@ class NicProcess:
 # All ten features of HIF-01.
 OFFERED_FEATURES = 0x1020000100CF0020
 VIRTQUEUES = 9
+# Class and command. Class 1 also has MAC_TABLE_SET, which Linux sends with each link up.
+MAC_ADDR_SET = (1, 1)
 
 
 def smoke_problems(nic: NicProcess, pings: int) -> list[str]:
@@ -81,17 +83,22 @@ def smoke_problems(nic: NicProcess, pings: int) -> list[str]:
     return problems
 
 
-def reload_problems(nic: NicProcess, before: int, after: int) -> list[str]:
+def reload_problems(nic: NicProcess, before: int, after: int, address: str) -> list[str]:
     """The same for the driver reload of W-RST-08, with so many pings before and after it.
-    The reset may discard a chain, but none may be missing."""
+    The guest sets the address once, and the new driver only reads it. The reset may discard a
+    chain, but none may be missing."""
     problems = _traffic_problems(nic, [*range(before), *range(after)])
     bases = [record["value"] for record in nic.records("control_queue_base")]
     if bases != [0, 0]:
         problems.append(f"bases of the control queue: {bases}")
     if (ready := len(nic.records("driver_ready"))) != 2:
         problems.append(f"the driver was ready {ready} times")
-    addresses = [record["data"] for record in nic.records("control") if record["class"] == 1]
-    if len(addresses) != 1:
+    addresses = [
+        record["data"]
+        for record in nic.records("control")
+        if (record["class"], record["command"]) == MAC_ADDR_SET
+    ]
+    if addresses != [address.replace(":", "")]:
         problems.append(f"new addresses: {addresses}")
     problems += [
         f"queue {record['queue']}: {record['fetched']} fetched, {record['returned']} returned, "

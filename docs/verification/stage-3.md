@@ -393,7 +393,7 @@ pings, unbinds and binds the driver, and sends 100 pings.
 | Seen at | Expected |
 | --- | --- |
 | Guest | The new driver shows the same address without a command. 10 of 10 and 100 of 100 answers to `ping -i 0.02 -s 1400`. A kernel without a warning |
-| Record | One reset between the two groups, a second `driver_ok` with the same features, 110 echo requests in order, each `control` with status 0, and at the end `returned` equal to `fetched` for each virtqueue |
+| Record | One reset between the two groups, a second `driver_ok` with the same features, 110 echo requests in order, one MAC_ADDR_SET with this address, each `control` with status 0, and at the end `returned` equal to `fetched` for each virtqueue |
 
 The neighbor runs the same steps with `fixed_device`, so that a failure of the guest or of the
 test is not taken for one of the card. This device [keeps no address](../plan.md#fixed-answer-device),
