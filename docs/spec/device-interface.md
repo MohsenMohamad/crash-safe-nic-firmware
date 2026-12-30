@@ -129,7 +129,7 @@ name of the operation is in bold.
 A chain with BUFFER_SIZE or TX_LENGTH has no operation **data** and skips step 6.
 
 - **DEV-10** The operations **element** and **index** of a chain start together, as soon as its steps 5 and 6 are over and the chain fetched before it has started its own. Each takes its own latency, but is not visible before every element and index that the queue started earlier. So an element is visible before its index, and an index covers one chain more than the one before.
-- **DEV-11** A TX or control queue that looks at its ring fetches as long as the ring has a chain, the limiter lets it pass and DEV-07 leaves a place. Without a free place it does not look. Whether a chain without a doorbell is seen earlier is open.
+- **DEV-11** A TX or control queue that looks at its ring fetches as long as the ring has a chain, the limiter lets it pass and DEV-07 leaves a place. Without a free place, or while a chain waits for tokens, it does not look. As soon as the waiting chain is fetched the queue goes on and reads the available index again, so a doorbell in between counts then. Whether a chain without a doorbell is seen earlier is open. If the limiter holds one that was seen, Q_THROTTLED is 1 as for any other.
 - **DEV-12** An operation has its whole effect at the moment at which it ends, and none before.
 
 Reads of the available index, a ring entry, descriptors, `avail.flags`, and the used
@@ -137,7 +137,8 @@ index at START take no time and are no operations. The device has one place for 
 unfinished chain and limits nothing else, so operations of any number of chains overlap.
 
 A chain is valid or not as it was when the device looked at it. While it waits for
-tokens the device keeps what it has read. When the queue leaves RUN this copy is
+tokens the device keeps what it has read, and the queue stays in RUN even if the ring
+behind this chain has become bad (RNG-10). When the queue leaves RUN the copy is
 dropped, and the chain is looked at again after the next RESUME.
 
 Q_AGE_US is floor(age / 1,000 ns) of the oldest unfinished operation. An operation that
@@ -191,12 +192,12 @@ with the rate at its beginning.
 | Automatic transition | Effect |
 | --- | --- |
 | RUN, bad ring content | ERROR with Q_ERR |
-| STOPPING or ABORTING, Q_INFLIGHT = 0 | Waiting notification handled by [COA-05](host-interface.md#notification-coalescing), then HALTED. If nothing is in flight at the command itself, this happens at the same moment |
+| STOPPING or ABORTING, Q_INFLIGHT = 0 | Waiting notification handled by [COA-05](host-interface.md#notification-coalescing), then HALTED. If nothing is in flight at the command itself, this happens at the same moment, as a second change (QUE-01) |
 
 - **QUE-01** Every state change and host-enable change sets the queue's pending bit.
 - **QUE-02** An illegal command changes nothing and sets ERR_STICKY bit 0.
 - **QUE-03** After entering RUN a queue reads the available index before its first fetch. A TX or control queue does so at once. A doorbell in any other state needs no memory, and an RX queue never needs one.
-- **QUE-04** After FORCE, a late DMA completion writes no guest memory and changes no counter.
+- **QUE-04** After FORCE, a late DMA completion writes no guest memory and changes no counter. A fenced operation ends by its own latency: it waits for no other operation, and none waits for it.
 - **QUE-05** RESET_DONE is accepted only if RESET_REQ is set and every queue is DISABLED. It clears RESET_REQ.
 - **QUE-06** While RESET_REQ is set no queue looks at its ring, whatever its state. So none fetches, and none enters ERROR.
 - **QUE-07** When a queue becomes HALTED after ABORT or FORCE, its next index goes back to the oldest discarded chain. So after RESUME all of them are fetched again, in the same order. ABORT and FORCE of the control queue also empty the command slot.

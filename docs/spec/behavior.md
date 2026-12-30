@@ -166,11 +166,11 @@ At every quiescent point:
 | `NO_BUFFER` | Selected ring has no available chain |
 | `RING_ERROR` | The next chain is malformed. The queue enters ERROR |
 | `BUFFER_SIZE` | Chain shorter than 12 + frame length. The chain is returned with used length 0 |
-| `DISCARD` | Delivery cancelled by ABORT or FORCE |
+| `DISCARD` | Delivery cancelled by ABORT or FORCE. A discarded chain counts here only, also if it is too short |
 
 - **BEH-03** Each received frame increments exactly one of delivered or one drop counter.
 - **BEH-06** A frame or chain is counted at one moment. RX received rises at the start of classification, and a drop without a chain counts at its end. TX fetched rises at the fetch. Every other counter and Q_BYTES rise when the chain ends.
-- **BEH-04** A TX frame outside 14–1,518 bytes counts as TX_LENGTH, otherwise with the link down as TX_LINK. The link state counts when the frame is [ready](device-interface.md#limiter-and-wire) for the wire. In both cases the chain is returned normally.
+- **BEH-04** A TX frame outside 14–1,518 bytes counts as TX_LENGTH, otherwise with the link down as TX_LINK. The link state counts when the frame is [ready](device-interface.md#limiter-and-wire) for the wire. In both cases the chain is returned normally. If it is discarded instead, it counts as TX_DISCARD only.
 
 ## Outside this contract
 
