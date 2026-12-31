@@ -130,7 +130,9 @@ struct VirtQueue {
     bool look_again = false;  ///< A chain has ended, so there may be a place.
     /// Chains given up since the queue entered ABORTING.
     std::uint16_t discarded = 0;
-    std::uint32_t unreported = 0;  ///< Used chains that wait for the notification of COA-05.
+    std::uint32_t unreported = 0;           ///< Used chains that wait for a notification.
+    std::uint64_t first_unreported_ns = 0;  ///< When the first of them was used.
+    bool timer_expired = false;             ///< Injection: their notification is due now.
 
     Bucket bucket;
     bool throttled = false;

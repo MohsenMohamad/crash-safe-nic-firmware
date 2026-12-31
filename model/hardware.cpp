@@ -143,7 +143,7 @@ std::uint64_t Hardware::next_due_ns() const {
     if (!state_.arrivals.empty()) {
         due = std::min(due, state_.arrivals.begin()->first.time_ns);
     }
-    due = std::min({due, next_completion_ns(), next_release_ns()});
+    due = std::min({due, next_completion_ns(), next_release_ns(), next_notification_ns()});
     // Something that had to wait for its turn can have been due before.
     return work_waiting() ? state_.now_ns : std::max(due, state_.now_ns);
 }
@@ -166,6 +166,7 @@ void Hardware::settle() {
         release_held_chains();
         complete();
     }
+    report_due_chains();  // After every chain that is used at this time.
     if (state_.watchdog_due_ns <= state_.now_ns) {
         start_cpu(kWatchdog);
     }
@@ -487,6 +488,7 @@ void Hardware::control_table(std::uint32_t command) {
         if (oldest_generation() != state_.tbl_gen) {
             level_changed(EVENT_TABLE);
         }
+        report_due_chains();  // TBL-02
     } else {
         shadow() = reset_settings(shadow());
     }
