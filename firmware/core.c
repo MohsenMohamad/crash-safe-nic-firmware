@@ -1,5 +1,6 @@
 #include "firmware/core.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "firmware/hal.h"
@@ -27,6 +28,68 @@ static struct core_state state;
 
 struct firmware_memory firmware_state(void) {
     return (struct firmware_memory){.data = &state, .size = sizeof state};
+}
+
+/* Each comment says why nothing but the kind of a word counts. No other word takes new
+ * values forever: it holds a level that was read, a choice between states, or a part of a
+ * command. A word without a meaning holds 0, and a word next to it says so. */
+static const struct firmware_word VARYING_WORDS[] = {
+    /* The number of a pass only decides whether the pass rotates (LOP-02). */
+    {.offset = offsetof(struct core_state, pending.runs),
+     .kind = FIRMWARE_WORD_CYCLE,
+     .period = PENDING_ROTATION},
+    /* No decision reads it. It is the place of the next record and the count in the header. */
+    {.offset = offsetof(struct core_state, trace.count), .kind = FIRMWARE_WORD_CYCLE, .period = 1},
+    /* Compared with the clock, by the firmware and by the timer that it arms. Once the
+     * deadline is over, the next call acts, no matter how late. Without a visit, `state` next
+     * to the word is 0 and nobody reads it. */
+    {.offset = offsetof(struct core_state, queue.visits[0].since),
+     .kind = FIRMWARE_WORD_DUE,
+     .period = QUEUE_DMA_DEADLINE_US},
+    {.offset = offsetof(struct core_state, queue.visits[1].since),
+     .kind = FIRMWARE_WORD_DUE,
+     .period = QUEUE_DMA_DEADLINE_US},
+    {.offset = offsetof(struct core_state, queue.visits[2].since),
+     .kind = FIRMWARE_WORD_DUE,
+     .period = QUEUE_DMA_DEADLINE_US},
+    {.offset = offsetof(struct core_state, queue.visits[3].since),
+     .kind = FIRMWARE_WORD_DUE,
+     .period = QUEUE_DMA_DEADLINE_US},
+    {.offset = offsetof(struct core_state, queue.visits[4].since),
+     .kind = FIRMWARE_WORD_DUE,
+     .period = QUEUE_DMA_DEADLINE_US},
+    {.offset = offsetof(struct core_state, queue.visits[5].since),
+     .kind = FIRMWARE_WORD_DUE,
+     .period = QUEUE_DMA_DEADLINE_US},
+    {.offset = offsetof(struct core_state, queue.visits[6].since),
+     .kind = FIRMWARE_WORD_DUE,
+     .period = QUEUE_DMA_DEADLINE_US},
+    {.offset = offsetof(struct core_state, queue.visits[7].since),
+     .kind = FIRMWARE_WORD_DUE,
+     .period = QUEUE_DMA_DEADLINE_US},
+    {.offset = offsetof(struct core_state, queue.visits[8].since),
+     .kind = FIRMWARE_WORD_DUE,
+     .period = QUEUE_DMA_DEADLINE_US},
+    /* Compared with CC_SEQ by the sweep. A CTRL pass replaces it before it is used. */
+    {.offset = offsetof(struct core_state, ctrl.number), .kind = FIRMWARE_WORD_NUMBER},
+    /* Compared with CC_SEQ. CC_DONE gets it only in a pass that found both equal. While
+     * `waits` is CTRL_IDLE nobody reads it. */
+    {.offset = offsetof(struct core_state, ctrl.execution.number), .kind = FIRMWARE_WORD_NUMBER},
+    /* Its age decides whether the watchdog is fed, and nothing else. */
+    {.offset = offsetof(struct core_state, last_sweep),
+     .kind = FIRMWARE_WORD_AGE,
+     .period = SWEEP_AGE_LIMIT_US},
+    /* Compared with the clock like a deadline. The word is the due time itself. How late a
+     * sweep runs only moves the due time of the next one. */
+    {.offset = offsetof(struct core_state, next_sweep), .kind = FIRMWARE_WORD_DUE, .period = 0},
+};
+static_assert(QUEUE_MAX == 9, "one row for each visit");
+
+struct firmware_words firmware_varying_words(void) {
+    return (struct firmware_words){
+        .words = VARYING_WORDS,
+        .count = (sizeof VARYING_WORDS) / (sizeof VARYING_WORDS[0]),
+    };
 }
 
 /* The timer fires on arming if the time is already reached (DEV-01). The compare

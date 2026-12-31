@@ -4,11 +4,10 @@
 
 enum : uint32_t {
     ALL_EVENTS = (1U << EVENT_COUNT) - 1U,
-    ROTATING_PERIOD = 4, /* LOP-02 */
 };
 
 /* The count wraps at 2^32, which is a multiple of the period. */
-static bool is_rotating(uint32_t run) { return (run % ROTATING_PERIOD) == 0U; }
+static bool is_rotating(uint32_t run) { return (run % PENDING_ROTATION) == 0U; }
 
 uint32_t pending_select(uint32_t pending, uint32_t run, uint32_t rotated) {
     uint32_t event = EVENT_FATAL;

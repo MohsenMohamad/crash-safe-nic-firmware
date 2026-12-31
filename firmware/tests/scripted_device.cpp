@@ -265,6 +265,9 @@ bool ScriptedDevice::start(std::uint8_t pattern) {
 }
 
 std::optional<bool> ScriptedDevice::pass() {
+    if (pass_hook_) {
+        pass_hook_();
+    }
     bool ran_handler = false;
     if (!seam_pass(this, &ran_handler)) {
         return std::nullopt;

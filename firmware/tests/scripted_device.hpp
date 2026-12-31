@@ -106,6 +106,8 @@ class ScriptedDevice {
     // Calls this after each access took effect. It may set another one.
     using Hook = std::function<void(const Access&)>;
     void after_access(Hook hook) { hook_ = std::move(hook); }
+    // Calls this before each pass.
+    void before_pass(std::function<void()> hook) { pass_hook_ = std::move(hook); }
 
     // Performs an access of the firmware. Returns whether the CPU goes on.
     bool access(Access& access);
@@ -132,6 +134,7 @@ class ScriptedDevice {
     std::vector<Access> accesses_;
     std::optional<std::size_t> left_;
     Hook hook_;
+    std::function<void()> pass_hook_;
 };
 
 // Expected accesses, by register name.
