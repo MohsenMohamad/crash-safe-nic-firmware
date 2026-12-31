@@ -1,19 +1,43 @@
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <memory>
+#include <span>
+#include <utility>
+#include <vector>
 
 #include "interface/firmware_port.h"
 #include "interface/testbench.hpp"
 #include "model/hardware.hpp"
 #include "model/native_cpu.h"
+#include "model/state.hpp"
 #include "model/stimulated.hpp"
 
 namespace nic {
 namespace {
 
 constexpr std::uint64_t kNoLimit = std::numeric_limits<std::uint64_t>::max();
+
+/// Names one machine as long as a snapshot of it exists, so a later one has another name.
+using Name = std::shared_ptr<const char>;
+
+class MachineSnapshot final : public Snapshot {
+  public:
+    MachineSnapshot(Name name, const Hardware& device, std::span<const std::byte> firmware)
+        : name_{std::move(name)},
+          device_{device.state()},
+          firmware_{firmware.begin(), firmware.end()} {}
+
+    [[nodiscard]] const Name& name() const { return name_; }
+    [[nodiscard]] const State& device() const { return device_; }
+    [[nodiscard]] std::span<const std::byte> firmware() const { return firmware_; }
+
+  private:
+    Name name_;  ///< Nothing if no machine can take it back.
+    State device_;
+    std::vector<std::byte> firmware_;
+};
 
 class NativeMachine final : public Stimulated<Machine> {
   public:
@@ -44,6 +68,25 @@ class NativeMachine final : public Stimulated<Machine> {
         return pass_due ? now_ns() : hardware().next_due_ns();
     }
 
+    [[nodiscard]] std::unique_ptr<Snapshot> save() const override {
+        const bool legal = !in_pass_ && !hardware().closed();
+        if (!legal) {
+            hardware().fault();
+        }
+        return std::make_unique<MachineSnapshot>(legal ? name_ : nullptr, hardware(),
+                                                 firmware_bytes());
+    }
+
+    void restore(const Snapshot& snapshot) override {
+        const auto* const own = dynamic_cast<const MachineSnapshot*>(&snapshot);
+        if (own == nullptr || own->name() != name_ || in_pass_ || hardware().closed()) {
+            hardware().fault();
+            return;
+        }
+        hardware().restore(own->device());
+        std::ranges::copy(own->firmware(), firmware_bytes().begin());
+    }
+
     [[nodiscard]] native_answer access(Access access) noexcept {
         const bool happened = hardware().access(access, *scheduler_, *this);
         return {.value = happened ? access.value : 0,
@@ -51,9 +94,20 @@ class NativeMachine final : public Stimulated<Machine> {
     }
 
   private:
+    [[nodiscard]] static std::span<std::byte> firmware_bytes() {
+        const firmware_memory memory = firmware_state();
+        return {static_cast<std::byte*>(memory.data), memory.size};
+    }
+
+    void step(std::uint64_t limit_ns) {
+        in_pass_ = true;
+        run_step(limit_ns);
+        in_pass_ = false;
+    }
+
     /// The start sequence or one pass. A CPU restart ends it, and so does a wait
     /// that reaches `limit_ns`.
-    void step(std::uint64_t limit_ns) {
+    void run_step(std::uint64_t limit_ns) {
         switch (hardware().cpu()) {
             case Cpu::started:
                 run_start_sequence();
@@ -75,8 +129,7 @@ class NativeMachine final : public Stimulated<Machine> {
     }
 
     void run_start_sequence() {
-        const firmware_memory memory = firmware_state();
-        std::memset(memory.data, state_fill_, memory.size);
+        std::ranges::fill(firmware_bytes(), std::byte{state_fill_});
         hardware().begin_start_sequence();
         native_cpu_start(this);
     }
@@ -115,6 +168,8 @@ class NativeMachine final : public Stimulated<Machine> {
 
     Scheduler* scheduler_;
     std::uint8_t state_fill_;
+    bool in_pass_ = false;
+    Name name_ = std::make_shared<const char>();
 };
 
 }  // namespace

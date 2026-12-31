@@ -230,7 +230,7 @@ std::uint32_t Hardware::explain_refusal(const VirtQueue& queue, std::uint32_t co
 void Hardware::start_queue(std::uint32_t queue) {
     VirtQueue& own = state_.queues.at(queue);
     own.next = own.ring.base;
-    const auto ring = find_ring(own.ring, state_.memory);
+    const auto ring = present_ring(queue);
     own.used = ring ? ring->used_index() : 0;
     enter_run(queue);
 }
@@ -255,8 +255,8 @@ void Hardware::begin_stop(std::uint32_t queue, QueueState state) {
     own.state = state;
     own.held.reset();
     queue_level_changed(queue);
-    // Nothing waits for a notification: each chain that ended before had its own.
     if (own.chains.empty()) {
+        report_before_halt(queue, present_ring(queue));
         finish_stop(queue);
     }
 }
@@ -310,11 +310,16 @@ bool Hardware::may_fetch(std::uint32_t queue) const {
            (state_.host_state & RESET_REQ) == 0;  // QUE-06
 }
 
+/// The ring of the queue in the present memory table, nothing if that does not have it.
+std::optional<RingParts> Hardware::present_ring(std::uint32_t queue) const {
+    return find_ring(state_.queues.at(queue).ring, state_.memory);
+}
+
 /// Steps 1 and 2: the chain at the next index, nothing if the ring is empty. An error has
 /// moved the queue to ERROR.
 std::expected<std::optional<CheckedChain>, RingError> Hardware::next_chain(std::uint32_t queue) {
     const VirtQueue& own = state_.queues.at(queue);
-    const auto ring = find_ring(own.ring, state_.memory);
+    const auto ring = present_ring(queue);
     if (!ring) {
         if (own.ring.size != 0) {
             fault();  // The host has taken the memory of a ring in use.

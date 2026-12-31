@@ -47,7 +47,7 @@ DmaStep next_return(const FetchedChain& chain) {
 /// Step 4. Nothing if the memory has changed since the chain was checked, and is gone.
 FetchedChain* Hardware::fetch(std::uint32_t queue, const CheckedChain& chain) {
     VirtQueue& own = state_.queues.at(queue);
-    const auto ring = find_ring(own.ring, state_.memory);
+    const auto ring = present_ring(queue);
     auto memory = locate(chain, state_.memory);
     if (!ring || !memory) {
         fail_queue(queue, RingError::address);
@@ -401,17 +401,13 @@ void Hardware::finish_work(std::uint32_t queue, FetchedChain& chain) {
 void Hardware::end_first_chain(std::uint32_t queue) {
     VirtQueue& own = state_.queues.at(queue);
     const FetchedChain chain = std::move(own.chains.front());
-    own.chains.pop_front();
+    own.chains.erase(own.chains.begin());
     own.look_again = !is_receive(queue);
 
-    if (own.state == QueueState::stopping) {
-        ++own.unreported;
-    } else {
-        notify(queue, chain.ring);
-    }
+    count_used_chain(queue, chain.ring);
     count_chain(queue, chain);
     if (own.state == QueueState::stopping && own.chains.empty()) {
-        report_used_chains(queue, chain.ring);
+        report_before_halt(queue, chain.ring);
         finish_stop(queue);
     }
 }
@@ -432,24 +428,6 @@ void Hardware::count_chain(std::uint32_t queue, const FetchedChain& chain) {
         record(Observed::frame_end, static_cast<std::uint32_t>(chain.frame->number),
                delivered ? queue : DROP_BASE + std::to_underlying(*chain.outcome));
         release_generation(chain.frame->bank);
-    }
-}
-
-/// RNG-03, for a notification that is due.
-void Hardware::notify(std::uint32_t queue, const RingParts& ring) {
-    const std::uint16_t flags = ring.available_flags();
-    record(Observed::available_flags, queue, flags);
-    if ((flags & virtio::kNoInterrupt) == 0) {
-        record(Observed::notify, queue);
-    }
-}
-
-/// COA-05: one notification for all chains that were used while the queue stopped. `ring` is
-/// that of the last chain, because the present memory table may not have it (VHU-10).
-void Hardware::report_used_chains(std::uint32_t queue, const RingParts& ring) {
-    const bool unreported = std::exchange(state_.queues.at(queue).unreported, 0U) != 0;
-    if (unreported && (state_.host_state & RESET_REQ) == 0) {
-        notify(queue, ring);
     }
 }
 

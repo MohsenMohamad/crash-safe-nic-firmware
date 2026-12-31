@@ -2,7 +2,7 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
-add_executable(model_tests classifier_test.cpp control_queue_test.cpp delivery_test.cpp
+add_executable(model_tests classifier_test.cpp coalescing_test.cpp control_queue_test.cpp delivery_test.cpp
                            device_test.cpp events_test.cpp hardware_test.cpp limiter_test.cpp
                            link_notice_test.cpp packets_test.cpp queue_abort_test.cpp
                            queue_command_test.cpp queue_setup_test.cpp queue_stop_test.cpp
@@ -17,7 +17,7 @@ target_include_directories(stand_in PUBLIC ${CMAKE_SOURCE_DIR})
 target_link_libraries(stand_in PRIVATE project_flags)
 
 add_executable(machine_tests access_order_test.cpp guest_clock_test.cpp machine_test.cpp
-                             wait_test.cpp)
+                             snapshot_test.cpp wait_test.cpp)
 target_link_libraries(machine_tests PRIVATE machine stand_in GTest::gtest_main)
 gtest_discover_tests(machine_tests TEST_PREFIX model.)
 

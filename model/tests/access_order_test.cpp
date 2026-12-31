@@ -14,6 +14,7 @@
 
 #include "interface/observation.hpp"
 #include "interface/registers.h"
+#include "interface/settings.h"
 #include "interface/testbench.hpp"
 #include "model/tests/frames.hpp"
 #include "model/tests/guest.hpp"
@@ -196,6 +197,46 @@ TEST_P(AccessOrder, EndOfAChainAndRestart) {
     const Entry again = write(first() ? 200 : 300, queue_at(kReceive, REG_Q_CMD), kStartCommand);
     ASSERT_TRUE(std::ranges::contains(entries, again));
     EXPECT_LT(position(entries, used), position(entries, again));
+}
+
+/// The three chains of the TX queue are used at START and wait for a notification.
+std::vector<stand_in_step> coalesced_start() {
+    const std::uint32_t own = setting(SET_COALESCING + (kTransmit * SET_COALESCING_STRIDE));
+    return {{.address = at(REG_TBL_CTL), .value = 1, .write = true},
+            {.address = own + SET_MAX_PACKETS, .value = 9, .write = true},
+            {.address = own + SET_MAX_USECS, .value = 9, .write = true},
+            {.address = at(REG_TBL_CTL), .value = 2, .write = true},
+            {.address = queue_at(kTransmit, REG_Q_CMD), .value = 1, .write = true}};
+}
+
+/// The injected timer of the coalescing takes its place in BEH-01 too.
+TEST_P(AccessOrder, ExpiredCoalescing) {
+    std::vector<stand_in_step> accesses = coalesced_start();
+    accesses.push_back({.address = at(REG_BOOT_COUNT), .value = 0, .write = false});
+    play(accesses);
+    at_time(500, [](Stimulus& stimulus) { stimulus.expire_coalescing(kTransmit); });
+    machine_->run_pass();
+    const Entries entries = recording_.take();
+    const std::ptrdiff_t access = position(entries, read(500, at(REG_BOOT_COUNT), 1));
+    const std::ptrdiff_t notify = position(entries, about(500, Observed::notify, kTransmit));
+    ASSERT_LT(std::max(access, notify), std::ssize(entries));
+    EXPECT_EQ(notify < access, first());
+}
+
+/// TBL-02 is a part of the COMMIT, so nothing that after() does comes before it.
+TEST_P(AccessOrder, NotificationAtCommit) {
+    std::vector<stand_in_step> accesses = coalesced_start();
+    accesses.push_back({.address = at(REG_TBL_CTL), .value = 1, .write = true});
+    accesses.push_back({.address = at(REG_TBL_CTL), .value = 3, .write = true});
+    accesses.push_back({.address = at(REG_TBL_CTL), .value = 2, .write = true});
+    play(accesses);
+    at_time(700, [](Stimulus& stimulus) { stimulus.raise_event(EVENT_MBOX); });
+    machine_->run_pass();
+    const Entries entries = recording_.take();
+    const std::ptrdiff_t injected = position(entries, event(700, EVENT_MBOX));
+    const std::ptrdiff_t notify = position(entries, about(700, Observed::notify, kTransmit));
+    ASSERT_LT(std::max(injected, notify), std::ssize(entries));
+    EXPECT_EQ(injected < notify, first());
 }
 
 }  // namespace

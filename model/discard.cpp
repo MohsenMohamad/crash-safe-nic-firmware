@@ -42,7 +42,7 @@ void Hardware::discard_idle_chains(std::uint32_t queue) {
         own.chains.erase(found);
         discard(queue, chain);
         if (own.chains.empty()) {
-            report_used_chains(queue, chain.ring);
+            report_before_halt(queue, chain.ring);
             finish_stop(queue);
         }
     }
@@ -55,7 +55,7 @@ void Hardware::discard_all_chains(std::uint32_t queue) {
         fence(queue, chain);
         discard(queue, chain);
     }
-    report_used_chains(queue, chains.back().ring);
+    report_before_halt(queue, chains.back().ring);
 }
 
 void Hardware::fence(std::uint32_t queue, const FetchedChain& chain) {

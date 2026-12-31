@@ -47,6 +47,7 @@ class Stimulated : public Interface {
         return hardware_.peek(offset);
     }
     void finish_dma(std::uint64_t chain, DmaStep step) final { hardware_.finish_dma(chain, step); }
+    void expire_coalescing(std::uint32_t queue) final { hardware_.expire_coalescing(queue); }
     void hold_old_generation(bool on) final { hardware_.hold_old_generation(on); }
     void set_misuse(std::uint32_t bits) final { hardware_.set_misuse(bits); }
     void raise_event(std::uint32_t event) final { hardware_.raise_event(event); }

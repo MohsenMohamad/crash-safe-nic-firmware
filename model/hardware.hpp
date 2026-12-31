@@ -63,6 +63,7 @@ class Hardware {
     [[nodiscard]] std::uint16_t next_fetch(std::uint32_t queue) const;
     [[nodiscard]] std::uint32_t peek(std::uint32_t offset) const;
     void finish_dma(std::uint64_t chain, DmaStep step);
+    void expire_coalescing(std::uint32_t queue);
     void hold_old_generation(bool on);
     void set_misuse(std::uint32_t bits);
     void raise_event(std::uint32_t event);
@@ -81,6 +82,13 @@ class Hardware {
     /// Illegal use of the device, or of the test interface if there is no address.
     void fault(std::uint32_t address = 0) const;
 
+    /// Everything that changes, for a copy that restore() takes back.
+    [[nodiscard]] const State& state() const { return state_; }
+    /// Goes on from `state`, which was a state of this device. Only the record does not go
+    /// back, so its numbers have no gap.
+    void restore(const State& state);
+    [[nodiscard]] bool closed() const { return state_.closed; }
+
   private:
     /// What power-on fixes.
     struct Fixed {
@@ -91,6 +99,12 @@ class Hardware {
         std::uint32_t ring_entries = 0;     ///< The largest ring.
         std::uint32_t transmit_places = 0;  ///< Chains of a TX queue in flight.
         std::uint32_t first_time_us = 0;
+    };
+
+    /// The limits of COA-02. The first one that the waiting chains reach decides.
+    struct Coalescing {
+        std::uint32_t chains = 0;
+        std::uint64_t time_ns = 0;  ///< Since the first of them was used.
     };
 
     [[nodiscard]] std::uint32_t time_us() const;
@@ -135,6 +149,7 @@ class Hardware {
     }
     [[nodiscard]] bool host_enabled(std::uint32_t queue) const;
     [[nodiscard]] bool may_fetch(std::uint32_t queue) const;
+    [[nodiscard]] std::optional<RingParts> present_ring(std::uint32_t queue) const;
     [[nodiscard]] std::uint32_t queue_age_us(const VirtQueue& queue) const;
     void command_queue(std::uint32_t queue, std::uint32_t command);
     [[nodiscard]] std::uint32_t explain_refusal(const VirtQueue& queue,
@@ -179,8 +194,15 @@ class Hardware {
     void finish_work(std::uint32_t queue, FetchedChain& chain);
     void end_first_chain(std::uint32_t queue);
     void count_chain(std::uint32_t queue, const FetchedChain& chain);
-    void notify(std::uint32_t queue, const RingParts& ring);
-    void report_used_chains(std::uint32_t queue, const RingParts& ring);
+
+    // Notifications of used chains, in coalescing.cpp.
+    [[nodiscard]] Coalescing coalescing(std::uint32_t queue) const;
+    [[nodiscard]] std::uint64_t notification_due_ns(std::uint32_t queue) const;
+    [[nodiscard]] std::uint64_t next_notification_ns() const;
+    void count_used_chain(std::uint32_t queue, const RingParts& ring);
+    void report_due_chains();
+    void report_before_halt(std::uint32_t queue, const std::optional<RingParts>& ring);
+    void report_used_chains(std::uint32_t queue, const std::optional<RingParts>& ring);
 
     // Chains that are given up, in discard.cpp.
     void discard(std::uint32_t queue, const FetchedChain& chain);
