@@ -26,6 +26,6 @@ add_library(small_firmware STATIC small_firmware.c)
 target_include_directories(small_firmware PUBLIC ${CMAKE_SOURCE_DIR})
 target_link_libraries(small_firmware PRIVATE project_flags)
 
-add_executable(adapter_tests nic_device_test.cpp vhost_socket_test.cpp)
+add_executable(adapter_tests capture_test.cpp nic_device_test.cpp vhost_socket_test.cpp)
 target_link_libraries(adapter_tests PRIVATE adapter machine small_firmware GTest::gtest_main)
 gtest_discover_tests(adapter_tests TEST_PREFIX model.)

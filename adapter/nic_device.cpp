@@ -56,8 +56,12 @@ PowerOn with_wire(Wire& wire) {
 
 }  // namespace
 
-NicDevice::NicDevice(const MachineFactory& make, LineSink sink, std::uint64_t now_ns)
-    : sink_{std::move(sink)}, machine_{make(with_wire(*this), *this)}, clock_{*machine_, now_ns} {}
+NicDevice::NicDevice(const MachineFactory& make, LineSink sink, std::uint64_t now_ns,
+                     Capture* capture)
+    : sink_{std::move(sink)},
+      capture_{capture},
+      machine_{make(with_wire(*this), *this)},
+      clock_{*machine_, now_ns} {}
 
 // --- What the process does
 
@@ -122,10 +126,14 @@ void NicDevice::finish() {
 
 /// The answers of the peer arrive now. They could not during the step that sent the question.
 void NicDevice::send_answers() {
-    for (const PeerAnswer& answer : std::exchange(answers_, {})) {
-        const std::uint64_t frame = machine_->receive(answer.frame, machine_->now_ns(), 0);
+    for (PeerAnswer& answer : std::exchange(answers_, {})) {
+        const auto frame =
+            static_cast<std::uint32_t>(machine_->receive(answer.frame, machine_->now_ns(), 0));
         if (answer.echo) {
-            record_.answer_sent(static_cast<std::uint32_t>(frame), *answer.echo);
+            record_.answer_sent(frame, *answer.echo);
+        }
+        if (capture_ != nullptr) {
+            arriving_.emplace(frame, std::move(answer.frame));
         }
     }
 }
@@ -151,6 +159,9 @@ void NicDevice::observe(const Observation& entry) noexcept {
                 note_run(static_cast<std::uint32_t>(std::countr_zero(entry.value)));
             }
             break;
+        case Observed::classify_begin:
+            capture_arrival(entry);
+            break;
         case Observed::notify:
             signal(queues_.at(entry.address));
             break;
@@ -167,7 +178,17 @@ void NicDevice::observe(const Observation& entry) noexcept {
     record_.observe(entry);
 }
 
-void NicDevice::sent(std::uint64_t /*time_ns*/, std::span<const std::byte> frame) noexcept {
+/// Not when the frame is handed over: what the device sends at the same time comes first.
+void NicDevice::capture_arrival(const Observation& entry) {
+    if (const auto frame = arriving_.extract(entry.address)) {
+        capture_->received(entry.time_ns, std::as_bytes(std::span{frame.mapped()}));
+    }
+}
+
+void NicDevice::sent(std::uint64_t time_ns, std::span<const std::byte> frame) noexcept {
+    if (capture_ != nullptr) {
+        capture_->sent(time_ns, frame);
+    }
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): bytes too.
     const std::span bytes{reinterpret_cast<const std::uint8_t*>(frame.data()), frame.size()};
     if (auto answer = answer_as_peer(bytes)) {
