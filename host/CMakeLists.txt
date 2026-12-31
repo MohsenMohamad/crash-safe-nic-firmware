@@ -21,3 +21,4 @@ target_include_directories(checks PUBLIC ${CMAKE_SOURCE_DIR})
 target_link_libraries(checks PUBLIC reference project_flags)
 
 add_subdirectory(random)
+add_subdirectory(explore)
