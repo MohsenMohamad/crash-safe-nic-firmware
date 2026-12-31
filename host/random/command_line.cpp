@@ -46,7 +46,7 @@ constexpr std::string_view kUsage = R"(usage:
          [--steps N] [--jobs N] [--time-limit SECONDS] [--shrink-runs N] [--output DIRECTORY]
          [--record]
   replay FILE [--profile small|primary] [--other-program] [--time-limit SECONDS]
-         [--save DIRECTORY]
+         [--save DIRECTORY] [--capture FILE]
 )";
 
 /// The sets of docs/verification/plan.md. The qualification set begins with the change set.
@@ -100,6 +100,7 @@ struct Options {
     bool other_program = false;
     std::optional<std::filesystem::path> file;
     std::optional<std::filesystem::path> save;
+    std::optional<std::filesystem::path> capture;
 };
 
 std::invalid_argument wrong(std::string_view option, std::string_view value) {
@@ -179,6 +180,8 @@ bool set_option(Options& options, std::string_view option, std::string_view valu
         options.output = value;
     } else if (option == "--save") {
         options.save = value;
+    } else if (option == "--capture") {
+        options.capture = value;
     } else {
         return false;
     }
@@ -459,6 +462,9 @@ State run_file(const Options& options, const Program& program, std::ostream& out
         return error(out, std::format("the file needs a card with part {} of stage 3",
                                       part_of(replay->scope)));
     }
+    if (options.capture && !program.make_capture) {
+        return error(out, "this card cannot write a packet capture yet");
+    }
     const std::optional<std::string> other = foreign(replay->identity, this_program());
     if (other && !options.other_program) {
         return error(out, *other + ". --other-program runs it without comparing the record");
@@ -467,6 +473,8 @@ State run_file(const Options& options, const Program& program, std::ostream& out
                     .make = program.make,
                     .step_limit = scaled(kStepLimit),
                     .save = options.save,
+                    .capture = options.capture,
+                    .make_capture = program.make_capture,
                     .scope = program.scope,
                     .card_part = program.card_part};
     const std::array<Work, 1> work = {

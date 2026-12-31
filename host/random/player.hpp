@@ -18,6 +18,7 @@
 #include "host/checks/coverage.hpp"
 #include "host/checks/judged.hpp"
 #include "host/random/operation.hpp"
+#include "host/random/wire_tap.hpp"
 #include "host/reference/ring.hpp"
 #include "interface/testbench.hpp"
 
@@ -33,6 +34,9 @@ struct Card {
     std::chrono::milliseconds step_limit{0};
     /// Where each episode leaves its record, in the place of the one before.
     std::optional<std::filesystem::path> save = std::nullopt;
+    /// The same for the frames at its cable, if there is something that writes them.
+    std::optional<std::filesystem::path> capture = std::nullopt;
+    MakeCapture make_capture = nullptr;
     /// What firmware and device model both have.
     Scope scope = Scope::settings;
     /// The part of stage 3 that the device model alone has, 0 for the same as the card.

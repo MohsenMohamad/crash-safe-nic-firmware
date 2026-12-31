@@ -9,6 +9,7 @@
 
 #include "host/checks/judged.hpp"
 #include "host/random/operation.hpp"
+#include "host/random/wire_tap.hpp"
 
 namespace nic::random {
 
@@ -18,6 +19,8 @@ struct Program {
     /// Starts a program for the same cards: a path, and words that go before the command.
     std::vector<std::string> start;
     Scope scope = Scope::settings;  ///< Of these cards.
+    /// Without it, `--capture` is refused.
+    MakeCapture make_capture = nullptr;
     /// The part of stage 3 that their device model alone has, 0 for the same.
     std::uint32_t card_part = 0;
 };

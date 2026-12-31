@@ -21,6 +21,7 @@
 #include "host/random/replay.hpp"
 #include "host/random/tests/flaws.hpp"
 #include "host/random/tests/printing.hpp"
+#include "host/random/tests/stand_in_capture.hpp"
 
 namespace nic::random {
 namespace {
@@ -85,17 +86,19 @@ class CommandLine : public testing::Test {
             run_command_line(arguments,
                              {.make = with(flaw, scope),
                               .start = {RANDOM_REHEARSAL, prefix_of(scope) + name_of(flaw)},
-                              .scope = scope},
+                              .scope = scope,
+                              .make_capture = make_text_capture},
                              out);
         result.output = out.str();
         return result;
     }
     /// `run` in the small profile, with these words behind it.
-    [[nodiscard]] Result run(Flaw flaw, const std::vector<std::string>& more) const {
+    [[nodiscard]] Result run(Flaw flaw, const std::vector<std::string>& more,
+                             Scope scope = Scope::settings) const {
         std::vector<std::string> words = {"run",      "--profile", "small", "--output",
                                           directory_, "--jobs",    "2"};
         words.insert(words.end(), more.begin(), more.end());
-        return command(flaw, words);
+        return command(flaw, words, scope);
     }
     [[nodiscard]] std::filesystem::path file(std::string_view seed, std::string_view name) const {
         return directory_ / seed / name;
@@ -247,6 +250,77 @@ TEST_F(CommandLine, SavesWhatACrashLeaves) {
     EXPECT_TRUE(registers.ends_with("}\n"));
     EXPECT_FALSE(registers.contains("closed"));
     EXPECT_EQ(std::filesystem::file_size(file("saved", kRetainedFile)), 8192);
+}
+
+/// The words of a line behind `"name":`.
+std::string field(std::string_view line, std::string_view name) {
+    const std::string start = std::format("\"{}\":", name);
+    const std::size_t begin = line.find(start) + start.size();
+    return std::string{line.substr(begin, line.find_first_of(",}", begin) - begin)};
+}
+
+/// The frames of the record, as the stand-in for the capture writes them, but without the
+/// length of a received one, which the record does not have.
+std::vector<std::string> frames_of_the_record(const std::string& registers) {
+    std::vector<std::string> frames;
+    std::istringstream lines{registers};
+    for (std::string line; std::getline(lines, line);) {
+        const std::string kind = field(line, "kind");
+        if (kind == "\"classify_begin\"") {
+            frames.push_back("classify_begin " + field(line, "time_ns"));
+        } else if (kind == "\"frame_sent\"") {
+            frames.push_back("frame_sent " + field(line, "time_ns") + " " + field(line, "value"));
+        }
+    }
+    return frames;
+}
+
+TEST_F(CommandLine, CapturesTheFramesOfAReplay) {
+    (void)run(Flaw::none, {"--seeds", "17", "--steps", "1500", "--record"}, Scope::queues);
+    const std::filesystem::path path = file("small-17", kRecordFile);
+    const Result without = command(Flaw::none, {"replay", path}, Scope::queues);
+    const Result result = command(
+        Flaw::none, {"replay", path, "--save", file("saved", ""), "--capture", file("", "wire")},
+        Scope::queues);
+    EXPECT_EQ(result.code, 0) << result.output;
+    const auto hash = [](const Result& each) {
+        return each.output.substr(each.output.find("hash"), 23);
+    };
+    EXPECT_EQ(hash(result), hash(without));
+
+    std::vector<std::string> captured;
+    std::istringstream lines{read(file("", "wire"))};
+    for (std::string line; std::getline(lines, line);) {
+        const bool arrives = line.starts_with("classify_begin");
+        captured.push_back(arrives ? line.substr(0, line.rfind(' ')) : line);
+    }
+    EXPECT_EQ(captured, frames_of_the_record(read(file("saved", kRegistersFile))));
+    for (const std::string_view kind : {"classify_begin", "frame_sent"}) {
+        EXPECT_TRUE(std::ranges::any_of(captured, [&](const std::string& line) {
+            return line.starts_with(kind);
+        })) << kind;
+    }
+}
+
+TEST_F(CommandLine, CapturesWhatACrashLeaves) {
+    (void)run(Flaw::crash, {"--seeds", "257"});
+    const std::filesystem::path path = file("small-257", kReplayFile);
+    const Result result = command(Flaw::crash, {"replay", path, "--capture", file("", "wire")});
+    EXPECT_EQ(result.code, 1) << result.output;
+    EXPECT_TRUE(read(file("", "wire")).starts_with("classify_begin"));
+}
+
+TEST_F(CommandLine, RefusesACaptureThatTheCardCannotWrite) {
+    (void)run(Flaw::none, {"--seeds", "17", "--steps", "20", "--record"});
+    const std::string path = file("small-17", kRecordFile);
+    const std::string wire = file("", "wire");
+    const std::vector<std::string_view> words = {"replay", path, "--capture", wire};
+    std::ostringstream out;
+    EXPECT_EQ(run_command_line(
+                  words, {.make = with(Flaw::none), .start = {RANDOM_REHEARSAL, "none"}}, out),
+              2);
+    EXPECT_TRUE(out.str().contains("cannot write a packet capture")) << out.str();
+    EXPECT_FALSE(std::filesystem::exists(wire));
 }
 
 TEST_F(CommandLine, ComparesNothingWithAnotherProgram) {
