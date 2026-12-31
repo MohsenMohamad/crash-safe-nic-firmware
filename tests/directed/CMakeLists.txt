@@ -87,4 +87,11 @@ endif()
 # The machine calls the firmware, and the firmware calls the machine.
 target_link_libraries(directed_tests PRIVATE
     directed_objects GTest::gtest_main "$<LINK_GROUP:RESCAN,machine,model,firmware>")
-gtest_discover_tests(directed_tests PROPERTIES TIMEOUT 300)
+# The longest one needs almost 300 s with sanitizers on a slow machine of GitHub.
+gtest_discover_tests(directed_tests PROPERTIES TIMEOUT 600)
+# It takes longer than the share of one CPU of all others, so it starts first.
+# CTest reads this file behind the list of the tests.
+set(longest_first "${CMAKE_CURRENT_BINARY_DIR}/longest_first.cmake")
+file(WRITE "${longest_first}"
+    "set_tests_properties(W_LOP_03.QueueAndMboxAllTheTime PROPERTIES COST 1)\n")
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${longest_first}")

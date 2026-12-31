@@ -59,7 +59,7 @@ runs in strict mode, so an unknown marker is an error.
 | Step, waiting for the device | 10 s | FAIL |
 | Guest boot | 120 s | ERROR |
 | Agent heartbeat | 10 s | ERROR |
-| Test | 300 s | ERROR |
+| Test | 300 s, a witness 600 s | ERROR |
 | Job | Twice the tier budget, at most 350 min hosted | Job cancelled, red |
 
 - **AUT-20** Every wait polls a condition until a deadline. Fixed sleeps are not used.
@@ -198,7 +198,7 @@ Of the jobs of T2, `random` and `fuzz` exist so far. They are a part of the dail
 - **AUT-46** A T1 job that takes more than 8 minutes shows a warning on its page, and is made faster before the next stage starts. Hosted machines differ by a factor of almost two, so a job of 8 minutes can already use up the budget.
 - **AUT-47** A job `tidy-<n>` leaves out a file that passed before, unless its source, a header, the command, the rules or the image has changed. In the same way, the builds take unchanged objects from ccache. `main` never uses a result from a pull request, because GitHub [keeps their caches apart](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching). The daily run starts without any of this, and `ci/run.sh tidy` checks every file.
 - **AUT-48** Every bounded check of `tests/cbmc` runs in exactly one of the jobs `cbmc-<n>` in `ci/jobs.txt`. The checks of the firmware join them when their stage is closed. `ci/run.sh cbmc [name...]` runs all or the named ones on the firmware of any stage, and reports `NOT_RUN` for a function that does not exist.
-- **AUT-49** Every directory of the build is compiled and tested by exactly one of the jobs `sanitize-1` and `sanitize-2`. The first has the witnesses and what rehearses them, the second everything else, also a new directory, and the change seed set. `ci/run.sh sanitize` runs all.
+- **AUT-49** Every directory of the build is compiled and tested by exactly one of the jobs `sanitize-1`, `sanitize-2` and `sanitize-3`. The first has the witnesses, the third what rehearses them, the second everything else, also a new directory, and the change seed set. `ci/run.sh sanitize` runs all.
 - **AUT-50** A pull request skips the jobs marked `code` in `ci/jobs.txt` if a full run has passed with the same code, on `main` or earlier in the same pull request. Everything is code except the Markdown files that none of these jobs reads (`ci/code.sh`). After a full run `gate` stores the hash of the code. It accepts a skipped job only in a pull request, only with this mark and only if the job has the mark `code`. `main` and the daily run skip nothing. There the jobs marked `code` run without the documents, so one that begins to read them fails.
 - **AUT-42** T2 runs the qualification seed set and new seeds derived from its run number.
 

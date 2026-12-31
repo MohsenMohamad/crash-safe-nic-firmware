@@ -9,8 +9,8 @@ from nict.results import Result, State, exit_code
 
 OWNERS = {
     "tests/directed": sanitize.ROWS,
-    "tests/rehearsal": sanitize.ROWS,
-    "tests/rv32": sanitize.ROWS,
+    "tests/rehearsal": sanitize.REHEARSALS,
+    "tests/rv32": sanitize.REHEARSALS,
     "tests/checks": sanitize.OTHERS,
     "tests/directed_later": sanitize.OTHERS,
     "host": sanitize.OTHERS,
@@ -57,7 +57,7 @@ def names(results):
     return [result.test for result in results if ": " not in result.test]
 
 
-def test_ci_runs_both_parts():
+def test_ci_runs_all_parts():
     assert set(sanitize.PARTS) <= set(tables.listed_jobs())
 
 
@@ -73,11 +73,11 @@ def test_every_test_runs_in_exactly_one_part():
     for part, results in ran.items():
         assert sorted(names(results)) == sorted(expected[part])
     whole = names(jobs.run_job("sanitize", []))
-    assert sorted(whole) == sorted(names([*ran[sanitize.ROWS], *ran[sanitize.OTHERS]]))
+    assert sorted(whole) == sorted(names([item for results in ran.values() for item in results]))
 
 
 @pytest.mark.parametrize("fault", [FAILS, OVERFLOW, "no program"])
-@pytest.mark.parametrize("directory", ["tests/rehearsal", "host/tests"])
+@pytest.mark.parametrize("directory", ["tests/directed", "tests/rehearsal", "host/tests"])
 def test_a_failure_fails_the_part_with_the_directory(project, directory, fault):
     (project / directory / "main.c").write_text(fault)
     assert {part: exit_code(jobs.run_job(part, [])) for part in sanitize.PARTS} == {
@@ -88,15 +88,15 @@ def test_a_failure_fails_the_part_with_the_directory(project, directory, fault):
 def test_a_program_that_was_not_built_does_not_pass(project):
     text = DIRECTORY.format(name="tests_rv32").replace(" main", " EXCLUDE_FROM_ALL main")
     (project / "tests/rv32/CMakeLists.txt").write_text(text)
-    results = jobs.run_job(sanitize.ROWS, [])
+    results = jobs.run_job(sanitize.REHEARSALS, [])
     assert "tests_rv32" in [result.test for result in results if result.state is not State.PASS]
 
 
 def test_a_test_that_runs_elsewhere_is_not_left_out(project):
     with (project / "tests/rv32/CMakeLists.txt").open("a") as file:
         file.write("add_test(NAME elsewhere COMMAND true WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})")
-    ran = [names(jobs.run_job(part, [])) for part in sanitize.PARTS]
-    assert ["elsewhere" in results for results in ran] == [False, True]
+    ran = {part: names(jobs.run_job(part, [])) for part in sanitize.PARTS}
+    assert [part for part in ran if "elsewhere" in ran[part]] == [sanitize.OTHERS]
 
 
 def test_a_part_without_a_directory_is_an_error(project):

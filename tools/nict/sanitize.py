@@ -1,6 +1,6 @@
 """The shares of the job `sanitize`, which compiles and tests everything with ASan and UBSan.
 
-CI shares the directories of the build between two jobs, because one job would take
+CI shares the directories of the build between three jobs, because fewer would take
 longer than AUT-46 allows (AUT-49). Each job compiles the libraries that it needs."""
 
 import json
@@ -11,14 +11,17 @@ from pathlib import Path
 from nict.results import InfrastructureError
 
 PRESET = "sanitize"
-ROWS, OTHERS = PARTS = ("sanitize-1", "sanitize-2")
-# The witnesses, and what rehearses them. They take about as long as everything else.
-ROW_DIRECTORIES = ("tests/directed", "tests/rehearsal", "tests/rv32")
+ROWS, OTHERS, REHEARSALS = PARTS = ("sanitize-1", "sanitize-2", "sanitize-3")
+# The witnesses, and what rehearses them. Their tests take most of the time.
+OWN_DIRECTORIES = {ROWS: ("tests/directed",), REHEARSALS: ("tests/rehearsal", "tests/rv32")}
 
 
 def part_of(directory: Path) -> str:
     """The one job that compiles and tests this directory."""
-    return ROWS if any(directory.is_relative_to(own) for own in ROW_DIRECTORIES) else OTHERS
+    for name, own in OWN_DIRECTORIES.items():
+        if any(directory.is_relative_to(item) for item in own):
+            return name
+    return OTHERS
 
 
 def directories(name: str, build: Path) -> list[str]:
@@ -33,7 +36,7 @@ def directories(name: str, build: Path) -> list[str]:
 
 def tests(name: str, build: Path) -> list[str]:
     """The share of this job among the tests. One that runs outside the directories of the
-    witnesses is with the others, so none is left out. A program that was not built counts
+    other two is in `sanitize-2`, so none is left out. A program that was not built counts
     as one test, which fails."""
     command = ["ctest", "--test-dir", str(build), "--show-only=json-v1"]
     listing = subprocess.run(command, capture_output=True, text=True, check=False)
