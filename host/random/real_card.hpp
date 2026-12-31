@@ -23,5 +23,7 @@ inline constexpr Scope kCardScope = [] {
 }();
 /// The part of the device model alone, for checks::Judgement.
 inline constexpr std::uint32_t kPartWithoutFirmware = std::min({MODEL_PART, MACHINE_PART});
+/// `make_capture` is in the library of the machine.
+inline constexpr bool kHasCapture = MACHINE_STAGE >= 3 || MACHINE_PART >= 3;
 
 }  // namespace nic::random

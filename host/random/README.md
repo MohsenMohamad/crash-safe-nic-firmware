@@ -30,6 +30,7 @@ build/gcc/host/random/random_host replay build/random-host/small-31/shrunk.jsonl
 | `--profile` | Refuse a file of another profile |
 | `--other-program` | Run a file of another source. Its record is not compared |
 | `--save` | Directory for the record of the last episode, see [Saved run](#saved-run) |
+| `--capture` | File for the frames at the cable in the last episode, as a [packet capture](../../docs/automation.md#packet-capture). It is there also if the run fails or crashes |
 | `--time-limit` | As above |
 
 The last line is the result, and the exit code says the same.
@@ -67,7 +68,7 @@ the card.
 | [driver.hpp](driver.hpp) | What a legal driver keeps in guest memory: rings, buffers, chains that are out, the damage of a ring. Also the latency of each DMA operation |
 | [player.hpp](player.hpp) | Runs an episode on a judged card and applies the schedule |
 | [replay.hpp](replay.hpp), [shrink.hpp](shrink.hpp) | Replay files, and smaller episodes with the same failure |
-| [recording.hpp](recording.hpp) | The files of a saved run |
+| [recording.hpp](recording.hpp), [wire_tap.hpp](wire_tap.hpp) | The files of a saved run, and the packet capture |
 | [campaign.hpp](campaign.hpp), [workers.hpp](workers.hpp) | A whole seed, and one process for each |
 | [fuzz.hpp](fuzz.hpp) | Command sequences for libFuzzer |
 

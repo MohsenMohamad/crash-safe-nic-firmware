@@ -29,6 +29,7 @@
 #include "host/random/hash.hpp"
 #include "host/random/operation.hpp"
 #include "host/random/recording.hpp"
+#include "host/random/wire_tap.hpp"
 #include "host/reference/coalescing.hpp"
 #include "host/reference/ring.hpp"
 #include "interface/observation.hpp"
@@ -63,10 +64,11 @@ checks::Judgement judgement(const Card& card, const Beginning& beginning) {
 /// One card with its schedule.
 class Table final : private Scheduler, private Observer {
   public:
-    Table(const Card& card, const Beginning& beginning, Observer* recording)
+    Table(const Card& card, const Beginning& beginning, Observer* recording, WireTap* tap)
         : profile_{card.profile},
           scope_{beginning.rings ? card.scope : Scope::settings},
           recording_{recording},
+          tap_{tap},
           latencies_{card.profile, beginning.rings.value_or(RingPlan{}).latencies},
           card_{card.profile,
                 PowerOn{.time_us = beginning.time_us,
@@ -74,7 +76,8 @@ class Table final : private Scheduler, private Observer {
                         .interface_version = {},
                         .tbl_gen = beginning.tbl_gen,
                         .cc_seq = beginning.cc_seq,
-                        .timing = beginning.rings ? &latencies_ : nullptr},
+                        .timing = beginning.rings ? &latencies_ : nullptr,
+                        .wire = tap == nullptr ? nullptr : tap->wire()},
                 judgement(card, beginning),
                 card.make,
                 this,
@@ -127,6 +130,7 @@ class Table final : private Scheduler, private Observer {
     // Before the card, whose first entry comes from its constructor.
     Hash hash_;
     Observer* recording_;
+    WireTap* tap_;
     // The card keeps pointers to these two.
     Latencies latencies_;
     std::unique_ptr<Driver> driver_;  ///< Only with queues.
@@ -234,6 +238,9 @@ void Table::act(const Action& action) {
         card_.post_command(command->bytes);
     } else if (const auto* frame = std::get_if<SendFrame>(&action)) {
         const std::uint64_t arrival_ns = card_.now_ns() + frame->delay_ns;
+        if (tap_ != nullptr) {
+            tap_->expect(frame->bytes);
+        }
         card_.receive(frame->bytes, arrival_ns, frame->classify_ns);
         last_frame_ns_ = std::max(last_frame_ns_, arrival_ns + frame->classify_ns);
     } else if (const auto* link = std::get_if<SetLink>(&action)) {
@@ -327,6 +334,9 @@ void Table::observe(const Observation& entry) noexcept {
     hash_.add(std::to_underlying(entry.kind));
     if (recording_ != nullptr) {
         recording_->observe(entry);
+    }
+    if (tap_ != nullptr) {
+        tap_->observe(entry);
     }
     if (driver_) {
         hash_.add(entry.guest);
@@ -519,8 +529,12 @@ Played play(const Card& card, const Beginning& beginning, const Source& source,
     if (card.save) {
         recording.emplace(*card.save);
     }
-    Table table =
-        on_card(card, [&] { return Table{card, beginning, recording ? &*recording : nullptr}; });
+    std::unique_ptr<WireTap> tap;
+    if (card.capture) {
+        tap = std::make_unique<WireTap>(*card.capture, card.make_capture);
+    }
+    Table table = on_card(
+        card, [&] { return Table{card, beginning, recording ? &*recording : nullptr, tap.get()}; });
     std::uint64_t steps = 0;
     while (!table.stopped()) {
         const std::optional<Operation> operation = source(table.state());
@@ -537,6 +551,9 @@ Played play(const Card& card, const Beginning& beginning, const Source& source,
     Played played = on_card(card, [&] { return table.finish(steps); });
     if (recording) {
         recording->finish();
+    }
+    if (tap) {
+        tap->finish();
     }
     return played;
 }
