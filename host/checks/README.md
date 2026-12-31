@@ -71,6 +71,40 @@ judged.
 - `expire_coalescing(queue)` makes the timer of a queue due now. It does nothing if none runs.
 - `unfinished()` also counts the used chains that wait for a notification. They end with their timer, so make the timers due or run on.
 
+## Exploration
+
+The [explorer](../../docs/verification/plan.md#exhaustive-small-profile) saves and restores
+states and changes times in the firmware, so the checks above cannot follow it. It asks
+two smaller judges. The expected results are in
+[stage-3.md](../../docs/verification/stage-3.md#what-the-exploration-asks).
+
+[invariants.hpp](invariants.hpp) judges INV-1 and INV-2 along one path. It is a value.
+
+| When | Call |
+| --- | --- |
+| Power-on | `Invariants rules{profile}` |
+| Every entry of the record, in its order | `rules.observe(entry)` |
+| Behind an access that made `wants_bank()` true, in `Scheduler::after` | `rules.show_bank(card)` |
+| The driver offers a command | `rules.offer_command(bytes, features)` |
+| `save` and `restore` of the machine | Copy `rules`, and assign the copy |
+| After each pass | `rules.broken()`: the first broken invariant |
+| At the end of a path | `rules.finish(card.now_ns())`, then `broken()` again |
+
+`rules.key()` has what the later verdicts depend on. It is a part of the key of a state. Copies
+share a list of the settings that they have seen, so numbers in the keys of one run can be
+compared, and one run stays in one thread. The invariant `HARNESS` is a mistake of the caller
+and no verdict.
+
+[reachability.hpp](reachability.hpp) judges INV-3 when all states are known.
+
+- `add` takes a new state: `Invariants::is_as_wanted(card, profile)`, `rules.command_waits(card)` and the open duties.
+- `connect` takes a step from one state to another. A change by the host and an injected loss of an event are no steps, although the explorer follows them.
+- A *duty* is something that happens at some time without the host, as long as it stays open: a pass while an event is pending, the end of a running deadline, the end of an operation. Give each one a bit, the same in every state. `done` names the duties that a step does. Without them a card that waits for ever would look like a mistake.
+- `trap()` gives nothing if INV-3 holds. Otherwise it gives a state without a way to the goal, or a cycle that the card need not leave.
+
+A command waits only while its queue can serve it: DRIVER_OK and its enable are set, no reset is
+requested and it is not in ERROR.
+
 ## End of an episode
 
 Stop new work, switch a held generation off, wait for the end of every frame, and run on

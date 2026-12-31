@@ -12,6 +12,7 @@
 
 #include "engine.hpp"
 #include "host/checks/check.hpp"
+#include "host/checks/invariants.hpp"
 #include "host/checks/judged.hpp"
 #include "interface/observation.hpp"
 #include "interface/testbench.hpp"
@@ -94,6 +95,8 @@ class RingPlay final : public nic::Scheduler {
         /// Is asked before each access of the firmware.
         std::function<void(const nic::Access&, nic::Stimulus&)> before = nullptr;
         std::uint16_t base = 0;
+        /// Follows the record behind the tamper.
+        nic::checks::Invariants* invariants = nullptr;
     };
     explicit RingPlay(const Setup& setup);
 
@@ -113,6 +116,8 @@ class RingPlay final : public nic::Scheduler {
     void transmit(std::uint32_t queue, const directed::Bytes& frame);
     /// The next chain of a TX queue, without a doorbell.
     void offer(std::uint32_t queue, const directed::Bytes& frame);
+    /// The next command of the control queue, without a doorbell.
+    void offer_command(const directed::Bytes& bytes);
     /// Through the control queue. Waits until it has ended.
     void command(const directed::Bytes& bytes);
     /// The driver takes the used buffers and offers them again.
@@ -132,11 +137,27 @@ class RingPlay final : public nic::Scheduler {
             before_(access, stimulus);
         }
     }
-    void after(const nic::Access& /*access*/, nic::Stimulus& /*stimulus*/) noexcept override {}
+    void after(const nic::Access& access, nic::Stimulus& stimulus) noexcept override;
+
+    /// Passes the record on to INV-1 and INV-2.
+    class Follower final : public nic::Observer {
+      public:
+        explicit Follower(nic::checks::Invariants* invariants) : invariants_{invariants} {}
+        void observe(const nic::Observation& entry) noexcept override {
+            if (invariants_ != nullptr) {
+                invariants_->observe(entry);
+            }
+        }
+
+      private:
+        nic::checks::Invariants* invariants_;
+    };
 
     directed::GuestMemory memory_;
     AnyLatency latency_;
     std::uint32_t control_;
+    nic::checks::Invariants* invariants_;
+    Follower follower_;
     std::function<void(const nic::Access&, nic::Stimulus&)> before_;
     std::unique_ptr<Tamper> tamper_;
     std::unique_ptr<BadCable> cable_;

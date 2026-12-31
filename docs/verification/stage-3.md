@@ -553,7 +553,7 @@ L3, from the mark, commands through queue 8.
 The [explorer](plan.md#exhaustive-small-profile) moves through states that no single run
 reaches in this order, and it changes times in the firmware state. So the checks of deadlines and
 counts cannot follow it. It asks only for these three statements, and
-[host/checks](../../host/checks/README.md) says how.
+[host/checks](../../host/checks/README.md#exploration) says how.
 
 | Statement | Holds if |
 | --- | --- |
