@@ -195,7 +195,7 @@ def test_the_jobs_of_ci_need_every_row_of_a_closed_stage(project, monkeypatch):
     monkeypatch.chdir(directory)
     closed = directed.rows(trace.LAST_CLOSED_STAGE, core_only=False)
     qualified = directed.qualified_rows()
-    assert {"W-RNG-01", "W-LOP-19", "W-QUE-02", "W-RST-08"} <= set(qualified)
+    assert {"W-RNG-01", "W-LOP-19", "W-QUE-02", "W-RST-08", "W-COA-01"} <= set(qualified)
     for preset in ("gcc", "clang", "sanitize"):
         results = jobs.build_and_test(preset, [])
         missing = {r.test for r in results if r.reason == "row without a test"}
@@ -216,7 +216,8 @@ def test_guest_smoke_runs_the_rows_about_the_process(monkeypatch):
     monkeypatch.setattr(jobs, "run_in_guests", run_in_guests)
     assert jobs.run_guest_smoke([]) == built
     reload = directed.WITH_PROCESS["W-RST-08"]
-    assert {*directed.PROCESS.values(), reload} <= set(asked)
+    _, capture = directed.LATER_TESTS["W-GST-07"]
+    assert {*directed.PROCESS.values(), reload, capture} <= set(asked)
     assert not set(directed.PROCESS) & set(directed.qualified_rows())
     # Those of a part that is not qualified wait for it.
     monkeypatch.setattr(directed, "LAST_QUALIFIED_PART", 1)
@@ -229,12 +230,12 @@ def test_a_test_of_a_later_part_waits_for_it(monkeypatch):
     """The packet capture belongs to part 3, and its row to part 1."""
     file = "tests/process/test_packet_capture.py"
     assert (jobs.ROOT / file).exists()
-    assert file not in directed.process_files()
     assert directed.files_of(["W-GST-07"], 2) == [directed.PROCESS["W-GST-07"]]
     assert directed.files_of(["W-GST-07"], 3) == [directed.PROCESS["W-GST-07"], file]
     assert directed.files_of(["W-VHU-17"], 3) == [directed.PROCESS["W-VHU-17"]]
-    monkeypatch.setattr(directed, "LAST_QUALIFIED_PART", 3)
     assert file in directed.process_files()
+    monkeypatch.setattr(directed, "LAST_QUALIFIED_PART", 2)
+    assert file not in directed.process_files()
 
 
 def run_candidate(directory, tests, wanted):

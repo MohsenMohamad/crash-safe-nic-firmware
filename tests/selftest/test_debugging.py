@@ -7,7 +7,6 @@ import subprocess
 
 import pytest
 
-from nict import directed, trace
 from nict.jobs import ROOT
 
 PAGE = ROOT / "docs/debugging.md"
@@ -17,9 +16,8 @@ BLOCK = re.compile(r"^```(sh|text)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 # random host, and the page says so.
 FILES = re.compile(r"build/random-host/primary-\d+\b")
 WILD = re.compile(r"\.\.\.|0x[0-9a-f]+|\d+(?:\.\d+)?")
-# These words stand for the option of the packet capture, which part 3 of stage 3 brings.
 CAPTURE = "--capture "
-CAPTURE_EXISTS = trace.LAST_CLOSED_STAGE >= 3 or directed.LAST_QUALIFIED_PART >= 3
+PCAP_HEADER_BYTES = 24
 
 
 def pattern(line):
@@ -100,13 +98,18 @@ def test_the_commands_of_the_page():
     outputs: list[str] = []
     shutil.rmtree(COPY, ignore_errors=True)
     for index, (kind, text) in enumerate(blocks):
-        if kind == "text" or (CAPTURE in text and not CAPTURE_EXISTS):
+        if kind == "text":
             continue
         done = run(with_files_of(text, "".join(outputs)), COPY if outputs else ROOT)
         outputs.append(done.stdout)
         following, shown = blocks[index + 1]
         if following == "text":
             assert missing(shown, done.stdout) is None, done.stdout
+        elif CAPTURE in text:
+            # The replay shows the failure once more. It has no packet, so the file has none.
+            assert done.returncode == 1, done.stdout
+            capture = COPY / text.split(CAPTURE)[1].strip()
+            assert capture.stat().st_size == PCAP_HEADER_BYTES
         else:
             assert done.returncode == 0, done.stdout
     # What the page shows of the job, before its first command.
