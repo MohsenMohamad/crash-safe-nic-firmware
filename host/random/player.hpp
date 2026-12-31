@@ -35,6 +35,8 @@ struct Card {
     std::optional<std::filesystem::path> save = std::nullopt;
     /// Whether firmware and device model both have part 2 of stage 3: queues that stop.
     bool queues = false;
+    /// The part of stage 3 that the device model alone has, 0 for the same as the card.
+    std::uint32_t card_part = 0;
 };
 
 /// Every check that judges a card without queues, and behind them those of the queues.

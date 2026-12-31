@@ -109,7 +109,7 @@ With part 2 a run has these operations too, and nothing has to be switched on by
 | Start | New rings at the same guest addresses. The old ones stay as they were, so a late access to them is seen |
 | Latencies | A function of the seed, the number of the chain and the step. One operation at most is stuck, until it is ended by hand or the shutdown |
 | Rare orders | Some operations are aimed at the first accesses of a pass near a deadline, a stop or a reset, because the plan asks for these races |
-| Shutdown | All TX queues are disabled. Half of the stuck operations are ended, the others wait for FORCE |
+| Shutdown | All TX queues are disabled. Half of the stuck operations are ended, the others wait for FORCE. If the device model has part 3, every coalescing timer is due at the end |
 
 ## Replay file
 

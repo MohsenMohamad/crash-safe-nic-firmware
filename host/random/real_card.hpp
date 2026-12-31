@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 
 namespace nic::random {
 
@@ -12,5 +13,7 @@ inline constexpr bool kCardIsThere = kCardStage >= 2;
 inline constexpr int kCardPart = std::min({FIRMWARE_PART, MODEL_PART, MACHINE_PART});
 /// Queues that stop, reset and recover come with part 2. NIC_PART goes away with stage 3.
 inline constexpr bool kCardHasQueues = kCardStage >= 3 || kCardPart >= 2;
+/// The part of the device model alone, for checks::Judgement.
+inline constexpr std::uint32_t kPartWithoutFirmware = std::min({MODEL_PART, MACHINE_PART});
 
 }  // namespace nic::random

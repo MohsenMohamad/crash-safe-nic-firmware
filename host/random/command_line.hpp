@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <iosfwd>
 #include <span>
 #include <string>
@@ -17,6 +18,8 @@ struct Program {
     std::vector<std::string> start;
     /// Whether these cards have part 2 of stage 3.
     bool queues = false;
+    /// The part of stage 3 that their device model alone has, 0 for the same.
+    std::uint32_t card_part = 0;
 };
 /// The path of the program that runs.
 inline constexpr const char* kThisProgram = "/proc/self/exe";

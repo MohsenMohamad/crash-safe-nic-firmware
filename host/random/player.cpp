@@ -50,8 +50,11 @@ constexpr std::uint64_t kQueueShutdownNs = 150'000'000;
 /// What decides about a queue command.
 constexpr std::uint32_t kForce = 6;
 
-checks::Judgement judgement(const Beginning& beginning) {
-    return beginning.rings ? checks::Judgement{.stage = 3, .part = 2, .left_out = {}}
+checks::Judgement judgement(const Card& card, const Beginning& beginning) {
+    return beginning.rings ? checks::Judgement{.stage = 3,
+                                               .part = 2,
+                                               .card_part = card.card_part,
+                                               .left_out = {}}
                            : checks::Judgement{.stage = 2, .left_out = {}};
 }
 
@@ -69,10 +72,11 @@ class Table final : private Scheduler, private Observer {
                         .tbl_gen = beginning.tbl_gen,
                         .cc_seq = beginning.cc_seq,
                         .timing = beginning.rings ? &latencies_ : nullptr},
-                judgement(beginning),
+                judgement(card, beginning),
                 card.make,
                 this,
-                this} {
+                this},
+          collects_{beginning.rings && card.card_part >= 3} {
         card_.suite().journal().keep_passes(false);
         card_.run_pass();
         if (beginning.rings) {
@@ -125,6 +129,7 @@ class Table final : private Scheduler, private Observer {
     checks::JudgedMachine card_;
     /// The action whose place has not come yet.
     const Action* placed_ = nullptr;
+    bool collects_;  ///< The card may wait for more chains before it notifies.
     Place place_;
     std::uint64_t accesses_ = 0;
     std::uint64_t last_frame_ns_ = 0;
@@ -349,6 +354,11 @@ void Table::shut_down() {
     }
     card_.run_until(std::max(card_.now_ns(), last_frame_ns_) +
                     (driver_ ? kQueueShutdownNs : kShutdownNs));
+    for (std::uint32_t queue = 0; collects_ && queue < device().numbers().queues(); ++queue) {
+        // A timer can run for more than an hour. Nothing is in flight any more.
+        card_.expire_coalescing(queue);
+        card_.run_until(card_.now_ns() + 1);
+    }
     if (driver_) {
         card_.expect_shutdown();
     }
