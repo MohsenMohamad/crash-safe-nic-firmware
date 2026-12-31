@@ -1,9 +1,9 @@
 // The network device with its firmware, as a process.
 //
-//   nic_device <socket> <record>
+//   nic_device <socket> <record> [--capture <file>]
 //
 // It listens on the socket and serves one connection. It writes one JSON object per line to
-// the record. SIGTERM ends it.
+// the record, and every frame at the cable to the capture. SIGTERM ends it.
 
 #include <poll.h>
 #include <pthread.h>
@@ -22,9 +22,11 @@
 #include <cstdlib>
 #include <ctime>
 #include <exception>
+#include <fstream>
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <print>
 #include <span>
 #include <string>
@@ -39,6 +41,53 @@
 #include "interface/testbench.hpp"
 
 namespace {
+
+struct Options {
+    std::string socket;
+    std::string record;
+    std::optional<std::string> capture;
+};
+
+/// Nothing if the command line is not the one above. The option can stand anywhere.
+std::optional<Options> parse(std::span<char* const> arguments) {
+    std::vector<std::string> places;
+    std::optional<std::string> capture;
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+        if (std::string_view{arguments[i]} != "--capture") {
+            places.emplace_back(arguments[i]);
+            continue;
+        }
+        ++i;
+        if (capture || i == arguments.size()) {
+            return std::nullopt;
+        }
+        capture = arguments[i];
+    }
+    if (places.size() != 2) {
+        return std::nullopt;
+    }
+    return Options{.socket = places[0], .record = places[1], .capture = capture};
+}
+
+/// The file of a packet capture. After each flush() it holds every frame so far, so it is
+/// complete however the process ends.
+class CaptureFile {
+  public:
+    explicit CaptureFile(const std::string& path)
+        : file_{path, std::ios::binary}, capture_{nic::make_capture(file_)} {
+        flush();
+    }
+    void flush() {
+        if (!file_.flush()) {
+            throw std::system_error(errno, std::generic_category(), "capture");
+        }
+    }
+    [[nodiscard]] nic::Capture* frames() { return capture_.get(); }
+
+  private:
+    std::ofstream file_;
+    std::unique_ptr<nic::Capture> capture_;
+};
 
 /// Nothing happens around an access. The guest comes between two steps of the clock.
 class NoSchedule final : public nic::Scheduler {
@@ -97,11 +146,11 @@ void wait(std::vector<pollfd>& waiting, std::uint64_t wake_ns) {
     }
 }
 
-void run(const std::string& socket, const std::string& record_path) {
+void run(const Options& options) {
     const std::unique_ptr<std::FILE, int (*)(std::FILE*)> file{
-        std::fopen(record_path.c_str(), "we"), std::fclose};
+        std::fopen(options.record.c_str(), "we"), std::fclose};
     if (!file) {
-        throw std::system_error(errno, std::generic_category(), record_path);
+        throw std::system_error(errno, std::generic_category(), options.record);
     }
     const nic::LineSink record = [&file](std::string_view line) {
         std::println(file.get(), "{}", line);
@@ -109,18 +158,25 @@ void run(const std::string& socket, const std::string& record_path) {
             throw std::system_error(errno, std::generic_category(), "record");
         }
     };
+    std::optional<CaptureFile> capture;
+    if (options.capture) {
+        capture.emplace(*options.capture);
+    }
     const nic::UniqueFd stop = termination_signals();
-    nic::UniqueFd listener = listen_at(socket);
+    nic::UniqueFd listener = listen_at(options.socket);
     record(R"({"event":"listening"})");
 
     NoSchedule schedule;
-    const nic::MachineFactory make = [&schedule](const nic::PowerOn& options,
+    const nic::MachineFactory make = [&schedule](const nic::PowerOn& power_on,
                                                  nic::Observer& observer) {
-        return nic::make_machine(nic::Profile::primary, options, observer, schedule);
+        return nic::make_machine(nic::Profile::primary, power_on, observer, schedule);
     };
-    nic::NicDevice device{make, record, monotonic_ns()};
+    nic::NicDevice device{make, record, monotonic_ns(), capture ? capture->frames() : nullptr};
     while (true) {
         device.advance(monotonic_ns());
+        if (capture) {
+            capture->flush();
+        }
         std::vector<pollfd> waiting{{.fd = stop.get(), .events = POLLIN, .revents = 0}};
         if (listener.valid()) {
             waiting.push_back({.fd = listener.get(), .events = POLLIN, .revents = 0});
@@ -129,7 +185,7 @@ void run(const std::string& socket, const std::string& record_path) {
         wait(waiting, device.wake_ns());
         if (waiting.front().revents != 0) {
             device.finish();
-            ::unlink(socket.c_str());
+            ::unlink(options.socket.c_str());
             return;
         }
         for (const pollfd& entry : std::span{waiting}.subspan(1)) {
@@ -152,12 +208,13 @@ void run(const std::string& socket, const std::string& record_path) {
 
 int main(int argc, char** argv) {
     const std::span arguments{argv, static_cast<std::size_t>(argc)};
-    if (arguments.size() != 3) {
-        std::cerr << "usage: nic_device <socket> <record>\n";
+    const std::optional<Options> options = parse(arguments.subspan(1));
+    if (!options) {
+        std::cerr << "usage: nic_device <socket> <record> [--capture <file>]\n";
         return EXIT_FAILURE;
     }
     try {
-        run(arguments[1], arguments[2]);
+        run(*options);
         return EXIT_SUCCESS;
     } catch (const std::exception& error) {
         std::cerr << "nic_device: " << error.what() << "\n";

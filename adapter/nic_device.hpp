@@ -40,8 +40,10 @@ using MachineFactory =
 /// comes in the middle of a step.
 class NicDevice final : private Observer, private Wire {
   public:
-    /// Powers the device on. `now_ns` is monotonic time, as in every other call.
-    NicDevice(const MachineFactory& make, LineSink sink, std::uint64_t now_ns);
+    /// Powers the device on. `now_ns` is monotonic time, as in every other call. The capture
+    /// gets every frame at the cable and must outlive the device.
+    NicDevice(const MachineFactory& make, LineSink sink, std::uint64_t now_ns,
+              Capture* capture = nullptr);
 
     void connect(UniqueFd socket);
 
@@ -85,6 +87,7 @@ class NicDevice final : private Observer, private Wire {
     void end_chain(std::uint64_t chain);
     void note_run(std::uint32_t queue);
     static void signal(const Queue& queue);
+    void capture_arrival(const Observation& entry);
 
     [[nodiscard]] Handled on_socket();
     [[nodiscard]] Handled send(std::span<const std::uint8_t> reply);
@@ -128,6 +131,10 @@ class NicDevice final : private Observer, private Wire {
     std::map<std::uint64_t, Memory*> chains_;  ///< In flight.
 
     std::vector<PeerAnswer> answers_;
+
+    Capture* capture_;
+    /// Frames on the way to the device, by their number. Only for the capture.
+    std::map<std::uint32_t, std::vector<std::uint8_t>> arriving_;
 
     // Last, because the machine calls the functions above as soon as it exists.
     std::unique_ptr<Machine> machine_;

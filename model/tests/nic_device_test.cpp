@@ -93,7 +93,14 @@ Bytes ping(std::uint8_t sequence) {
 
 class Process : public testing::Test {
   public:
-    Process() {
+    explicit Process(Capture* capture = nullptr)
+        : device_{[this](const PowerOn& options, Observer& observer) {
+                      tee_ = std::make_unique<Tee>(observer);
+                      auto machine = make_machine(Profile::primary, options, *tee_, scheduler_);
+                      machine_ = machine.get();
+                      return machine;
+                  },
+                  [this](std::string_view line) { lines_.emplace_back(line); }, now_, capture} {
         for (std::uint32_t queue = 0; queue < kQueueCount; ++queue) {
             rings_.push_back(std::make_unique<DriverRing>(
                 ram_, kGuest + (queue * DriverRing::BYTES), std::uint16_t{256}));
@@ -252,13 +259,7 @@ class Process : public testing::Test {
     Nothing scheduler_;
     std::unique_ptr<Tee> tee_;
     Machine* machine_ = nullptr;
-    NicDevice device_{[this](const PowerOn& options, Observer& observer) {
-                          tee_ = std::make_unique<Tee>(observer);
-                          auto machine = make_machine(Profile::primary, options, *tee_, scheduler_);
-                          machine_ = machine.get();
-                          return machine;
-                      },
-                      [this](std::string_view line) { lines_.emplace_back(line); }, now_};
+    NicDevice device_;
 };
 
 using Lines = std::vector<std::string>;
@@ -677,6 +678,118 @@ TEST_F(Process, LagIsCut) {
     const Lines lines = take_lines();
     ASSERT_EQ(lines.size(), 1);
     EXPECT_TRUE(lines.front().starts_with(R"({"event":"clock_cut","ns":)"));
+}
+
+/// What a capture is asked to write.
+class Frames final : public Capture {
+  public:
+    struct Frame {
+        std::uint64_t time_ns = 0;
+        Observed kind = Observed::closed;  ///< frame_sent or classify_begin.
+        std::size_t bytes = 0;
+        bool operator==(const Frame&) const = default;
+    };
+
+    void received(std::uint64_t time_ns, std::span<const std::byte> frame) noexcept override {
+        add(time_ns, Observed::classify_begin, frame);
+    }
+    void sent(std::uint64_t time_ns, std::span<const std::byte> frame) noexcept override {
+        add(time_ns, Observed::frame_sent, frame);
+    }
+
+    std::vector<Frame> frames;
+    std::vector<Bytes> contents;
+
+  private:
+    void add(std::uint64_t time_ns, Observed kind, std::span<const std::byte> frame) {
+        frames.push_back({.time_ns = time_ns, .kind = kind, .bytes = frame.size()});
+        Bytes copy(frame.size());
+        std::ranges::copy(frame, std::as_writable_bytes(std::span{copy}).begin());
+        contents.push_back(std::move(copy));
+    }
+};
+
+class CapturedProcess : public Process {
+  public:
+    explicit CapturedProcess(Frames* capture) : Process{capture} {}
+    void TestBody() override {}
+
+    /// Two pings, the second one without a buffer for its answer, and a stop.
+    void run_guest() {
+        start();
+        static_cast<void>(offer_buffer());
+        transmit(1, ping(1));
+        run(kMs);
+        transmit(3, ping(2));
+        run(kMs);
+        static_cast<void>(stop(1));
+        device_.finish();
+    }
+};
+
+/// The frames in both directions, also one that the device drops.
+TEST(ProcessCapture, FramesAtTheCable) {
+    Frames capture;
+    CapturedProcess process{&capture};
+    process.run_guest();
+    ASSERT_EQ(capture.contents.size(), 4);
+    for (std::uint8_t sequence = 1; sequence <= 2; ++sequence) {
+        const std::size_t first = std::size_t{2} * (sequence - 1U);
+        EXPECT_EQ(capture.contents.at(first), ping(sequence));
+        const Bytes& answer = capture.contents.at(first + 1);
+        ASSERT_EQ(answer.size(), 98);
+        EXPECT_EQ(answer.at(34), 0);  // ICMP echo reply.
+        EXPECT_EQ(answer.at(41), sequence);
+    }
+    EXPECT_TRUE(std::ranges::contains(process.tee_->entries(), DROP_BASE + 7, &Entry::value));
+}
+
+TEST(ProcessCapture, ChangesNothingElse) {
+    Entries entries;
+    Lines lines;
+    {
+        CapturedProcess process{nullptr};
+        process.run_guest();
+        entries = process.tee_->entries();
+        lines = process.take_lines();
+    }
+    Frames capture;
+    CapturedProcess process{&capture};
+    process.run_guest();
+    EXPECT_EQ(process.tee_->entries(), entries);
+    EXPECT_EQ(process.take_lines(), lines);
+}
+
+/// In the order in which they happen, also for a frame that arrives when another one leaves.
+TEST(ProcessCapture, OrderOfTheFrames) {
+    Frames capture;
+    CapturedProcess process{&capture};
+    process.start();
+    // The queues send without a pause, 79 ns for each frame, while the firmware runs one pass.
+    // The answers arrive at its end, which comes at every place in a frame.
+    for (std::uint64_t place = 0; place < 79; ++place) {
+        for (const std::uint32_t queue : {1U, 3U, 5U, 7U}) {
+            for (int frame = 0; frame < 16; ++frame) {
+                process.next_ = kGuest + kBuffers;
+                process.transmit(queue, ping(1));
+            }
+            process.machine_->ring_doorbell(queue);
+        }
+        process.machine_->run_until(process.machine_->now_ns() + place);
+        process.machine_->raise_event(EVENT_MBOX);
+        process.run(kMs);
+    }
+    std::vector<Frames::Frame> expected;
+    bool same_time = false;
+    for (const Entry& entry : process.tee_->entries()) {
+        if (entry.kind == Observed::frame_sent || entry.kind == Observed::classify_begin) {
+            same_time |= !expected.empty() && expected.back().time_ns == entry.time_ns &&
+                         expected.back().kind != entry.kind;
+            expected.push_back({.time_ns = entry.time_ns, .kind = entry.kind, .bytes = 98});
+        }
+    }
+    EXPECT_TRUE(same_time);
+    EXPECT_EQ(capture.frames, expected);
 }
 
 }  // namespace
