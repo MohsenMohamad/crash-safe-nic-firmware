@@ -167,8 +167,9 @@ class RingView {
         std::uint64_t end_ns = 0;
     };
 
-    /// `part` of stage 3. From 1 on there are rings, and from 3 on the coalescing settings count.
-    RingView(const spec::Numbers& numbers, std::uint32_t part);
+    /// From part 1 of stage 3 on there are rings, and from part 3 of the card on the coalescing
+    /// settings count.
+    RingView(const spec::Numbers& numbers, std::uint32_t part, std::uint32_t card_part);
 
     // What the record does not hold. Each is told before the call takes effect.
     void set_memory(std::span<const GuestRegion> regions);

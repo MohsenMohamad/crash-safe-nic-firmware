@@ -70,7 +70,8 @@ endif()
 
 add_executable(directed_tests stage.cpp)
 target_compile_definitions(directed_tests
-    PRIVATE BUILT_STAGE=${built_stage} BUILT_PART=${built_part})
+    PRIVATE BUILT_STAGE=${built_stage} BUILT_PART=${built_part}
+            BUILT_CARD_PART=${built_card_part})
 if(built_stage GREATER_EQUAL 2 AND DIRECTED_STAGE GREATER_EQUAL 2)
   target_link_libraries(directed_tests PRIVATE directed_objects_2)
 endif()

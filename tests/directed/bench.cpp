@@ -45,7 +45,10 @@ constexpr std::array kChecks = {
     CheckId::notify,     CheckId::queue,     CheckId::rate,        CheckId::drain};
 
 nic::checks::Judgement judgement() {
-    return {.stage = built_stage(), .part = built_part(), .left_out = checks_off()};
+    return {.stage = built_stage(),
+            .part = built_part(),
+            .card_part = built_card_part(),
+            .left_out = checks_off()};
 }
 
 void report(const nic::checks::Suite& suite, std::initializer_list<CheckId> needed) {

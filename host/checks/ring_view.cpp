@@ -73,10 +73,10 @@ std::uint32_t RingView::Chain::used_length() const {
     return end ? reference::used_length(*end, frame_bytes()) : 0;
 }
 
-RingView::RingView(const spec::Numbers& numbers, std::uint32_t part)
+RingView::RingView(const spec::Numbers& numbers, std::uint32_t part, std::uint32_t card_part)
     : numbers_{numbers},
       followed_{part >= 1},
-      coalesces_{part >= 3},
+      coalesces_{card_part >= 3},
       memory_{std::make_shared<const reference::Memory>(std::vector<reference::Region>{})},
       queues_(numbers.queues()),
       counters_{numbers.queues()} {

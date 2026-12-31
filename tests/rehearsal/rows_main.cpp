@@ -35,6 +35,7 @@ rehearsal::Habits habits() {
     return {.defect = chosen().defect,
             .seed = chosen().seed,
             .part = directed::built_part(),
+            .card_part = directed::built_card_part(),
             .freedom = chosen().freedom};
 }
 

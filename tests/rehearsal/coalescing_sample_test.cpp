@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "edits.hpp"
@@ -207,7 +208,30 @@ std::vector<Violation> violations_of(const RingPlay::Setup& setup) {
     return play.finish();
 }
 
+/// The firmware has part 2 only. The card has part 3, or part 2 as well if it is 0.
+RingPlay::Setup behind_the_card(std::uint32_t card_part, std::string_view defect,
+                                Edit tamper = nullptr) {
+    RingPlay::Setup setup = coalescing(defect, std::move(tamper));
+    setup.habits.part = 2;
+    setup.habits.card_part = card_part;
+    return setup;
+}
+
 TEST(CoalescingSample, RightOnePasses) { EXPECT_EQ(lines_of(violations_of(coalescing({}))), ""); }
+
+TEST(CoalescingSample, RightOnePassesWithTheFirmwareOfPartTwo) {
+    EXPECT_EQ(lines_of(violations_of(behind_the_card(3, {}))), "");
+    EXPECT_EQ(lines_of(violations_of(behind_the_card(0, {}))), "");
+}
+
+TEST(CoalescingSample, CardOfPartTwoMustNotCoalesce) {
+    expect_found(violations_of(behind_the_card(0, "coalescing before its part")), CheckId::notify,
+                 "RNG-03");
+}
+
+TEST(CoalescingSample, CardOfPartThreeMustCoalesce) {
+    expect_found(violations_of(behind_the_card(3, "no coalescing")), CheckId::notify, "COA-02");
+}
 
 TEST(CoalescingSample, NotifiesAsOftenAsThePageSays) {
     std::uint32_t reads = 0;
@@ -248,6 +272,13 @@ class CoalescingSamples : public testing::TestWithParam<Sample> {};
 TEST_P(CoalescingSamples, IsFound) {
     const Sample& sample = GetParam();
     expect_found(violations_of(coalescing(sample.defect, sample.tamper)), sample.check,
+                 sample.rule);
+}
+/// The same while the firmware is one part behind.
+class CoalescingSamplesBehindTheCard : public testing::TestWithParam<Sample> {};
+TEST_P(CoalescingSamplesBehindTheCard, IsFound) {
+    const Sample& sample = GetParam();
+    expect_found(violations_of(behind_the_card(3, sample.defect, sample.tamper)), sample.check,
                  sample.rule);
 }
 
@@ -333,6 +364,8 @@ std::vector<Sample> samples() {
     };
 }
 INSTANTIATE_TEST_SUITE_P(Each, CoalescingSamples, testing::ValuesIn(samples()),
+                         [](const auto& each) { return std::string{each.param.name}; });
+INSTANTIATE_TEST_SUITE_P(Each, CoalescingSamplesBehindTheCard, testing::ValuesIn(samples()),
                          [](const auto& each) { return std::string{each.param.name}; });
 
 TEST(CoalescingCoverage, NamesAndReachesEveryBin) {

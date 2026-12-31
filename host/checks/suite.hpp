@@ -38,9 +38,10 @@ class Suite final : public Observer {
   public:
     /// `Cpu::test` is for a device without firmware: only CHK-REG, CHK-HARNESS and
     /// CHK-CLASS, and those of rings and chains. `stage` is the lowest stage that firmware
-    /// and device model have, and `part` the lowest part of stage 3, 0 for none.
+    /// and device model have, and `part` the lowest part of stage 3, 0 for none. `card_part`
+    /// is that of the device model alone, 0 for the same.
     Suite(Profile profile, const PowerOn& options, Cpu cpu = Cpu::firmware, std::uint32_t stage = 1,
-          std::uint32_t part = 0);
+          std::uint32_t part = 0, std::uint32_t card_part = 0);
 
     void observe(const Observation& entry) noexcept override;
 

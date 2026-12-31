@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -112,9 +113,12 @@ class PassView {
 
 /// The state that every check sees before an entry is applied. `stage` and `part` are those
 /// of the firmware and the device model: some rules begin with the stage that has the parts.
+/// `card_part` is the part of the device model alone. The rules of coalescing begin with it,
+/// because the firmware has no share in them.
 struct Timeline {
     std::uint32_t stage;
     std::uint32_t part;
+    std::uint32_t card_part;
     DeviceView device;
     PassView cpu;
     CommandView command;
@@ -123,12 +127,13 @@ struct Timeline {
     ReconcilerView reconciler;
 
     Timeline(Profile profile, const PowerOn& options, std::uint32_t for_stage,
-             std::uint32_t for_part)
+             std::uint32_t for_part, std::uint32_t for_card)
         : stage{for_stage},
           part{for_part},
+          card_part{std::max(for_part, for_card)},
           device{profile, options, for_stage, for_part},
           host{device.limits()},
-          rings{device.numbers(), for_part} {}
+          rings{device.numbers(), for_part, card_part} {}
 
     /// The control queue has filled the slot with this entry. Call it before the checks.
     void take_command(const Observation& entry) {

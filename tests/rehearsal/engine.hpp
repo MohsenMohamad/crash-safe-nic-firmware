@@ -30,10 +30,14 @@ struct Habits {
     std::uint64_t seed = 0;
     /// The part of stage 3 that both have.
     std::uint32_t part = 0;
+    /// That of the card if it is ahead of the firmware, otherwise 0.
+    std::uint32_t card_part = 0;
     /// The one freedom that a test wants to see, whatever the seed is.
     std::optional<std::string_view> freedom = std::nullopt;
     /// Replaces the answers of `peek`, by offset and right value.
     std::function<std::uint32_t(std::uint32_t, std::uint32_t)> answer = nullptr;
+
+    [[nodiscard]] bool card_coalesces() const { return part >= 3 || card_part >= 3; }
 };
 
 /// The rest of the card, as the queues see it.

@@ -20,7 +20,7 @@ add_library(rehearse_objects OBJECT rows_main.cpp units.cpp)
 target_link_libraries(rehearse_objects PUBLIC directed_objects directed_objects_2 rehearsal)
 
 add_executable(rehearse ../directed/stage.cpp $<TARGET_OBJECTS:rehearse_objects>)
-target_compile_definitions(rehearse PRIVATE BUILT_STAGE=2 BUILT_PART=0)
+target_compile_definitions(rehearse PRIVATE BUILT_STAGE=2 BUILT_PART=0 BUILT_CARD_PART=0)
 target_link_libraries(rehearse PRIVATE directed_objects directed_objects_2 rehearsal)
 # The long rows of stage 1 take over a minute with the sanitizers and run on the real card
 # anyway. `rehearse` without arguments runs them too.
@@ -29,7 +29,7 @@ gtest_discover_tests(rehearse TEST_PREFIX rehearsal.
 
 # All rows again on the card with rings, and those of part 1 of stage 3.
 add_executable(rehearse_rings ../directed/stage.cpp $<TARGET_OBJECTS:rehearse_objects>)
-target_compile_definitions(rehearse_rings PRIVATE BUILT_STAGE=2 BUILT_PART=1)
+target_compile_definitions(rehearse_rings PRIVATE BUILT_STAGE=2 BUILT_PART=1 BUILT_CARD_PART=1)
 target_link_libraries(rehearse_rings PRIVATE
     directed_objects directed_objects_2 directed_objects_3a rehearsal)
 gtest_discover_tests(rehearse_rings TEST_PREFIX rehearsal.rings.
@@ -37,7 +37,7 @@ gtest_discover_tests(rehearse_rings TEST_PREFIX rehearsal.rings.
 
 # The rows on the card whose queues stop. Most of those without rings run above only.
 add_executable(rehearse_life ../directed/stage.cpp $<TARGET_OBJECTS:rehearse_objects>)
-target_compile_definitions(rehearse_life PRIVATE BUILT_STAGE=2 BUILT_PART=2)
+target_compile_definitions(rehearse_life PRIVATE BUILT_STAGE=2 BUILT_PART=2 BUILT_CARD_PART=2)
 target_link_libraries(rehearse_life PRIVATE
     directed_objects directed_objects_2 directed_objects_3a directed_objects_3b rehearsal)
 set(without_rings W_CTL_* Header/* Event/* Input/* Sizes/* Profile/* W_LOP_0* GATE_01.*)
@@ -47,7 +47,7 @@ gtest_discover_tests(rehearse_life TEST_PREFIX rehearsal.life. TEST_FILTER "-${w
 # The rows of part 3, and those above again on the card that collects notifications. The
 # three that take longest leave coalescing off, so they run above only.
 add_executable(rehearse_coalescing ../directed/stage.cpp $<TARGET_OBJECTS:rehearse_objects>)
-target_compile_definitions(rehearse_coalescing PRIVATE BUILT_STAGE=2 BUILT_PART=3)
+target_compile_definitions(rehearse_coalescing PRIVATE BUILT_STAGE=2 BUILT_PART=3 BUILT_CARD_PART=3)
 target_link_libraries(rehearse_coalescing PRIVATE
     directed_objects directed_objects_2 directed_objects_3a directed_objects_3b
     directed_objects_3c rehearsal)
