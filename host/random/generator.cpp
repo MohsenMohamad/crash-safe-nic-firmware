@@ -49,6 +49,7 @@ constexpr std::array<std::string_view, kFamilies> kFamilyNames = {
     "stuck DMA",
     "early DMA",
     "quiet rings",
+    "expired timers",
 };
 
 /// VERSION_1, CTRL_VQ and MQ are always there (HIF-03).
@@ -96,6 +97,11 @@ constexpr std::uint64_t kFirstSeed = 3'876;
 /// The same for a card with queues, which has more families.
 constexpr std::uint64_t kFirstQueueSeed = 17'023;
 
+constexpr std::uint32_t families_of(Scope scope) {
+    constexpr std::array kCount = {kFamiliesWithoutQueues, kFamiliesOfQueues, kFamilies};
+    return kCount.at(std::to_underlying(scope));
+}
+
 /// 1 to 16 steps before the wrap of 32 bits.
 std::uint32_t near_end(Random& random) {
     return 0U - static_cast<std::uint32_t>(random.between(1, 16));
@@ -114,6 +120,23 @@ bool table_nearly_full(const reference::Settings& settings, const reference::Lim
 
 bool is_rss_config(const ByteString& bytes) {
     return bytes.size() > 2 && bytes[0] == 4 && bytes[1] == 1;
+}
+
+bool sets_coalescing(reference::Kind kind) { return family_of(kind) == Family::coalescing; }
+
+/// A setting under which chains wait for each other, for a time that can end in every state
+/// of a queue.
+ByteString collecting_command(Random& random, reference::Kind kind) {
+    constexpr std::uint32_t kLongestUs = 60'000;
+    const std::uint64_t packets = random.between(2, 5);
+    const std::uint64_t usecs = random.between(1, random.percent(50) ? 50 : kLongestUs);
+    ByteString bytes = {6, std::uint8_t{kind == reference::Kind::coal_rx_set}};
+    for (const std::uint64_t value : {packets, usecs}) {
+        for (std::uint32_t shift = 0; shift < 32; shift += 8) {
+            bytes.push_back(static_cast<std::uint8_t>(value >> shift));
+        }
+    }
+    return bytes;
 }
 
 std::uint32_t one_beside(Random& random, std::size_t entries) {
@@ -143,14 +166,15 @@ std::string to_string(const Traits& traits) {
     return text;
 }
 
-Generator::Generator(std::uint64_t seed, Profile profile, bool queues)
-    : random_{seed + (queues ? kFirstQueueSeed : kFirstSeed)}, profile_{profile}, queues_{queues} {
+Generator::Generator(std::uint64_t seed, Profile profile, Scope scope)
+    : random_{seed + (scope >= Scope::queues ? kFirstQueueSeed : kFirstSeed)},
+      profile_{profile},
+      scope_{scope} {
     constexpr std::array<std::uint32_t, 3> kIllegal = {0, 10, 30};
     constexpr std::uint32_t kLeftOutPercent = 15;
     traits_.illegal_percent = random_.pick(kIllegal);
     traits_.near_wrap = random_.percent(10);
-    const std::uint32_t families = queues ? kFamilies : kFamiliesWithoutQueues;
-    for (std::uint32_t family = 0; family < families; ++family) {
+    for (std::uint32_t family = 0; family < families_of(scope); ++family) {
         traits_.left_out |= random_.percent(kLeftOutPercent) ? 1U << family : 0U;
     }
 }
@@ -213,7 +237,7 @@ Beginning Generator::begin() {
         beginning.tbl_gen = (which & 2U) != 0 ? near_end(random_) : beginning.tbl_gen;
         beginning.cc_seq = (which & 4U) != 0 ? near_end(random_) : beginning.cc_seq;
     }
-    if (queues_) {
+    if (scope_ >= Scope::queues) {
         beginning.rings = rings();
         begin_us_ = beginning.time_us;
         now_ns_ = 0;
@@ -238,8 +262,9 @@ Operation Generator::next(const checks::Suite& state) {
 }
 
 Operation Generator::choose(const checks::Suite& state) {
-    if (queues_) {
-        for (const auto special : {&Generator::to_deadline, &Generator::race}) {
+    if (scope_ >= Scope::queues) {
+        for (const auto special :
+             {&Generator::to_deadline, &Generator::race, &Generator::meet_timer}) {
             if (auto operation = (this->*special)(state)) {
                 return *std::move(operation);
             }
@@ -267,7 +292,7 @@ Generator::Kind Generator::kind(const checks::Suite& state) {
     };
     const bool commands = !legal_.empty() || (!illegal_.empty() && traits_.illegal_percent != 0);
     // Every frame is dropped while the link is down, so it is up for most of the time.
-    const std::uint32_t link_down = queues_ ? 60 : 28;
+    const std::uint32_t link_down = scope_ >= Scope::queues ? 60 : 28;
     Weights kinds = {{
         {.item = Kind::command, .weight = commands ? 300U : 0U},
         {.item = Kind::frame, .weight = weight(Family::frames, 650)},
@@ -280,7 +305,7 @@ Generator::Kind Generator::kind(const checks::Suite& state) {
         // One is always possible.
         {.item = Kind::wait, .weight = traits_.has(Family::clock_steps) ? 20U : 1U},
     }};
-    if (queues_) {
+    if (scope_ >= Scope::queues) {
         weigh_queues(kinds, state);
     }
     return random_.weighted(std::span<const Random::Weighted<Kind>>{kinds});
@@ -289,8 +314,8 @@ Generator::Kind Generator::kind(const checks::Suite& state) {
 Action Generator::action(Kind kind, const checks::Suite& state) {
     switch (kind) {
         case Kind::command:
-            return queues_ ? Action{control_chain(state)}
-                           : Action{SendCommand{.bytes = command(state)}};
+            return scope_ >= Scope::queues ? Action{control_chain(state)}
+                                           : Action{SendCommand{.bytes = command(state)}};
         case Kind::frame:
             return frame(state);
         case Kind::link: {
@@ -306,7 +331,7 @@ Action Generator::action(Kind kind, const checks::Suite& state) {
             constexpr std::array<std::uint32_t, 9> kEvents = {EVENT_CTRL,  EVENT_CTRL,  EVENT_CTRL,
                                                               EVENT_TABLE, EVENT_TABLE, EVENT_FATAL,
                                                               EVENT_HOST,  EVENT_LINK,  EVENT_LINK};
-            if (queues_ && random_.percent(40)) {
+            if (scope_ >= Scope::queues && random_.percent(40)) {
                 return LoseNext{.event = EVENT_QUEUE};
             }
             return LoseNext{.event = random_.pick(kEvents)};
@@ -369,9 +394,14 @@ ByteString Generator::command(const checks::Suite& state) {
         const bool more = (choice.kind == reference::Kind::mac_table_set && nearly_full) ||
                           (choice.kind == reference::Kind::vq_pairs_set && settings.rss) ||
                           choice.kind == reference::Kind::rss_config;
-        choices.push_back({.item = choice, .weight = more ? 4U : 1U});
+        // Nothing waits for a notification until both values are set.
+        const bool collects = scope_ >= Scope::coalescing && sets_coalescing(choice.kind);
+        choices.push_back({.item = choice, .weight = more || collects ? 4U : 1U});
     }
     const auto choice = random_.weighted(std::span<const Random::Weighted<CommandChoice>>{choices});
+    if (scope_ >= Scope::coalescing && sets_coalescing(choice.kind) && random_.percent(60)) {
+        return collecting_command(random_, choice.kind);
+    }
     std::optional<ListSizes> sizes;
     if (choice.kind == reference::Kind::mac_table_set && nearly_full && random_.percent(75)) {
         // One entry shorter or longer, in one list or in both.
@@ -400,7 +430,7 @@ SendFrame Generator::frame(const checks::Suite& state) {
         {.item = Aim::mode, .weight = filters ? 25U : 0U},
         {.item = Aim::vlan, .weight = filters && vlans ? 45U : 0U},
         // With queues most of them, because only an accepted frame comes to a queue.
-        {.item = Aim::accept, .weight = beside_rss || queues_ ? 200U : 32U},
+        {.item = Aim::accept, .weight = beside_rss || scope_ >= Scope::queues ? 200U : 32U},
         {.item = Aim::any, .weight = 15},
     }};
     const Aim aim = random_.weighted(std::span<const Random::Weighted<Aim>>{aims});

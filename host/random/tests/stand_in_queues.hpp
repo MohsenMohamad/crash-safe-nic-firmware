@@ -10,7 +10,9 @@
 #include "host/checks/spec.hpp"
 #include "host/random/operation.hpp"
 #include "host/random/tests/stand_in.hpp"
+#include "host/reference/coalescing.hpp"
 #include "host/reference/ring.hpp"
+#include "host/reference/settings.hpp"
 #include "interface/observation.hpp"
 #include "interface/testbench.hpp"
 
@@ -39,11 +41,13 @@ class Surroundings {
     virtual void empty_slot() = 0;
     /// The frame has this outcome, and lets go of its settings.
     virtual void end_frame(std::uint32_t frame, std::uint32_t outcome) = 0;
+    /// (0, 0) for the control queue and without coalescing.
+    [[nodiscard]] virtual reference::Coalescing coalescing(std::uint32_t queue) const = 0;
 };
 
 /// Rings, chains, DMA, limiter and wire of the stand-in, by docs/spec/device-interface.md.
-/// It borrows the validation of a chain, the bucket and the counters from the reference
-/// model. The coalescing settings count as 0.
+/// It borrows the validation of a chain, the bucket, the counters and the number of
+/// unreported chains from the reference model.
 class StandInQueues {
   public:
     StandInQueues(const checks::spec::Numbers& numbers, const PowerOn& options, Flaw flaw,
@@ -56,6 +60,9 @@ class StandInQueues {
     void ring_doorbell(std::uint32_t queue);
     [[nodiscard]] std::uint16_t next_fetch(std::uint32_t queue) const;
     void finish_dma(std::uint64_t chain, DmaStep step);
+    void expire_coalescing(std::uint32_t queue);
+    /// COA-03: another bank is active.
+    void change_settings();
     /// Behind the request no queue looks at its ring.
     void hear_reset();
 
@@ -81,7 +88,8 @@ class StandInQueues {
     enum class Group : std::uint8_t {
         completion,
         look,  ///< The wire and the queues choose behind all completions of a time.
-        timer,
+        coalescing,
+        limiter,
     };
     struct Due {
         std::uint64_t time_ns = 0;
@@ -134,7 +142,7 @@ class StandInQueues {
         std::vector<Operation> moves;   ///< Data and status.
         std::deque<Operation> returns;  ///< Elements and indices, in their order.
         std::vector<Operation> fenced;
-        std::uint32_t unreported = 0;
+        reference::Unreported unreported;
         bool must_look = false;
     };
     struct Sending {
@@ -160,7 +168,12 @@ class StandInQueues {
     void leave(std::uint32_t queue, std::uint32_t state);
     void force(std::uint32_t queue);
     void halt_if_empty(std::uint32_t queue);
-    void report(std::uint32_t queue);
+    void report_at_halted(std::uint32_t queue);
+    /// A notification is due.
+    void notify(std::uint32_t queue);
+    /// Notifies for the first queue whose time has come. Returns whether there is one.
+    bool notify_in_time();
+    [[nodiscard]] std::optional<std::uint64_t> timer_due_ns(const Queue& at) const;
 
     [[nodiscard]] reference::Look look_at(std::uint32_t queue);
     void look(std::uint32_t queue);

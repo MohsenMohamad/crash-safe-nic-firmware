@@ -34,9 +34,9 @@ constexpr std::uint32_t kPriorities = 8;
 /// The firmware half, by docs/spec/firmware.md.
 class Program {
   public:
-    Program(StandInCard& card, const spec::Numbers& numbers, Flaw flaw, bool queues)
+    Program(StandInCard& card, const spec::Numbers& numbers, Flaw flaw, Scope scope)
         : card_{&card}, queues_{numbers.queues()}, flaw_{flaw} {
-        if (queues) {
+        if (scope >= Scope::queues) {
             reconciler_ = std::make_unique<StandInReconciler>(
                 card, numbers, flaw,
                 [this](std::uint32_t code, std::uint32_t argument, std::uint32_t queue) {
@@ -420,9 +420,9 @@ void Program::sweep() {
 class StandIn final : public Machine {
   public:
     StandIn(Profile profile, const PowerOn& options, Observer& observer, Scheduler& scheduler,
-            Flaw flaw, bool queues)
-        : card_{profile, options, observer, scheduler, flaw, queues},
-          program_{card_, spec::numbers(profile), flaw, queues} {}
+            Flaw flaw, Scope scope)
+        : card_{profile, options, observer, scheduler, flaw, scope},
+          program_{card_, spec::numbers(profile), flaw, scope} {}
 
     void run_pass() override {
         if (!started_) {
@@ -465,6 +465,7 @@ class StandIn final : public Machine {
         return card_.next_fetch(queue);
     }
     void finish_dma(std::uint64_t chain, DmaStep step) override { card_.finish_dma(chain, step); }
+    void expire_coalescing(std::uint32_t queue) override { card_.expire_coalescing(queue); }
     [[nodiscard]] std::uint32_t peek(std::uint32_t offset) const override {
         return card_.peek(offset);
     }
@@ -509,8 +510,8 @@ class StandIn final : public Machine {
 }  // namespace
 
 std::unique_ptr<Machine> make_stand_in(Profile profile, const PowerOn& options, Observer& observer,
-                                       Scheduler& scheduler, Flaw flaw, bool queues) {
-    return std::make_unique<StandIn>(profile, options, observer, scheduler, flaw, queues);
+                                       Scheduler& scheduler, Flaw flaw, Scope scope) {
+    return std::make_unique<StandIn>(profile, options, observer, scheduler, flaw, scope);
 }
 
 }  // namespace nic::random

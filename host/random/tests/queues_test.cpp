@@ -8,10 +8,12 @@
 #include <utility>
 #include <vector>
 
+#include "host/checks/spec.hpp"
 #include "host/random/operation.hpp"
 #include "host/random/player.hpp"
 #include "host/random/tests/flaws.hpp"
 #include "host/random/tests/printing.hpp"
+#include "host/reference/ring.hpp"
 #include "interface/observation.hpp"
 #include "interface/testbench.hpp"
 
@@ -63,6 +65,7 @@ struct Case {
     /// What the correct card has done by then.
     std::optional<std::string> seen = std::nullopt;
     RingPlan rings{.entries = 8, .base = 0, .latencies = 0};
+    Scope scope = Scope::queues;
 };
 void PrintTo(const Case& value, std::ostream* out) { *out << value.name; }
 
@@ -140,16 +143,73 @@ std::vector<Case> cases() {
     };
 }
 
-Card card(Flaw flaw) {
-    return {.profile = Profile::small, .make = with(flaw, true), .queues = true};
+/// COAL_TX_SET with these values.
+Operation coalesce(std::uint8_t packets, std::uint8_t usecs) {
+    return then(command({6, 0, packets, 0, 0, 0, usecs, 0, 0, 0}), 50'000);
+}
+
+/// COA-01 to COA-05.
+std::vector<Case> coalescing_cases() {
+    constexpr std::uint64_t kUs = 1'000;
+    const Operation settle = then(Wait{}, 100 * kUs);
+    const auto expire = [](std::uint64_t run_ns) {
+        return then(ExpireCoalescing{.queue = 1}, run_ns);
+    };
+    // From the doorbell to the used index: twice 1 us, and in between the wire.
+    const std::uint64_t used_ns =
+        (2 * kUs) + reference::wire_ns(100, checks::spec::numbers(Profile::small).link_rate_kbit);
+    std::vector<Case> cases = {
+        {.name = "last_chain_and_time_at_once",
+         .operations = {settle, coalesce(2, 200), then(frames(1), 10 * kUs),
+                        then(frames(1), used_ns), expire(10 * kUs)},
+         .flaw = Flaw::hasty_timer,
+         .rule = "BEH-01",
+         .seen = "X-09 both at once, RUN"},
+        {.name = "full_count",
+         .operations = {settle, coalesce(2, 200), then(frames(2), 20 * kUs)},
+         .flaw = Flaw::late_count,
+         .rule = "COA-02",
+         .seen = "X-09 count, RUN"},
+        {.name = "expired_timer",
+         .operations = {settle, coalesce(3, 200), then(frames(2), 20 * kUs), expire(kUs)},
+         .flaw = Flaw::silent_timer,
+         .rule = "COA-02",
+         .seen = "X-09 timer, RUN"},
+        {.name = "new_setting",
+         .operations = {settle, coalesce(3, 200), then(frames(2), 20 * kUs), coalesce(0, 0)},
+         .flaw = Flaw::stale_setting,
+         .rule = "COA-03"},
+        {.name = "waiting_at_halted",
+         .operations = {settle, coalesce(3, 200), then(frames(2), 20 * kUs),
+                        then(SetEnable{.queue = 1, .on = false}, 20 * kUs)},
+         .flaw = Flaw::silent_halt,
+         .rule = "COA-05"},
+        {.name = "time_that_is_over_in_a_stop",
+         .operations = {settle, coalesce(3, 30), then(Stick{.chain = 2, .step = DmaStep::index}),
+                        then(frames(2), 20 * kUs),
+                        then(SetEnable{.queue = 1, .on = false}, 60 * kUs)},
+         .flaw = Flaw::restless_timer,
+         .rule = "COA-05",
+         .seen = "X-09 timer, STOPPING"},
+    };
+    for (Case& one : cases) {
+        one.scope = Scope::coalescing;
+    }
+    return cases;
+}
+
+Card card(Flaw flaw, Scope scope = Scope::queues) {
+    return {.profile = Profile::small, .make = with(flaw, scope), .scope = scope};
 }
 Played play_with(Flaw flaw, const Case& one) {
-    return play(card(flaw), {.beginning = {.features = kFeatures, .rings = one.rings},
-                             .operations = one.operations});
+    return play(card(flaw, one.scope), {.beginning = {.features = kFeatures, .rings = one.rings},
+                                        .operations = one.operations});
 }
 
 class QueueOperations : public testing::TestWithParam<Case> {};
 INSTANTIATE_TEST_SUITE_P(Each, QueueOperations, testing::ValuesIn(cases()),
+                         testing::PrintToStringParamName());
+INSTANTIATE_TEST_SUITE_P(Coalescing, QueueOperations, testing::ValuesIn(coalescing_cases()),
                          testing::PrintToStringParamName());
 
 TEST_P(QueueOperations, PassOnACorrectCard) {
@@ -188,14 +248,18 @@ TEST(QueueOperation, DoNothingWhereADriverCannot) {
 
 /// Stage 2 does not know them, and with queues a command is a chain.
 TEST(QueueOperation, BelongToACardWithQueues) {
-    EXPECT_TRUE(fits(OfferChains{}, true));
-    EXPECT_FALSE(fits(OfferChains{}, false));
-    EXPECT_TRUE(fits(FinishDma{}, true));
-    EXPECT_FALSE(fits(FinishDma{}, false));
-    EXPECT_TRUE(fits(SendCommand{}, false));
-    EXPECT_FALSE(fits(SendCommand{}, true));
-    EXPECT_TRUE(fits(Wait{}, true));
-    EXPECT_TRUE(fits(Wait{}, false));
+    EXPECT_TRUE(fits(OfferChains{}, Scope::queues));
+    EXPECT_FALSE(fits(OfferChains{}, Scope::settings));
+    EXPECT_TRUE(fits(FinishDma{}, Scope::queues));
+    EXPECT_FALSE(fits(FinishDma{}, Scope::settings));
+    EXPECT_TRUE(fits(SendCommand{}, Scope::settings));
+    EXPECT_FALSE(fits(SendCommand{}, Scope::queues));
+    EXPECT_TRUE(fits(Wait{}, Scope::queues));
+    EXPECT_TRUE(fits(ExpireCoalescing{}, Scope::coalescing));
+    EXPECT_FALSE(fits(ExpireCoalescing{}, Scope::queues));
+    EXPECT_TRUE(fits(FinishDma{}, Scope::coalescing));
+    EXPECT_FALSE(fits(SendCommand{}, Scope::coalescing));
+    EXPECT_TRUE(fits(Wait{}, Scope::settings));
 }
 
 }  // namespace

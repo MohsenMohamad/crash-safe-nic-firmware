@@ -160,6 +160,9 @@ void put_action(Line& line, const Action& action) {
         void operator()(const FinishDma& finish) const {
             put_dma("finish", finish.chain, finish.step);
         }
+        void operator()(const ExpireCoalescing& expire) const {
+            line->text("op", "expire").number("queue", expire.queue);
+        }
         void put_dma(std::string_view name, std::uint64_t chain, DmaStep step) const {
             line->text("op", name).number("chain", chain).number("step", std::to_underlying(step));
         }
@@ -337,12 +340,13 @@ Read<Action> read_link(const Fields& fields) {
         });
 }
 
-Read<Action> read_event(const Fields& fields, bool lost, bool queues) {
+Read<Action> read_event(const Fields& fields, bool lost, Scope scope) {
     return with_number(fields, "event", EVENT_COUNT - 1,
                        [](std::uint32_t event) { return RaiseEvent{.event = event}; })
         .and_then([&](const Action& action) -> Read<Action> {
             const std::uint32_t event = std::get<RaiseEvent>(action).event;
-            if ((event == EVENT_QUEUE && !(lost && queues)) || (lost && event == EVENT_TIMER)) {
+            const bool of_a_queue = event == EVENT_QUEUE && (!lost || scope < Scope::queues);
+            if (of_a_queue || (lost && event == EVENT_TIMER)) {
                 return problem(std::format("event: {} is not possible here", event));
             }
             return lost ? Action{LoseNext{.event = event}} : action;
@@ -457,10 +461,14 @@ Read<Action> read_queue_action(const Fields& fields, std::string_view kind, Prof
     if (kind == "finish") {
         return read_dma<FinishDma>(fields);
     }
+    if (kind == "expire") {
+        return with_number(fields, "queue", checks::spec::numbers(profile).queues() - 1,
+                           [](std::uint32_t queue) { return ExpireCoalescing{.queue = queue}; });
+    }
     return problem(std::format("op: {} is unknown", kind));
 }
 
-Read<Action> read_action(const Fields& fields, Profile profile, bool queues) {
+Read<Action> read_action(const Fields& fields, Profile profile, Scope scope) {
     const auto kind = fields.text("op");
     if (!kind) {
         return std::unexpected{kind.error()};
@@ -480,7 +488,7 @@ Read<Action> read_action(const Fields& fields, Profile profile, bool queues) {
         return ReadConfig{};
     }
     if (*kind == "raise" || *kind == "lose") {
-        return read_event(fields, *kind == "lose", queues);
+        return read_event(fields, *kind == "lose", scope);
     }
     if (*kind == "raise_queue") {
         return with_number(fields, "queue", checks::spec::numbers(profile).queues() - 1,
@@ -496,16 +504,16 @@ Read<Action> read_action(const Fields& fields, Profile profile, bool queues) {
     return read_queue_action(fields, *kind, profile);
 }
 
-Read<Operation> read_operation(const Fields& fields, Profile profile, bool queues) {
+Read<Operation> read_operation(const Fields& fields, Profile profile, Scope scope) {
     const auto id = fields.number("id", 0, ~std::uint64_t{0});
     const auto run = fields.number("run_ns", 0, kLongestRunNs);
-    auto action = read_action(fields, profile, queues);
+    auto action = read_action(fields, profile, scope);
     if (!id || !run || !action) {
         return first_problem(id, run, action);
     }
-    if (!fits(*action, queues)) {
-        return problem(std::format("op: a file of version {} has no such operation",
-                                   queues ? kQueueVersion : kReplayVersion));
+    if (!fits(*action, scope)) {
+        return problem(
+            std::format("op: a file of version {} has no such operation", version_of(scope)));
     }
     Operation operation{.id = *id, .action = std::move(*action), .place = {}, .run_ns = *run};
     for (const bool after : {false, true}) {
@@ -541,7 +549,7 @@ Read<RingPlan> read_rings(const Fields& fields, Profile profile) {
                     .latencies = static_cast<std::uint32_t>(*latencies)};
 }
 
-Read<Beginning> read_beginning(const Fields& fields, Profile profile, bool queues) {
+Read<Beginning> read_beginning(const Fields& fields, Profile profile, Scope scope) {
     const auto features = fields.hexadecimal("features");
     const auto time = fields.number("time_us", 0, 0xFFFFFFFF);
     const auto generation = fields.number("tbl_gen", 0, 0xFFFFFFFF);
@@ -556,7 +564,7 @@ Read<Beginning> read_beginning(const Fields& fields, Profile profile, bool queue
                         .time_us = static_cast<std::uint32_t>(*time),
                         .tbl_gen = static_cast<std::uint32_t>(*generation),
                         .cc_seq = static_cast<std::uint32_t>(*number)};
-    if (queues) {
+    if (scope >= Scope::queues) {
         const auto rings = read_rings(fields, profile);
         if (!rings) {
             return std::unexpected{rings.error()};
@@ -629,9 +637,9 @@ class Reader {
         if (!version) {
             return problem("no replay file: " + version.error().what);
         }
-        if (*version != kReplayVersion && *version != kQueueVersion) {
-            return problem(std::format("version {} is unknown, this program reads {} and {}",
-                                       *version, kReplayVersion, kQueueVersion));
+        if (*version < kReplayVersion || *version > kCoalescingVersion) {
+            return problem(std::format("version {} is unknown, this program reads {} to {}",
+                                       *version, kReplayVersion, kCoalescingVersion));
         }
         const auto commit = fields.text("commit");
         const auto build = fields.text("build");
@@ -646,15 +654,15 @@ class Reader {
         replay_.identity = {.commit = *commit, .build = *build};
         replay_.profile = *profile == name(Profile::small) ? Profile::small : Profile::primary;
         replay_.seed = *seed;
-        replay_.queues = *version == kQueueVersion;
-        return header_line(replay_.identity, replay_.profile, replay_.seed, replay_.queues);
+        replay_.scope = static_cast<Scope>(*version - kReplayVersion);
+        return header_line(replay_.identity, replay_.profile, replay_.seed, replay_.scope);
     }
 
     Read<std::string> take_beginning(const Fields& fields) {
         if (open_) {
             return problem("an episode begins before the end of the last one");
         }
-        const auto beginning = read_beginning(fields, replay_.profile, replay_.queues);
+        const auto beginning = read_beginning(fields, replay_.profile, replay_.scope);
         if (!beginning) {
             return std::unexpected{beginning.error()};
         }
@@ -667,7 +675,7 @@ class Reader {
         if (!open_) {
             return problem("an operation outside of an episode");
         }
-        auto operation = read_operation(fields, replay_.profile, replay_.queues);
+        auto operation = read_operation(fields, replay_.profile, replay_.scope);
         if (!operation) {
             return std::unexpected{operation.error()};
         }
@@ -742,9 +750,9 @@ class Reader {
 }  // namespace
 
 std::string header_line(const Identity& identity, Profile profile, std::uint64_t seed,
-                        bool queues) {
+                        Scope scope) {
     return Line{}
-        .number("replay", queues ? kQueueVersion : kReplayVersion)
+        .number("replay", version_of(scope))
         .text("commit", identity.commit)
         .text("build", identity.build)
         .text("profile", name(profile))
@@ -791,7 +799,7 @@ std::string ending_line(std::string_view text, Ending ending, const Failure& fai
 }
 
 std::string to_text(const Replay& replay) {
-    std::string text = header_line(replay.identity, replay.profile, replay.seed, replay.queues);
+    std::string text = header_line(replay.identity, replay.profile, replay.seed, replay.scope);
     for (const RecordedEpisode& recorded : replay.episodes) {
         text += episode_line(recorded.episode.beginning);
         for (const Operation& operation : recorded.episode.operations) {

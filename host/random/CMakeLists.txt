@@ -12,13 +12,14 @@ add_custom_target(random_host_commit
 add_library(random_host_parts STATIC
     campaign.cpp command_line.cpp commands.cpp driver.cpp frames.cpp fuzz.cpp generator.cpp
     generator_queues.cpp identity.cpp player.cpp random.cpp recording.cpp replay.cpp shrink.cpp
-    workers.cpp)
+    wire_tap.cpp workers.cpp)
 add_dependencies(random_host_parts random_host_commit)
 target_include_directories(random_host_parts PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(random_host_parts PUBLIC checks project_flags)
 
 # The real card. It is complete for the lowest stage of its parts, and the programs answer
-# NOT_RUN before stage 2. The queues come with part 2 of stage 3, in all three as well.
+# NOT_RUN before stage 2. The queues come with part 2 of stage 3 and coalescing with part 3,
+# in all three as well.
 add_library(random_host_card INTERFACE)
 target_link_libraries(random_host_card INTERFACE random_host_parts machine firmware)
 foreach(part IN ITEMS firmware model machine)

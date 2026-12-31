@@ -136,6 +136,23 @@ void StandInQueues::finish_dma(std::uint64_t chain, DmaStep step) {
     }
 }
 
+void StandInQueues::expire_coalescing(std::uint32_t queue) {
+    Queue& at = queues_.at(queue);
+    if (timer_due_ns(at)) {
+        at.unreported.expire(card_->now_ns(), card_->coalescing(queue));
+    }
+}
+
+void StandInQueues::change_settings() {
+    for (std::uint32_t queue = 0; queue < queues_.size(); ++queue) {
+        Queue& at = queues_[queue];
+        if ((at.state == spec::kRun || at.state == spec::kError) && flaw_ != Flaw::stale_setting &&
+            at.unreported.change(card_->now_ns(), card_->coalescing(queue))) {
+            notify(queue);
+        }
+    }
+}
+
 void StandInQueues::hear_reset() {
     for (Queue& queue : queues_) {
         queue.held.reset();
@@ -266,7 +283,7 @@ void StandInQueues::run(std::uint32_t queue, bool resumes) {
     }
     at.bucket.fill(card_->now_ns());
     at.throttled = false;
-    at.unreported = 0;
+    at.unreported = {};
     look(queue);
 }
 
@@ -284,6 +301,18 @@ void StandInQueues::leave(std::uint32_t queue, std::uint32_t state) {
     halt_if_empty(queue);
 }
 
+/// It runs in RUN and ERROR only.
+std::optional<std::uint64_t> StandInQueues::timer_due_ns(const Queue& at) const {
+    if (flaw_ == Flaw::silent_timer) {
+        return std::nullopt;
+    }
+    if (at.state == spec::kRun || at.state == spec::kError ||
+        (at.state == spec::kStopping && flaw_ == Flaw::restless_timer)) {
+        return at.unreported.due_ns(card_->coalescing(number(at)));
+    }
+    return std::nullopt;
+}
+
 void StandInQueues::force(std::uint32_t queue) {
     Queue& at = queues_.at(queue);
     at.state = spec::kHalted;
@@ -295,7 +324,7 @@ void StandInQueues::force(std::uint32_t queue) {
     if (direction(queue) == Direction::control) {
         card_->empty_slot();
     }
-    report(queue);
+    report_at_halted(queue);
 }
 
 void StandInQueues::halt_if_empty(std::uint32_t queue) {
@@ -303,19 +332,33 @@ void StandInQueues::halt_if_empty(std::uint32_t queue) {
     if ((at.state != spec::kStopping && at.state != spec::kAborting) || !at.chains.empty()) {
         return;
     }
-    report(queue);
+    report_at_halted(queue);
     at.state = spec::kHalted;
     level(queue, REG_Q_STATE, spec::kHalted);
     card_->change_queue(queue);
 }
 
-/// COA-05
-void StandInQueues::report(std::uint32_t queue) {
-    Queue& at = queues_.at(queue);
-    if (std::exchange(at.unreported, 0) == 0 || card_->reset_requested()) {
-        return;
+bool StandInQueues::notify_in_time() {
+    for (Queue& at : queues_) {
+        if (const auto due = timer_due_ns(at); due && *due <= card_->now_ns()) {
+            (void)at.unreported.report();
+            notify(number(at));
+            return true;
+        }
     }
-    const std::uint32_t flags = memory_->view.load16(at.rings.available);
+    return false;
+}
+
+/// COA-05
+void StandInQueues::report_at_halted(std::uint32_t queue) {
+    if (queues_.at(queue).unreported.report() != 0 && !card_->reset_requested() &&
+        flaw_ != Flaw::silent_halt) {
+        notify(queue);
+    }
+}
+
+void StandInQueues::notify(std::uint32_t queue) {
+    const std::uint32_t flags = memory_->view.load16(queues_.at(queue).rings.available);
     record(Observed::available_flags, queue, flags);
     if ((flags & 1U) == 0 || flaw_ == Flaw::loud) {
         record(Observed::notify, queue, 0);
@@ -572,18 +615,17 @@ void StandInQueues::end_chain(std::uint32_t queue) {
                              ? queue
                              : DROP_BASE + std::to_underlying(Counter::rx_buffer_size));
     }
-    ++at.unreported;
     if (at.state == spec::kStopping) {
+        at.unreported.use_quietly(card_->now_ns());
         halt_if_empty(queue);
         return;
     }
     // Between a reset and ABORT the queue still reports.
-    const std::uint32_t flags = memory_->view.load16(at.rings.available);
-    record(Observed::available_flags, queue, flags);
-    if ((flags & 1U) == 0 || flaw_ == Flaw::loud) {
-        record(Observed::notify, queue, 0);
+    reference::Coalescing setting = card_->coalescing(queue);
+    setting.packets += flaw_ == Flaw::late_count && setting.packets != 0 ? 1 : 0;
+    if (at.unreported.use(card_->now_ns(), setting)) {
+        notify(queue);
     }
-    at.unreported = 0;
     at.must_look = runs(at);
 }
 
@@ -704,7 +746,10 @@ std::optional<StandInQueues::Due> StandInQueues::next_due() const {
             offer(now, Group::look);
         }
         if (const auto passes = passes_at(at, now); passes && runs(at)) {
-            offer(*passes, Group::timer);
+            offer(*passes, Group::limiter);
+        }
+        if (const auto due = timer_due_ns(at)) {
+            offer(*due, Group::coalescing);
         }
     }
     if (sending_) {
@@ -750,6 +795,11 @@ bool StandInQueues::complete_one() {
 }
 
 void StandInQueues::apply(Group group) {
+    if (group == Group::coalescing || (group == Group::completion && flaw_ == Flaw::hasty_timer)) {
+        if (notify_in_time() || group == Group::coalescing) {
+            return;
+        }
+    }
     if (group == Group::completion) {
         (void)complete_one();
         return;

@@ -17,6 +17,7 @@
 #include "host/random/operation.hpp"
 #include "host/random/random.hpp"
 #include "host/reference/ring.hpp"
+#include "host/reference/settings.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
 #include "interface/testbench.hpp"
@@ -134,7 +135,12 @@ void Generator::weigh_queues(Weights& kinds, const checks::Suite& state) const {
         value *= factor(kind, up, stuck, traffic);
     }
     const std::uint32_t enable = (20 + 80 * std::min(stopped, 3U)) * std::max(traffic, life);
-    const std::array<Random::Weighted<Kind>, 10> more = {{
+    const auto& rings = state.timeline().rings;
+    const bool timed = scope_ >= Scope::coalescing &&
+                       std::ranges::any_of(std::views::iota(0U, queues), [&](std::uint32_t queue) {
+                           return rings.timer_due_ns(queue, device).has_value();
+                       });
+    const std::array<Random::Weighted<Kind>, 11> more = {{
         {.item = Kind::buffers,
          .weight = up ? weight(Family::receive_buffers, (stuck ? 320 : 160) * traffic) : 0},
         {.item = Kind::transmit, .weight = up ? weight(Family::transmit, 100 * traffic) : 0},
@@ -150,6 +156,7 @@ void Generator::weigh_queues(Weights& kinds, const checks::Suite& state) const {
         {.item = Kind::start, .weight = up ? 0U : 300U},
         {.item = Kind::stick, .weight = stuck ? 0 : weight(Family::stuck_dma, 45)},
         {.item = Kind::finish, .weight = weight(Family::early_dma, 15)},
+        {.item = Kind::expire, .weight = timed ? weight(Family::expired_timers, 40) : 0},
     }};
     std::ranges::copy(more, std::span{kinds}.last(more.size()).begin());
 }
@@ -185,6 +192,8 @@ Action Generator::queue_action(Kind kind, const checks::Suite& state) {
             const std::uint64_t chain = state.timeline().rings.next_chain() + random_.below(4);
             return Stick{.chain = chain, .step = step()};
         }
+        case Kind::expire:
+            return expire(state);
         default:
             return finish(state);
     }
@@ -424,6 +433,102 @@ std::optional<Operation> Generator::race(const checks::Suite& state) {
     operation.place = Place{.access = access, .after = random_.percent(50)};
     operation.run_ns = random_.below(waits ? 12 * kMs : 50 * kUs);
     return operation;
+}
+
+/// Mostly a timer that runs.
+ExpireCoalescing Generator::expire(const checks::Suite& state) {
+    const checks::DeviceView& device = state.timeline().device;
+    std::vector<std::uint32_t> running;
+    for (std::uint32_t queue = 0; queue < device.numbers().queues(); ++queue) {
+        if (state.timeline().rings.timer_due_ns(queue, device)) {
+            running.push_back(queue);
+        }
+    }
+    const std::uint32_t any = any_queue();
+    return {.queue = running.empty() || random_.percent(5)
+                         ? any
+                         : random_.pick(std::span<const std::uint32_t>{running})};
+}
+
+/// Lets the time of a notification and the last chain that it needs meet at one moment. While
+/// the queue runs, the time comes to the chain. In STOPPING no timer can be ended, so there
+/// the chain comes to the time.
+std::optional<Operation> Generator::meet_timer(const checks::Suite& state) {
+    if (scope_ < Scope::coalescing || !traits_.has(Family::expired_timers)) {
+        return std::nullopt;
+    }
+    const checks::DeviceView& device = state.timeline().device;
+    const checks::RingView& rings = state.timeline().rings;
+    for (std::uint32_t queue = 0; queue < device.numbers().queues(); ++queue) {
+        const checks::RingView::Queue& at = rings.queues()[queue];
+        const reference::Coalescing setting = rings.coalescing(queue, device);
+        const auto due_ns = at.unreported.due_ns(setting);
+        if (!due_ns || at.chains.empty() || at.unreported.number() + 1 < setting.packets) {
+            continue;
+        }
+        // A stop that finds both a timer and a stuck operation lasts until the time is over.
+        const std::uint32_t life = device.queue_state(queue);
+        if (life == checks::spec::kRun && device.host_enabled(queue) &&
+            traits_.has(Family::queue_stops) && !under_way(at, true).empty() &&
+            random_.percent(30)) {
+            return Operation{.id = 0,
+                             .action = SetEnable{.queue = queue, .on = false},
+                             .place = {},
+                             .run_ns = random_.below(50 * kUs)};
+        }
+        const auto used_ns = rings.visible_ns(at.chains.front(), DmaStep::index);
+        if (auto next = life == checks::spec::kStopping
+                            ? bring_chain(at.chains.front(), used_ns, *due_ns)
+                            : bring_timer(queue, used_ns)) {
+            return next;
+        }
+    }
+    return std::nullopt;
+}
+
+/// The chain is used at the time at which the notification is due.
+std::optional<Operation> Generator::bring_chain(const checks::RingView::Chain& chain,
+                                                std::optional<std::uint64_t> used_ns,
+                                                std::uint64_t due_ns) const {
+    const auto& index = chain.operation(DmaStep::index);
+    if (!index || (used_ns && *used_ns <= due_ns)) {
+        return std::nullopt;
+    }
+    const bool element = chain.is_over(DmaStep::element);
+    const auto finish = [&](DmaStep step) {
+        return Operation{.id = 0,
+                         .action = FinishDma{.chain = chain.number, .step = step},
+                         .place = {},
+                         .run_ns = 0};
+    };
+    if (!element && index->own_end_ns > now_ns_) {
+        // From then on it waits for the element (DEV-10).
+        return finish(DmaStep::index);
+    }
+    return due_ns == now_ns_ ? finish(element ? DmaStep::index : DmaStep::element)
+                             : wait_until(due_ns);
+}
+
+/// The timer is ended at the time at which the chain is used.
+std::optional<Operation> Generator::bring_timer(std::uint32_t queue,
+                                                std::optional<std::uint64_t> used_ns) {
+    if (!used_ns) {
+        return std::nullopt;
+    }
+    if (*used_ns == now_ns_) {
+        return Operation{
+            .id = 0, .action = ExpireCoalescing{.queue = queue}, .place = {}, .run_ns = 0};
+    }
+    const auto wait = wait_until(*used_ns);
+    return wait && random_.percent(25) ? wait : std::nullopt;
+}
+
+/// Nothing if the time is over or too far away.
+std::optional<Operation> Generator::wait_until(std::uint64_t time_ns) const {
+    if (time_ns <= now_ns_ || time_ns - now_ns_ >= 50 * kMs) {
+        return std::nullopt;
+    }
+    return Operation{.id = 0, .action = Wait{}, .place = {}, .run_ns = time_ns - now_ns_};
 }
 
 /// Ends an operation before its time, mostly the stuck one if there is one.

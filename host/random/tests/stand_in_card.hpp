@@ -20,12 +20,11 @@
 namespace nic::random {
 
 /// The device half of the stand-in: the registers and events of
-/// docs/spec/device-interface.md that stage 2 has. With part 2 of stage 3 its queues are
-/// there as well.
+/// docs/spec/device-interface.md that stage 2 has, and the queues if its scope has them.
 class StandInCard final : public Stimulus, private Surroundings {
   public:
     StandInCard(Profile profile, const PowerOn& options, Observer& observer, Scheduler& scheduler,
-                Flaw flaw, bool queues);
+                Flaw flaw, Scope scope);
 
     // The firmware side. Each access takes 100 ns.
     [[nodiscard]] std::uint32_t read(std::uint32_t address);
@@ -60,6 +59,7 @@ class StandInCard final : public Stimulus, private Surroundings {
     void ring_doorbell(std::uint32_t queue) override;
     [[nodiscard]] std::uint16_t next_fetch(std::uint32_t queue) const override;
     void finish_dma(std::uint64_t chain, DmaStep step) override;
+    void expire_coalescing(std::uint32_t queue) override;
     [[nodiscard]] std::uint32_t peek(std::uint32_t offset) const override;
 
     // It has none of these.
@@ -79,7 +79,15 @@ class StandInCard final : public Stimulus, private Surroundings {
         std::uint32_t outcome = 0;
     };
     /// In the order of BEH-01.
-    enum class DueKind : std::uint8_t { end, queue_end, queue_look, queue_timer, timer, arrival };
+    enum class DueKind : std::uint8_t {
+        end,
+        queue_end,
+        queue_look,
+        timer,
+        queue_coalescing,
+        queue_limiter,
+        arrival,
+    };
     struct Due {
         std::uint64_t time_ns = 0;
         DueKind kind = DueKind::end;
@@ -101,6 +109,7 @@ class StandInCard final : public Stimulus, private Surroundings {
     void fill_slot(std::span<const std::uint8_t> command) override { post_command(command); }
     void empty_slot() override;
     void end_frame(std::uint32_t frame, std::uint32_t outcome) override;
+    [[nodiscard]] reference::Coalescing coalescing(std::uint32_t queue) const override;
 
     void record(Observed kind, std::uint32_t address, std::uint32_t value);
     void level(std::uint32_t offset, std::uint32_t value);
@@ -135,6 +144,7 @@ class StandInCard final : public Stimulus, private Surroundings {
     Observer* observer_;
     Scheduler* scheduler_;
     Flaw flaw_;
+    Scope scope_;
     std::uint32_t first_time_us_;
 
     std::uint64_t now_ns_ = 0;
@@ -156,7 +166,7 @@ class StandInCard final : public Stimulus, private Surroundings {
     bool open_ = false;
     reference::Settings settings_;
 
-    /// Only with part 2 of stage 3.
+    /// Only with queues.
     std::unique_ptr<StandInQueues> chains_;
     /// What the firmware has read last of a queue, which explains an illegal command.
     struct Shown {

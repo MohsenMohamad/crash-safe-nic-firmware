@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "host/checks/judged.hpp"
+#include "host/random/operation.hpp"
 #include "host/random/tests/stand_in.hpp"
 
 namespace nic::random {
@@ -29,6 +30,12 @@ inline constexpr auto kFlaws = std::to_array<std::pair<std::string_view, Flaw>>(
     {"no_force", Flaw::no_force},
     {"forgotten_stop", Flaw::forgotten_stop},
     {"kept_settings", Flaw::kept_settings},
+    {"late_count", Flaw::late_count},
+    {"stale_setting", Flaw::stale_setting},
+    {"hasty_timer", Flaw::hasty_timer},
+    {"silent_timer", Flaw::silent_timer},
+    {"silent_halt", Flaw::silent_halt},
+    {"restless_timer", Flaw::restless_timer},
     {"endless_event", Flaw::endless_event},
     {"gap_in_record", Flaw::gap_in_record},
     {"crash", Flaw::crash},
@@ -37,9 +44,9 @@ inline constexpr auto kFlaws = std::to_array<std::pair<std::string_view, Flaw>>(
 });
 
 /// Makes stand-ins with this flaw.
-[[nodiscard]] inline checks::JudgedMachine::Make with(Flaw flaw, bool queues = false) {
+[[nodiscard]] inline checks::JudgedMachine::Make with(Flaw flaw, Scope scope = Scope::settings) {
     return [=](Profile profile, const PowerOn& options, Observer& observer, Scheduler& scheduler) {
-        return make_stand_in(profile, options, observer, scheduler, flaw, queues);
+        return make_stand_in(profile, options, observer, scheduler, flaw, scope);
     };
 }
 

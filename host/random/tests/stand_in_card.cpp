@@ -109,13 +109,14 @@ std::map<std::uint32_t, std::uint32_t> encode(const reference::Settings& setting
 }
 
 StandInCard::StandInCard(Profile profile, const PowerOn& options, Observer& observer,
-                         Scheduler& scheduler, Flaw flaw, bool queues)
+                         Scheduler& scheduler, Flaw flaw, Scope scope)
     : numbers_{spec::numbers(profile)},
       limits_{
           .pairs = numbers_.pairs, .unicast = numbers_.unicast, .multicast = numbers_.multicast},
       observer_{&observer},
       scheduler_{&scheduler},
       flaw_{flaw},
+      scope_{scope},
       first_time_us_{options.time_us},
       active_(kBankWords),
       shadow_(kBankWords) {
@@ -137,7 +138,7 @@ StandInCard::StandInCard(Profile profile, const PowerOn& options, Observer& obse
     for (std::uint32_t i = 0; i < RETAINED_SIZE / kWord; ++i) {
         retained_.push_back(random.word());
     }
-    if (queues) {
+    if (scope >= Scope::queues) {
         chains_ = std::make_unique<StandInQueues>(numbers_, options, flaw,
                                                   static_cast<Surroundings&>(*this));
     }
@@ -192,7 +193,7 @@ std::optional<StandInCard::Due> StandInCard::next_due() const {
     }
     if (const auto queue = chains_ ? chains_->next_due() : std::nullopt) {
         constexpr std::array kKinds = {DueKind::queue_end, DueKind::queue_look,
-                                       DueKind::queue_timer};
+                                       DueKind::queue_coalescing, DueKind::queue_limiter};
         offer({.time_ns = queue->time_ns,
                .kind = kKinds.at(std::to_underlying(queue->group)),
                .frame = 0});
@@ -218,14 +219,17 @@ void StandInCard::apply(const Due& due) {
         change(EVENT_TIMER);
         return;
     }
-    if (due.kind == DueKind::queue_end) {
-        chains_->apply(StandInQueues::Group::completion);
-        return;
-    }
-    if (due.kind == DueKind::queue_look || due.kind == DueKind::queue_timer) {
-        chains_->apply(due.kind == DueKind::queue_look ? StandInQueues::Group::look
-                                                       : StandInQueues::Group::timer);
-        return;
+    using Group = StandInQueues::Group;
+    constexpr std::array<std::pair<DueKind, Group>, 4> kGroups = {
+        {{DueKind::queue_end, Group::completion},
+         {DueKind::queue_look, Group::look},
+         {DueKind::queue_coalescing, Group::coalescing},
+         {DueKind::queue_limiter, Group::limiter}}};
+    for (const auto& [kind, group] : kGroups) {
+        if (due.kind == kind) {
+            chains_->apply(group);
+            return;
+        }
     }
     const auto frame = std::ranges::find(frames_, due.frame, &Frame::number);
     const auto number = static_cast<std::uint32_t>(frame->number);
@@ -530,6 +534,9 @@ void StandInCard::control_table(std::uint32_t value) {
         active_ = shadow_;
         open_ = false;
         settings_ = checks::decode(active_, limits_).settings;
+        if (chains_) {
+            chains_->change_settings();
+        }
         ++reg(REG_TBL_GEN);
         reg(REG_TBL_OLDEST) = oldest();
         if (table_is_idle() != was_idle) {
@@ -673,6 +680,17 @@ std::uint16_t StandInCard::next_fetch(std::uint32_t queue) const {
 
 void StandInCard::finish_dma(std::uint64_t chain, DmaStep step) {
     chains_->finish_dma(chain, step);
+}
+
+void StandInCard::expire_coalescing(std::uint32_t queue) { chains_->expire_coalescing(queue); }
+
+reference::Coalescing StandInCard::coalescing(std::uint32_t queue) const {
+    if (scope_ < Scope::coalescing || queue >= 2 * numbers_.pairs) {
+        return {};
+    }
+    const std::uint32_t place = SET_COALESCING + (queue * SET_COALESCING_STRIDE);
+    return {.packets = active_.at((place + SET_MAX_PACKETS) / kWord),
+            .usecs = active_.at((place + SET_MAX_USECS) / kWord)};
 }
 
 std::uint32_t StandInCard::peek(std::uint32_t offset) const { return load(spec::reg(offset)); }

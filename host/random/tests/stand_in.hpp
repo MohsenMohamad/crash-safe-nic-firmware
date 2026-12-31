@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "host/random/operation.hpp"
 #include "interface/observation.hpp"
 #include "interface/testbench.hpp"
 
@@ -31,6 +32,13 @@ enum class Flaw : std::uint8_t {
     no_force,           ///< A queue in ABORTING gets no FORCE.
     forgotten_stop,     ///< A queue in RUN gets no STOP.
     kept_settings,      ///< A reset leaves the settings as they are.
+    // With coalescing, found by a check.
+    late_count,      ///< Notifies one chain too late.
+    stale_setting,   ///< A COMMIT does not touch the chains that wait for a notification.
+    hasty_timer,     ///< The time comes before a chain that is used at the same moment.
+    silent_timer,    ///< The time of a notification never comes.
+    silent_halt,     ///< No notification at HALTED.
+    restless_timer,  ///< The timer also notifies in STOPPING.
     // No verdict.
     endless_event,  ///< LINK is pending again after each service.
     gap_in_record,  ///< One entry of the record is missing.
@@ -42,10 +50,9 @@ enum class Flaw : std::uint8_t {
 /// A small card with a firmware of its own, written from docs/spec, so that the random
 /// host has something to drive before the real parts exist. It borrows the classifier, the
 /// commands and the validation of a ring from the reference model, and so says nothing about
-/// them. No restart and no watchdog. Without `queues` it is a card of stage 2, otherwise one
-/// of part 2 of stage 3.
+/// them. No restart and no watchdog.
 [[nodiscard]] std::unique_ptr<Machine> make_stand_in(Profile profile, const PowerOn& options,
                                                      Observer& observer, Scheduler& scheduler,
-                                                     Flaw flaw, bool queues = false);
+                                                     Flaw flaw, Scope scope = Scope::settings);
 
 }  // namespace nic::random

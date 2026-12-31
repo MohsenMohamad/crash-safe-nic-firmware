@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -14,6 +15,17 @@
 namespace nic::random {
 
 using ByteString = std::vector<std::uint8_t>;
+
+/// What a card has. Each value includes the ones before it.
+enum class Scope : std::uint8_t {
+    settings,    ///< Stage 2. A command goes into the slot, and no queue is enabled.
+    queues,      ///< Part 2 of stage 3: queues that stop, reset and recover.
+    coalescing,  ///< Part 3: one notification for several chains.
+};
+/// The last part of stage 3 that such a card has, 0 for none.
+[[nodiscard]] constexpr std::uint32_t part_of(Scope scope) {
+    return scope == Scope::settings ? 0 : 1 + std::to_underlying(scope);
+}
 
 /// Waits until the slot is empty, and then fills it.
 struct SendCommand {
@@ -120,15 +132,24 @@ struct FinishDma {
     bool operator==(const FinishDma&) const = default;
 };
 
+/// The coalescing timer of the queue is due now, if it runs.
+struct ExpireCoalescing {
+    std::uint32_t queue = 0;
+    bool operator==(const ExpireCoalescing&) const = default;
+};
+
 using Action = std::variant<SendCommand, SendFrame, SetLink, ReadConfig, RaiseEvent, RaiseQueue,
                             LoseNext, HoldGeneration, Wait, OfferChains, RingDoorbell, SetQuiet,
-                            SetEnable, RequestReset, BringUp, Stick, FinishDma>;
+                            SetEnable, RequestReset, BringUp, Stick, FinishDma, ExpireCoalescing>;
 
-/// Whether an operation is possible on a card with queues, or on one without. With queues a
-/// command is a chain, and without them the operations from OfferChains on do not exist.
-[[nodiscard]] inline bool fits(const Action& action, bool queues) {
+/// Whether an operation is possible on such a card. With queues a command is a chain, and
+/// without them the operations from OfferChains on do not exist.
+[[nodiscard]] inline bool fits(const Action& action, Scope scope) {
+    if (std::holds_alternative<ExpireCoalescing>(action)) {
+        return scope >= Scope::coalescing;
+    }
     const bool of_queues = action.index() >= Action{OfferChains{}}.index();
-    return queues ? !std::holds_alternative<SendCommand>(action) : !of_queues;
+    return scope >= Scope::queues ? !std::holds_alternative<SendCommand>(action) : !of_queues;
 }
 
 /// The decision of the schedule: the action comes directly before or after this access of
