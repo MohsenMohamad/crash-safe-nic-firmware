@@ -55,10 +55,11 @@ constexpr std::uint64_t kFewestFeatures =
 
 constexpr std::uint32_t kStage = 2;
 
-/// The card of a recording, and the part of stage 3 that it has.
+/// The card of a recording, and the parts of stage 3 as in `Judgement`.
 struct Setup {
     Make make;
     std::uint32_t part = 0;
+    std::uint32_t card_part = 0;
 };
 
 constexpr std::array<std::uint8_t, 4> kVlanAdd = {2, 0, 100, 0};
@@ -73,11 +74,12 @@ class Card final : private nic::Scheduler {
     Card(const Setup& setup, Profile profile, const PowerOn& options = {})
         : profile_{profile},
           memory_{profile == Profile::small ? std::uint16_t{8} : std::uint16_t{256}},
-          machine_{profile,
-                   options,
-                   {.stage = kStage, .part = setup.part, .left_out = {}},
-                   setup.make,
-                   this} {
+          machine_{
+              profile,
+              options,
+              {.stage = kStage, .part = setup.part, .card_part = setup.card_part, .left_out = {}},
+              setup.make,
+              this} {
         if (setup.part == 0) {
             return;
         }
@@ -607,11 +609,11 @@ std::string_view name(Profile profile) { return nic::random::name(profile); }
 
 }  // namespace
 
-std::vector<Recording> recordings(std::uint32_t part) {
+std::vector<Recording> recordings(std::uint32_t part, std::uint32_t card_part) {
     std::vector<Recording> list;
     const auto add = [&](std::string name, std::function<std::string(const Setup&)> run) {
-        list.push_back({std::move(name), [run = std::move(run), part](const Make& make) {
-                            return run({.make = make, .part = part});
+        list.push_back({std::move(name), [run = std::move(run), part, card_part](const Make& make) {
+                            return run({.make = make, .part = part, .card_part = card_part});
                         }});
     };
     for (const Profile profile : {Profile::primary, Profile::small}) {

@@ -749,7 +749,7 @@ void Engine::report(std::uint32_t queue, std::uint16_t flags_before) {
     } else {
         at.unreported = 0;
     }
-    if (habits_.part >= 3 && takes("late read of the flags")) {
+    if (habits_.card_coalesces() && takes("late read of the flags")) {
         ++at.late_reads;
     } else {
         read_flags(queue, flags_before);

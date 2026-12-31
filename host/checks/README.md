@@ -31,7 +31,7 @@ total.add(card.coverage());
 
 | Part | Meaning |
 | --- | --- |
-| `Judgement` | `stage`: the lower one of the stages that firmware and device model have, from the CMake property `NIC_STAGE`. `part`: the same for the parts of stage 3, from `NIC_PART`, 0 without it. `left_out` stays empty |
+| `Judgement` | `stage`: the lower one of the stages that firmware and device model have, from the CMake property `NIC_STAGE`. `part`: the same for the parts of stage 3, from `NIC_PART`, 0 without it. `card_part`: that of the device model alone, from `model` and `machine`. The rules of coalescing go by it. 0 means the same as `part`. `left_out` stays empty |
 | `nic::make_machine` | An argument, so the library `checks` needs neither firmware nor device model. A test may pass a stand-in of its own |
 | `scheduler`, `observer` | Yours, both may be left out. They get each call after the checks. The stimulus of a scheduler is the judged card, so its calls are judged too. Never call the card behind it |
 | `suite()` | The state for weights: `suite().timeline().host.command()` is the command in the slot, `.host.model().settings()` the settings that hold, `.device.table_is_idle()` whether an old generation is held, `.device.events()` the pending events |
@@ -66,7 +66,8 @@ deadline is judged from both sides.
 
 From part 3 on the coalescing settings count, and CHK-NOTIFY judges each read of `avail.flags`
 by the number and the time of the used chains. Before part 3 a queue with coalescing on is not
-judged.
+judged. The firmware has no share in these rules, so here the part is `card_part`: the device
+model is merged first. The bins of X-09 come only when both have part 3.
 
 - `expire_coalescing(queue)` makes the timer of a queue due now. It does nothing if none runs.
 - `unfinished()` also counts the used chains that wait for a notification. They end with their timer, so make the timers due or run on.

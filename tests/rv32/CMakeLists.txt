@@ -5,7 +5,8 @@ add_library(rv32_recordings OBJECT
 target_link_libraries(rv32_recordings PUBLIC random_host_card)
 
 add_executable(rv32_recorder recorder_main.cpp)
-target_compile_definitions(rv32_recorder PRIVATE BUILT_PART=${built_part})
+target_compile_definitions(rv32_recorder 
+    PRIVATE BUILT_PART=${built_part} BUILT_CARD_PART=${built_card_part})
 target_link_libraries(rv32_recorder PRIVATE rv32_recordings)
 
 # The recordings on the card of tests/rehearsal, which has rings. So they are ready before

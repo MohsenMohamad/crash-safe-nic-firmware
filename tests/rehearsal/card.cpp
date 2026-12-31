@@ -1008,7 +1008,9 @@ void Card::control_table(std::uint32_t value) {
 /// Before part 3 the settings have no effect. The control queue has none.
 nic::reference::Coalescing Card::coalescing(std::uint32_t queue) const {
     const bool one_queue_more = has("coalescing of the control queue");
-    if (habits_.part < 3 || (queue == numbers_.queues() - 1 && !one_queue_more)) {
+    const bool coalesces =
+        habits_.card_coalesces() ? !has("no coalescing") : has("coalescing before its part");
+    if (!coalesces || (queue == numbers_.queues() - 1 && !one_queue_more)) {
         return {};
     }
     const std::uint32_t of = queue == numbers_.queues() - 1 ? queue - 1 : queue;

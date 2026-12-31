@@ -879,10 +879,10 @@ namespace {
 
 using Reason = reference::Unreported::Reason;
 
-/// Whether the reads of avail.flags of this queue are counted. Before part 3 the settings have
-/// no effect in the card, so a queue with coalescing on is not judged.
+/// Whether the reads of avail.flags of this queue are counted. Before part 3 of the card the
+/// settings have no effect, so a queue with coalescing on is not judged.
 bool is_counted(const Timeline& before, std::uint32_t queue) {
-    if (before.part >= 3 || before.rings.queues().at(queue).direction == Direction::control) {
+    if (before.card_part >= 3 || before.rings.queues().at(queue).direction == Direction::control) {
         return true;
     }
     const std::uint32_t offset = SET_COALESCING + (queue * SET_COALESCING_STRIDE);
@@ -986,7 +986,7 @@ void NotifyCheck::observe(const Observation& entry, const Timeline& before) {
     pass_time(entry, before);
     if (entry.kind == Observed::available_flags && entry.address < before.rings.queues().size()) {
         check_flags(entry, before);
-    } else if (before.part >= 3 &&
+    } else if (before.card_part >= 3 &&
                (entry.kind == Observed::read || entry.kind == Observed::write)) {
         check_before_access(entry, before);
     }
@@ -1001,17 +1001,19 @@ void NotifyCheck::check_flags(const Observation& entry, const Timeline& before) 
     const bool leaves = queue.leaving != RingView::Leaving::none &&
                         queue.unreported.number() != 0 && !before.device.reset_requested() &&
                         (!now || queue.report.flag_reads == 0) &&
-                        (before.part < 3 || may_halt_now(queue, before, entry.time_ns));
+                        (before.card_part < 3 || may_halt_now(queue, before, entry.time_ns));
     const bool due = now && queue.report.due > queue.report.flag_reads;
     const auto timer = before.rings.timer_due_ns(entry.address, before.device);
     const bool timed = timer && *timer == entry.time_ns;
     if (!leaves && !due && !timed) {
-        fail(entry, before.part < 3 ? "RNG-03" : rule_of_extra(queue),
+        fail(entry, before.card_part < 3 ? "RNG-03" : rule_of_extra(queue),
              std::format("read of avail.flags of queue {}", entry.address),
-             before.part < 3 ? "behind a used index in RUN or ERROR, or once at HALTED (COA-05)"
-                             : "only when a notification is due",
-             before.part < 3 ? "without one"
-                             : std::format("with {} chains waiting", queue.unreported.number()));
+             before.card_part < 3
+                 ? "behind a used index in RUN or ERROR, or once at HALTED (COA-05)"
+                 : "only when a notification is due",
+             before.card_part < 3
+                 ? "without one"
+                 : std::format("with {} chains waiting", queue.unreported.number()));
     } else if (!leaves && !due && has_index_now(queue, before, entry.time_ns)) {
         fail(entry, "BEH-01", std::format("timer of queue {}", entry.address),
              "behind the used index of this time", "before it");
@@ -1057,9 +1059,9 @@ void NotifyCheck::check_settled(const Observation& entry, const Timeline& before
         if (report.flag_reads != report.due) {
             const bool halted = before.rings.queues()[queue].halted_ns == before.rings.now_ns();
             const std::string_view early = halted ? "COA-05" : "COA-01";
-            fail(entry, before.part < 3 ? early : rule_of(report.reason),
+            fail(entry, before.card_part < 3 ? early : rule_of(report.reason),
                  std::format("reads of avail.flags of queue {}", queue),
-                 before.part < 3
+                 before.card_part < 3
                      ? std::format("{}, one for each used chain in RUN and one for all at HALTED",
                                    report.due)
                      : std::to_string(report.due),

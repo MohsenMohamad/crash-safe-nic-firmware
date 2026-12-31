@@ -22,7 +22,8 @@ struct Recording {
 
 /// Always the same ones, in the same order. Together they reach every handler and every
 /// command of the firmware. The job `rv32` checks that in the records. `part` is the lowest
-/// part of stage 3 that firmware and card have, 0 for none.
-[[nodiscard]] std::vector<Recording> recordings(std::uint32_t part);
+/// part of stage 3 that firmware and card have, 0 for none, and `card_part` that of the card
+/// alone, 0 for the same.
+[[nodiscard]] std::vector<Recording> recordings(std::uint32_t part, std::uint32_t card_part = 0);
 
 }  // namespace rv32

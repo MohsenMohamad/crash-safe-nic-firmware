@@ -225,7 +225,7 @@ void RingDriver::finish(Chains chains) {
     constexpr int kSteps = 100;
     for (int step = 0; step < kSteps && !card().unfinished().empty(); ++step) {
         // Chains that wait for a notification need not wait for its time.
-        for (std::uint32_t queue = 0; built_part() >= 3 && queue <= control_; ++queue) {
+        for (std::uint32_t queue = 0; built_card_part() >= 3 && queue <= control_; ++queue) {
             card().expire_coalescing(queue);
         }
         run_for(kMillisecond / 10);

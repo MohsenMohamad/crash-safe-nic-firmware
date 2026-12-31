@@ -121,6 +121,9 @@ def test_the_lowest_part_decides(project, without):
         line for line in rules.splitlines() if "CXX_EXECUTABLE_LINKER__directed_tests" in line
     )
     assert ("limiter_test" in link) == (not without)
+    # The rules of the card alone go by the card.
+    card = 0 if without in ("model", "machine") else 1
+    assert f"-DBUILT_CARD_PART={card} " in rules
 
 
 def test_a_row_with_a_test_of_both_kinds(project):

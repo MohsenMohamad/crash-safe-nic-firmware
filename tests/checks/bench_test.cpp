@@ -223,6 +223,7 @@ TEST(Bench, AsksOnlyForWordsThatTheProfileLists) {
 
 std::uint32_t directed::built_stage() { return 1; }
 std::uint32_t directed::built_part() { return 0; }
+std::uint32_t directed::built_card_part() { return 0; }
 
 namespace nic {
 

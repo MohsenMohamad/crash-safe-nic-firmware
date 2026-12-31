@@ -32,6 +32,9 @@ namespace directed {
 [[nodiscard]] std::uint32_t built_stage();
 /// The lowest part of stage 3 that both have, 0 for none.
 [[nodiscard]] std::uint32_t built_part();
+/// The same for the device model alone. The rules that the firmware has no share in hold from
+/// this part on.
+[[nodiscard]] std::uint32_t built_card_part();
 
 /// A test fails if its trigger never happened. The runner of the planted defects
 /// reads the line that `trigger` prints.

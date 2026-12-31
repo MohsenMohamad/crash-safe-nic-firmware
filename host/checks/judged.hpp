@@ -33,6 +33,9 @@ struct Judgement {
     std::uint32_t stage = 1;
     /// The lowest part of stage 3 that both have, 0 for none.
     std::uint32_t part = 0;
+    /// The lowest part of stage 3 that the device model alone has, for the rules that it keeps
+    /// without the firmware. 0 stands for `part`, and a lower number than `part` does as well.
+    std::uint32_t card_part = 0;
     /// Checks that are left out, for the last step of a qualification.
     std::vector<CheckId> left_out;
 };
@@ -237,7 +240,7 @@ class Judged : public Card {
     Judged(Profile profile, const PowerOn& options, Cpu cpu, const Judgement& judgement)
         : stage_{judgement.stage},
           profile_{profile},
-          suite_{profile, options, cpu, judgement.stage, judgement.part},
+          suite_{profile, options, cpu, judgement.stage, judgement.part, judgement.card_part},
           taps_{suite_, options},
           part_{judgement.part} {
         for (const CheckId check : judgement.left_out) {

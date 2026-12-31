@@ -1,6 +1,8 @@
 # The lowest part of stage 3 that the four libraries have (docs/plan.md, Parts of stage 3).
-# 0 if one of them has no NIC_PART or does not exist.
+# 0 if one of them has no NIC_PART or does not exist. `built_card_part` is the same for the
+# device model alone, which is merged before the firmware.
 set(built_part 3)
+set(built_card_part 3)
 foreach(library IN ITEMS firmware model machine adapter)
   set(part 0)
   if(TARGET ${library})
@@ -11,5 +13,8 @@ foreach(library IN ITEMS firmware model machine adapter)
   endif()
   if(part LESS built_part)
     set(built_part ${part})
+  endif()
+  if(library MATCHES "^(model|machine)$" AND part LESS built_card_part)
+    set(built_card_part ${part})
   endif()
 endforeach()

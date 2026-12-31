@@ -54,7 +54,7 @@ std::string record(const rv32::Recording& recording, const std::filesystem::path
 }
 
 int record_all(const std::filesystem::path& directory, const std::vector<std::string>& names) {
-    std::vector<rv32::Recording> chosen = rv32::recordings(BUILT_PART);
+    std::vector<rv32::Recording> chosen = rv32::recordings(BUILT_PART, BUILT_CARD_PART);
     for (const std::string& name : names) {
         if (!std::ranges::contains(chosen, name, &rv32::Recording::name)) {
             std::cerr << "there is no recording " << name << '\n';

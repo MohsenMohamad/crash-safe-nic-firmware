@@ -67,7 +67,10 @@ RingPlay::RingPlay(const Setup& setup)
     options.timing = &latency_;
     card_ = std::make_unique<nic::checks::JudgedMachine>(
         setup.profile, options,
-        nic::checks::Judgement{.stage = 2, .part = setup.habits.part, .left_out = {}},
+        nic::checks::Judgement{.stage = 2,
+                               .part = setup.habits.part,
+                               .card_part = setup.habits.card_part,
+                               .left_out = {}},
         [&](nic::Profile of, const nic::PowerOn& with, nic::Observer& observer,
             nic::Scheduler& scheduler) {
             nic::PowerOn connected = with;

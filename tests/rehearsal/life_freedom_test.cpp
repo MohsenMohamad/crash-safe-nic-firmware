@@ -5,6 +5,7 @@
 #include <random>
 #include <string>
 #include <tuple>
+#include <utility>
 
 #include "host/checks/check.hpp"
 #include "host/checks/invariants.hpp"
@@ -32,8 +33,8 @@ constexpr std::uint64_t kStuck = nic::DmaTiming::STUCK;
 /// Offers something new to do. Any of it may meet a queue in any state.
 class AnyHost {
   public:
-    AnyHost(RingPlay& play, std::uint64_t seed, std::uint32_t part)
-        : play_{&play}, random_{seed}, coalesces_{part >= 3} {}
+    AnyHost(RingPlay& play, const Habits& habits)
+        : play_{&play}, random_{habits.seed}, coalesces_{habits.card_coalesces()} {}
 
     void act() {
         nic::checks::JudgedMachine& card = play_->card();
@@ -217,22 +218,24 @@ class AnyHost {
     bool coalesces_;
 };
 
-/// A seed and a part of stage 3.
-class LifeFreedoms : public testing::TestWithParam<std::tuple<std::uint64_t, std::uint32_t>> {};
+/// A seed, and the parts of stage 3 that both and that the card alone have. In the middle one
+/// the firmware is behind.
+class LifeFreedoms : public testing::TestWithParam<
+                         std::tuple<std::uint64_t, std::pair<std::uint32_t, std::uint32_t>>> {};
 INSTANTIATE_TEST_SUITE_P(Seeds, LifeFreedoms,
                          testing::Combine(testing::Range(std::uint64_t{0}, std::uint64_t{16}),
-                                          testing::Values(2U, 3U)));
+                                          testing::Values(std::pair{2U, 2U}, std::pair{2U, 3U},
+                                                          std::pair{3U, 3U})));
 
 TEST_P(LifeFreedoms, PassEveryCheck) {
-    const auto [seed, part] = GetParam();
+    const auto& [seed, parts] = GetParam();
+    const Habits habits{.defect = {}, .seed = seed, .part = parts.first, .card_part = parts.second};
     for (const nic::Profile profile : {nic::Profile::primary, nic::Profile::small}) {
         nic::checks::Invariants invariants{profile};
-        RingPlay play{{.habits = {.defect = {}, .seed = seed, .part = part},
-                       .options = {},
-                       .profile = profile,
-                       .invariants = &invariants}};
+        RingPlay play{
+            {.habits = habits, .options = {}, .profile = profile, .invariants = &invariants}};
         play.card().allow_slow_dma();
-        AnyHost host{play, seed, part};
+        AnyHost host{play, habits};
         play.interrupt([&host](const nic::Access& access, nic::Stimulus& card) {
             host.interrupt(access, card);
         });
