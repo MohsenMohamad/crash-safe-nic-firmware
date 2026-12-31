@@ -13,6 +13,9 @@ from nict.jobs import ROOT
 PAGE = ROOT / "docs/debugging.md"
 COPY = ROOT / "build/example"
 BLOCK = re.compile(r"^```(sh|text)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+# The files of a run that failed. Which seeds fail changes with every new operation of the
+# random host, and the page says so.
+FILES = re.compile(r"build/random-host/primary-\d+\b")
 WILD = re.compile(r"\.\.\.|0x[0-9a-f]+|\d+(?:\.\d+)?")
 # These words stand for the option of the packet capture, which part 3 of stage 3 brings.
 CAPTURE = "--capture "
@@ -68,6 +71,28 @@ def run(commands, directory):
     )
 
 
+def with_files_of(commands, output):
+    """The commands with the files of a run that has failed: those of the page if it has."""
+    failed = re.findall(rf"^  files: ({FILES.pattern})$", output, re.MULTILINE)
+    named = set(FILES.findall(commands))
+    return commands if not named or named <= set(failed) else FILES.sub(failed[0], commands)
+
+
+REPORT = "  files: build/random-host/primary-17\n  files: build/random-host/primary-53\n"
+
+
+@pytest.mark.parametrize(
+    ("commands", "expected"),
+    [
+        ("replay build/random-host/primary-53/a", "replay build/random-host/primary-53/a"),
+        ("replay build/random-host/primary-31/a", "replay build/random-host/primary-17/a"),
+        ("replay build/run/a", "replay build/run/a"),
+    ],
+)
+def test_files_of_a_run_that_failed(commands, expected):
+    assert with_files_of(commands, REPORT) == expected
+
+
 @pytest.mark.timeout(600)
 def test_the_commands_of_the_page():
     blocks = BLOCK.findall(PAGE.read_text(encoding="utf-8"))
@@ -77,7 +102,7 @@ def test_the_commands_of_the_page():
     for index, (kind, text) in enumerate(blocks):
         if kind == "text" or (CAPTURE in text and not CAPTURE_EXISTS):
             continue
-        done = run(text, COPY if outputs else ROOT)
+        done = run(with_files_of(text, "".join(outputs)), COPY if outputs else ROOT)
         outputs.append(done.stdout)
         following, shown = blocks[index + 1]
         if following == "text":

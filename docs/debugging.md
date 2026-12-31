@@ -51,10 +51,10 @@ cmake --build --preset gcc --target random_host
 ## Repeat it
 
 A run depends on nothing but its seed. The same commit fails in the same way on every
-machine:
+machine, so the seed of the red job is enough. This page runs all eight seeds of the job:
 
 ```sh
-build/gcc/host/random/random_host run --profile primary --seeds 31 --steps 20000
+build/gcc/host/random/random_host run --profile primary --steps 20000 --seeds 17,31,53,71,97,131,193,257
 ```
 
 ```text
@@ -62,6 +62,10 @@ FAIL seed 31 primary: 1333 steps, ...
   CHECK CHK-ACK | CTL-15 | entry 10929 at 153785847 ns | CC_DONE for VLAN_DEL | expected 0x00000027 | actual 0x00010027 | shrunk from 1065 to 1 steps in 88 runs
   files: build/random-host/primary-31
 ```
+
+The last line is the directory with the files of this run. With a later firmware other seeds
+may find the mistake. Then take the directory that your report names in place of
+`primary-31`. The job `selftest` does the same.
 
 ## Shrink it
 
