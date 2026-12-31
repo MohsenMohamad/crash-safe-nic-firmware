@@ -871,6 +871,12 @@ void Hardware::close() {
     state_.closed = true;
 }
 
+void Hardware::restore(const State& state) {
+    const std::uint64_t entries = state_.entries;
+    state_ = state;
+    state_.entries = entries;
+}
+
 void Hardware::fault(std::uint32_t address) const { record(Observed::fault, address); }
 
 void Hardware::record_register(Observed kind, std::uint32_t offset, std::uint32_t value) const {

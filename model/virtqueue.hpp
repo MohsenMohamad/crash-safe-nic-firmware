@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cstdint>
-#include <deque>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -137,7 +136,8 @@ struct VirtQueue {
     Bucket bucket;
     bool throttled = false;
     std::optional<HeldChain> held;
-    std::deque<FetchedChain> chains;  ///< In the order of their fetch.
+    /// In the order of their fetch. An empty vector costs nothing to copy.
+    std::vector<FetchedChain> chains;
 
     // What the firmware has read last.
     std::optional<std::uint32_t> seen_state;

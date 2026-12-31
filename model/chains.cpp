@@ -401,7 +401,7 @@ void Hardware::finish_work(std::uint32_t queue, FetchedChain& chain) {
 void Hardware::end_first_chain(std::uint32_t queue) {
     VirtQueue& own = state_.queues.at(queue);
     const FetchedChain chain = std::move(own.chains.front());
-    own.chains.pop_front();
+    own.chains.erase(own.chains.begin());
     own.look_again = !is_receive(queue);
 
     count_used_chain(queue, chain.ring);

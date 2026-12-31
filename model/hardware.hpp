@@ -82,6 +82,13 @@ class Hardware {
     /// Illegal use of the device, or of the test interface if there is no address.
     void fault(std::uint32_t address = 0) const;
 
+    /// Everything that changes, for a copy that restore() takes back.
+    [[nodiscard]] const State& state() const { return state_; }
+    /// Goes on from `state`, which was a state of this device. Only the record does not go
+    /// back, so its numbers have no gap.
+    void restore(const State& state);
+    [[nodiscard]] bool closed() const { return state_.closed; }
+
   private:
     /// What power-on fixes.
     struct Fixed {
