@@ -26,10 +26,9 @@ enum : uint32_t {
 };
 
 enum : uint32_t {
-    HOST_ENABLED = 1U << 0U,  /* Q_HOST */
-    RATE_DIVISOR = 1024,      /* The floor f of docs/spec/qos.md is LINK_RATE / 1,024 */
-    START_BURST = 3036,       /* QRC-04: two frames of 1,518 bytes */
-    DMA_DEADLINE_US = 20'000, /* Of a visit, and the largest healthy Q_AGE_US */
+    HOST_ENABLED = 1U << 0U, /* Q_HOST */
+    RATE_DIVISOR = 1024,     /* The floor f of docs/spec/qos.md is LINK_RATE / 1,024 */
+    START_BURST = 3036,      /* QRC-04: two frames of 1,518 bytes */
 };
 
 static uint32_t base_of(uint32_t queue) { return REG_QUEUE_BASE + (queue * REG_QUEUE_STRIDE); }
@@ -99,7 +98,7 @@ static bool is_overdue(const struct queue_visit* visit, uint32_t now) {
     if (visit->state == STATE_DISABLED) {
         return false;
     }
-    return hal_time_reached(now, visit->since + DMA_DEADLINE_US);
+    return hal_time_reached(now, visit->since + QUEUE_DMA_DEADLINE_US);
 }
 
 /* One call of the reconciler, for the level that it has read. Returns the command.
@@ -191,7 +190,7 @@ uint32_t queue_earliest_due(const struct queue_state* queues, uint32_t due) {
     for (uint32_t queue = 0; queue < queues->count; queue++) {
         const struct queue_visit* visit = &queues->visits[queue];
         if (visit->state != STATE_DISABLED) {
-            const uint32_t deadline = visit->since + DMA_DEADLINE_US;
+            const uint32_t deadline = visit->since + QUEUE_DMA_DEADLINE_US;
             if (hal_time_reached(earliest, deadline)) {
                 earliest = deadline;
             }
@@ -213,7 +212,7 @@ static bool is_stuck(uint32_t queue, uint32_t state) {
     if ((state != STATE_RUN) && (state != STATE_ERROR)) {
         return false;
     }
-    return hal_read(base_of(queue) + REG_Q_AGE_US) > DMA_DEADLINE_US;
+    return hal_read(base_of(queue) + REG_Q_AGE_US) > QUEUE_DMA_DEADLINE_US;
 }
 
 struct queue_findings queue_sweep(struct queue_state* queues, bool is_reset) {

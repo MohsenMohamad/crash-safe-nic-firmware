@@ -10,6 +10,7 @@
 enum : uint32_t {
     QUEUE_MAX_PAIRS = 4,
     QUEUE_MAX = (2 * QUEUE_MAX_PAIRS) + 1, /* RX and TX of each pair, control queue */
+    QUEUE_DMA_DEADLINE_US = 20'000,        /* Of a visit, and the largest healthy Q_AGE_US */
 };
 
 struct queue_level {
@@ -17,7 +18,7 @@ struct queue_level {
     uint32_t host;  /* Q_HOST */
 };
 
-/* One visit of STOPPING or ABORTING. Its deadline is 20 ms after `since`. */
+/* One visit of STOPPING or ABORTING. Its deadline is QUEUE_DMA_DEADLINE_US after `since`. */
 struct queue_visit {
     uint32_t state; /* Its Q_STATE. 0 if the queue is on no such visit */
     uint32_t since; /* Pass time of the first call that read this state. 0 without a visit */

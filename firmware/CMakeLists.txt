@@ -8,4 +8,4 @@ target_compile_options(firmware PRIVATE
     -Wimplicit-fallthrough)
 target_link_libraries(firmware PRIVATE project_flags)
 # The stage of docs/plan.md that this firmware implements, and the part of the next one.
-set_target_properties(firmware PROPERTIES NIC_STAGE 2 NIC_PART 2)
+set_target_properties(firmware PROPERTIES NIC_STAGE 2 NIC_PART 3)

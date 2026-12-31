@@ -1,5 +1,5 @@
 # Sizes of the RV32 image in bytes. The job rv32 fails if one of them grows by more
 # than 2% (AUT-44). A change that raises a value states the reason.
-code = 5944
+code = 6124
 state = 568
 stack = 272

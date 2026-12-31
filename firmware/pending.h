@@ -7,6 +7,9 @@
 
 #include "interface/firmware_units.h"
 
+/* LOP-02: every pass whose number is a multiple of this rotates. */
+enum : uint32_t { PENDING_ROTATION = 4 };
+
 struct pending_state {
     uint32_t events;          /* Software-pending bits, numbered as in EV_PENDING */
     uint32_t sweep_requested; /* 0 or 1 */
