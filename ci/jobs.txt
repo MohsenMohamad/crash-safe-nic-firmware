@@ -19,6 +19,7 @@ cbmc-1 code
 cbmc-2 code
 sanitize-1 code
 sanitize-2 code
+sanitize-3 code
 static
 rv32 code
 trace

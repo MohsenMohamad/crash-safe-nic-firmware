@@ -181,7 +181,7 @@ def run_sanitize_part(name: str, selection: Sequence[str]) -> list[Result]:
         return results
     if name == sanitize.ROWS:
         return results + missing_rows(results)
-    return results + change_set(results)
+    return results + (change_set(results) if name == sanitize.OTHERS else [])
 
 
 def change_set(results: Sequence[Result]) -> list[Result]:
