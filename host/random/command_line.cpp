@@ -281,7 +281,8 @@ int run_one(const Options& options, const Program& program, std::ostream& out) {
         const Card card{.profile = options.profiles.front(),
                         .make = program.make,
                         .step_limit = scaled(kStepLimit),
-                        .queues = program.queues};
+                        .queues = program.queues,
+                        .card_part = program.card_part};
         run_seed(card,
                  {.seed = options.seeds.front(),
                   .steps = options.steps,
@@ -361,7 +362,8 @@ class Campaign {
         const Card card{.profile = profile,
                         .make = program_.make,
                         .step_limit = scaled(kStepLimit),
-                        .queues = program_.queues};
+                        .queues = program_.queues,
+                        .card_part = program_.card_part};
         works_.emplace_back([job, card](const auto& send) {
             run_seed(card, job.run, [&](const SeedReport& report) { send(to_text(report)); });
         });
@@ -465,7 +467,8 @@ State run_file(const Options& options, const Program& program, std::ostream& out
                     .make = program.make,
                     .step_limit = scaled(kStepLimit),
                     .save = options.save,
-                    .queues = program.queues};
+                    .queues = program.queues,
+                    .card_part = program.card_part};
     const std::array<Work, 1> work = {
         [&](const auto& send) { send(to_text(rerun(card, *replay, !other))); }};
     const std::vector<WorkResult> results = run_workers(work, 1, scaled(options.limit));
