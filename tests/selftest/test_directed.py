@@ -277,7 +277,7 @@ def test_the_sources_name_every_row():
         assert row.startswith("GATE") or re.search(rf"\({suite}, Neighbor", text), row
 
 
-@pytest.mark.parametrize("part", [1, 2])
+@pytest.mark.parametrize("part", [1, 2, 3])
 def test_the_rows_of_a_part_are_frozen(part):
     """Each of them has its expected results in the document of the stage."""
     text = (jobs.ROOT / "docs/verification/stage-3.md").read_text()

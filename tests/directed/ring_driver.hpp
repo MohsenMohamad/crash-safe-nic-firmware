@@ -214,7 +214,8 @@ class RingDriver {
 /// The rows of level L2: the same rings, and the test plays the CPU.
 class RingDevice {
   public:
-    explicit RingDevice(nic::Profile profile = nic::Profile::primary);
+    explicit RingDevice(nic::Profile profile = nic::Profile::primary,
+                        const nic::PowerOn& options = {});
     RingDevice(const RingDevice&) = delete;
     RingDevice& operator=(const RingDevice&) = delete;
     RingDevice(RingDevice&&) = delete;
@@ -222,7 +223,9 @@ class RingDevice {
     ~RingDevice() = default;
 
     [[nodiscard]] DeviceBench& bench() { return bench_; }
+    [[nodiscard]] const DeviceBench& bench() const { return bench_; }
     [[nodiscard]] nic::checks::JudgedDevice& card() { return bench_.device(); }
+    [[nodiscard]] const nic::checks::JudgedDevice& card() const { return bench_.device(); }
     [[nodiscard]] GuestMemory& memory() { return memory_; }
     [[nodiscard]] Latencies& latencies() { return latencies_; }
     [[nodiscard]] const std::vector<Cable::Frame>& cable() const { return cable_.frames(); }

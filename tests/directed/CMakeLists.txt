@@ -33,6 +33,10 @@ add_library(directed_objects_3b OBJECT queue_command_test.cpp queue_life_test.cp
     queue_reset_test.cpp recovery_test.cpp)
 target_link_libraries(directed_objects_3b PUBLIC checks GTest::gtest)
 
+# The rows of part 3: one notification for several chains.
+add_library(directed_objects_3c OBJECT coalescing_settings_test.cpp coalescing_test.cpp)
+target_link_libraries(directed_objects_3c PUBLIC checks GTest::gtest)
+
 option(DIRECTED_TESTS "Links the witnesses and lists them as tests" OFF)
 set(DIRECTED_STAGE 1 CACHE STRING "The last stage whose witnesses are linked")
 if(NOT DIRECTED_TESTS)
@@ -76,6 +80,9 @@ if(built_part GREATER_EQUAL 1 AND DIRECTED_STAGE GREATER_EQUAL 3)
 endif()
 if(built_part GREATER_EQUAL 2 AND DIRECTED_STAGE GREATER_EQUAL 3)
   target_link_libraries(directed_tests PRIVATE directed_objects_3b)
+endif()
+if(built_part GREATER_EQUAL 3 AND DIRECTED_STAGE GREATER_EQUAL 3)
+  target_link_libraries(directed_tests PRIVATE directed_objects_3c)
 endif()
 # The machine calls the firmware, and the firmware calls the machine.
 target_link_libraries(directed_tests PRIVATE

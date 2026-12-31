@@ -44,6 +44,16 @@ set(without_rings W_CTL_* Header/* Event/* Input/* Sizes/* Profile/* W_LOP_0* GA
 string(JOIN ":" without_rings ${without_rings})
 gtest_discover_tests(rehearse_life TEST_PREFIX rehearsal.life. TEST_FILTER "-${without_rings}")
 
+# The rows of part 3, and those above again on the card that collects notifications. The
+# three that take longest leave coalescing off, so they run above only.
+add_executable(rehearse_coalescing ../directed/stage.cpp $<TARGET_OBJECTS:rehearse_objects>)
+target_compile_definitions(rehearse_coalescing PRIVATE BUILT_STAGE=2 BUILT_PART=3)
+target_link_libraries(rehearse_coalescing PRIVATE
+    directed_objects directed_objects_2 directed_objects_3a directed_objects_3b
+    directed_objects_3c rehearsal)
+gtest_discover_tests(rehearse_coalescing TEST_PREFIX rehearsal.coalescing.
+    TEST_FILTER "-${without_rings}:W_CPU_12.NoRequest*:W_RST_11.Everything*:W_LOP_12.Hundred*")
+
 # The defects of docs/verification/stage-2.md: the row that must find each one, and the
 # check and the rule of the first violation. The trigger must be there with the defect
 # too. F-112 needs a build with sanitizers and
@@ -187,3 +197,21 @@ finds_life(F-13 W_QUE_07.Enabled "CHK-TIME . QRC-03" W_QUE_06.Neighbor)
 # CHK-QUEUE misses the command at once. The row shows that the time is seen as well.
 set_tests_properties(defect.life.F-13 defect.life.F-13.neighbor PROPERTIES
     ENVIRONMENT "NICT_CHECK_OFF=CHK-QUEUE")
+
+# The defects of docs/verification/stage-3.md, part 3.
+function(finds_coalescing defect row violation)
+  string(REPLACE " " "_" name ${defect})
+  finds_on(rehearse_coalescing defect.coalescing.${name} ${defect} ${row} ${violation} ${ARGN})
+endfunction()
+finds_coalescing(M-49 W_RAC_16.Recovery "CHK-NOTIFY . COA-05" W_RAC_16.NeighborReset)
+finds_coalescing(M-53 */W_RAC_05.StopBeforeTheTime "CHK-NOTIFY . COA-05" */W_COA_08.Stop)
+finds_coalescing(M-54 */W_COA_10.CountWithout "CHK-NOTIFY . RNG-03" */W_COA_10.Neighbor)
+# The other mistakes that the page names, each with the row that is made for it.
+finds_coalescing(M-01 */W_COA_01.NeighborFourthChain "CHK-NOTIFY . RNG-03" */W_COA_01.Three)
+finds_coalescing(M-02 */W_COA_08.Stop "CHK-NOTIFY . COA-05" */W_COA_08.NeighborReset)
+finds_coalescing(M-13 */W_COA_04.SmallerNumber "CHK-NOTIFY . COA-03" */W_COA_01.Three)
+finds_coalescing(M-29 */W_COA_03.EitherValueIsZero "CHK-NOTIFY . COA-01" */W_COA_03.Neighbor)
+finds_coalescing("a time of 32 bits" */W_COA_06.LongestTime "CHK-NOTIFY . COA-02" */W_COA_02.)
+finds_coalescing("timer before the used index" */W_COA_02.ChainAtTheEnd "CHK-NOTIFY . BEH-01"
+    */W_COA_02.Neighbor)
+finds_coalescing("coalescing of the control queue" W_COA_09. "CHK-NOTIFY . COA-01" W_SET_08.)
