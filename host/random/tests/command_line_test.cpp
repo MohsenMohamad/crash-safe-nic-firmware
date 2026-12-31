@@ -52,6 +52,11 @@ std::string name_of(Flaw flaw) {
     return std::string{found->first};
 }
 
+/// What random_rehearsal wants in front of a flaw.
+std::string prefix_of(Scope scope) {
+    return scope == Scope::settings ? "" : std::string{name(scope)} + "/";
+}
+
 /// Runs the command with a directory of its own, because tests run side by side.
 class CommandLine : public testing::Test {
   protected:
@@ -71,16 +76,17 @@ class CommandLine : public testing::Test {
     }
     void TearDown() override { std::filesystem::remove_all(directory_); }
 
-    static Result command(Flaw flaw, std::vector<std::string> words, bool queues = false) {
+    static Result command(Flaw flaw, std::vector<std::string> words,
+                          Scope scope = Scope::settings) {
         const std::vector<std::string_view> arguments{words.begin(), words.end()};
         std::ostringstream out;
         Result result;
-        result.code = run_command_line(
-            arguments,
-            {.make = with(flaw, queues),
-             .start = {RANDOM_REHEARSAL, (queues ? "queues/" : "") + name_of(flaw)},
-             .queues = queues},
-            out);
+        result.code =
+            run_command_line(arguments,
+                             {.make = with(flaw, scope),
+                              .start = {RANDOM_REHEARSAL, prefix_of(scope) + name_of(flaw)},
+                              .scope = scope},
+                             out);
         result.output = out.str();
         return result;
     }
@@ -258,27 +264,31 @@ TEST_F(CommandLine, ComparesNothingWithAnotherProgram) {
     EXPECT_EQ(command(Flaw::sticky_overflow, {"replay", path, "--other-program"}).code, 1);
 }
 
-/// Only a card with queues has the operations of version 2, and it still reads version 1.
-TEST_F(CommandLine, AsksForACardWithQueues) {
-    const std::vector<std::string> words = {
-        "run",     "--profile", "small",   "--output", file("queues", ""),
-        "--seeds", "17",        "--steps", "300",      "--record"};
-    const Result result = command(Flaw::none, words, true);
-    EXPECT_TRUE(result.says("PASS seed 17 small")) << result.output;
-    const std::filesystem::path path = file("queues", "small-17") / kRecordFile;
-    EXPECT_EQ(command(Flaw::none, {"replay", path}, true).code, 0);
-    const Result refused = command(Flaw::none, {"replay", path});
-    EXPECT_EQ(refused.code, 2);
-    EXPECT_TRUE(refused.says("the file needs a card with part 2")) << refused.output;
+/// The version of a file says what its card has. A card that has more reads it too.
+TEST_F(CommandLine, AsksForACardWithTheScopeOfTheFile) {
+    constexpr std::array kScopes = {Scope::settings, Scope::queues, Scope::coalescing};
+    for (const Scope scope : kScopes) {
+        const std::filesystem::path directory = file(name(scope), "");
+        const Result result = command(Flaw::none,
+                                      {"run", "--profile", "small", "--output", directory,
+                                       "--seeds", "17", "--steps", "300", "--record"},
+                                      scope);
+        EXPECT_TRUE(result.says("PASS seed 17 small")) << result.output;
+        const std::filesystem::path path = directory / "small-17" / kRecordFile;
+        EXPECT_EQ(command(Flaw::none, {"replay", path}, scope).code, 0) << name(scope);
 
-    (void)run(Flaw::none, {"--seeds", "17", "--steps", "300", "--record"});
-    const std::filesystem::path old = file("small-17", kRecordFile);
-    EXPECT_TRUE(read(old).starts_with(R"({"replay":1,)"));
-    auto replay = parse_replay(read(old));
-    ASSERT_TRUE(replay) << replay.error();
-    replay->identity = {.commit = "0123", .build = "4567"};
-    write(old, to_text(*replay));
-    EXPECT_EQ(command(Flaw::none, {"replay", old, "--other-program"}, true).code, 0);
+        auto replay = parse_replay(read(path));
+        ASSERT_TRUE(replay) << replay.error();
+        EXPECT_EQ(replay->scope, scope);
+        replay->identity = {.commit = "0123", .build = "4567"};
+        write(path, to_text(*replay));
+        for (const Scope other : kScopes) {
+            const Result again = command(Flaw::none, {"replay", path, "--other-program"}, other);
+            EXPECT_EQ(again.code, other >= scope ? 0 : 2) << name(other) << ": " << again.output;
+            EXPECT_EQ(again.says(std::format("the file needs a card with part {}", part_of(scope))),
+                      other < scope);
+        }
+    }
 }
 
 TEST_F(CommandLine, RefusesAFileForAnotherProfileAndNoFile) {

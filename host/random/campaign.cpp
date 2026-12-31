@@ -61,7 +61,7 @@ class Files {
   public:
     Files(const SeedRun& run, const Card& card)
         : directory_{run.directory},
-          header_{header_line(run.identity, card.profile, run.seed, card.queues)},
+          header_{header_line(run.identity, card.profile, run.seed, card.scope)},
           recorded_{header_} {
         if (!directory_) {
             return;
@@ -143,6 +143,14 @@ void add_episode(SeedReport& report, const Played& played) {
     }
 }
 
+/// Of a minimum for the whole qualification set, and never nothing.
+std::uint64_t share_of(std::uint64_t least, std::uint64_t steps) {
+    if (least == 0 || steps >= kQualificationSteps) {
+        return least;
+    }
+    return std::max<std::uint64_t>(least * steps / kQualificationSteps, 1);
+}
+
 }  // namespace
 
 std::string to_text(const SeedReport& report) {
@@ -202,7 +210,7 @@ std::optional<SeedReport> parse_report(std::string_view text) {
 
 void run_seed(const Card& card, const SeedRun& run,
               const std::function<void(const SeedReport&)>& send) {
-    Generator generator{run.seed, card.profile, card.queues};
+    Generator generator{run.seed, card.profile, card.scope};
     Files files{run, card};
     SeedReport report;
     report.reason = "no step was executed";
@@ -249,7 +257,7 @@ void run_seed(const Card& card, const SeedRun& run,
         Replay replay{.identity = run.identity,
                       .profile = card.profile,
                       .seed = run.seed,
-                      .queues = card.queues,
+                      .scope = card.scope,
                       .episodes = {last},
                       .ending = ending_of(played.state),
                       .failure = played.failure};
@@ -312,11 +320,15 @@ std::uint64_t minimum_of(std::string_view activity) {
     constexpr std::uint64_t kCommands = 1'000;
     constexpr std::uint64_t kDropsOfEachReason = 10'000;
     constexpr std::uint64_t kResetsAndForcedStops = 200;
+    constexpr std::uint64_t kAtHalted = 100;
     if (activity.starts_with("drops")) {
         return kDropsOfEachReason;
     }
     if (activity == kResets || activity == kForcedStops) {
         return kResetsAndForcedStops;
+    }
+    if (activity == kHaltedNotifications) {
+        return kAtHalted;
     }
     return activity.ends_with("commands") ? kCommands : 0;
 }
@@ -347,30 +359,32 @@ std::vector<std::string> Total::missing() const {
         }
     };
     const bool whole = steps_ >= kQualificationSteps;
-    const auto share = [&](std::uint64_t least) {
-        return queues_ && !whole && least != 0
-                   ? std::max<std::uint64_t>(least * steps_ / kQualificationSteps, 1)
-                   : least;
-    };
+    // A smaller set with queues needs its share.
+    const std::uint64_t steps = scope_ >= Scope::queues ? steps_ : kQualificationSteps;
+    const auto share = [&](std::uint64_t least) { return share_of(least, steps); };
     for (const auto& [name, count] : names.bins()) {
         require(bins_, name, kHitsOfEachBin);
     }
     for (const auto& [name, count] : names.activity()) {
         require(activity_, name, share(minimum_of(name)));
     }
-    if (queues_) {
-        const checks::QueueCoverage more{checks::spec::numbers(profile_).pairs};
+    if (scope_ >= Scope::queues) {
+        const checks::QueueCoverage more{checks::spec::numbers(profile_).pairs, part_of(scope_)};
         for (const auto& [name, count] : more.bins()) {
             require(bins_, name, whole && is_reachable(name) ? kHitsOfEachBin : 0);
         }
-        for (const std::string_view name : {kResets, kForcedStops}) {
+        std::vector<std::string_view> activities = {kResets, kForcedStops};
+        if (scope_ >= Scope::coalescing) {
+            activities.push_back(kHaltedNotifications);
+        }
+        for (const std::string_view name : activities) {
             require(activity_, std::string{name}, share(minimum_of(name)));
         }
         for (const auto& [name, counter] : kQueueDrops) {
             require(activity_, std::string{name}, share(minimum_of(name)));
         }
     }
-    for (const checks::CheckId check : checks_of(queues_)) {
+    for (const checks::CheckId check : checks_of(scope_)) {
         if (!judged_.contains(std::string{name(check)})) {
             lines.push_back(std::format("{} never had anything to judge", name(check)));
         }

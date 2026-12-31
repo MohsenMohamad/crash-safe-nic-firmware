@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "host/checks/coverage.hpp"
@@ -16,6 +17,7 @@
 #include "host/random/operation.hpp"
 #include "host/random/player.hpp"
 #include "host/random/tests/flaws.hpp"
+#include "host/random/tests/printing.hpp"
 #include "interface/testbench.hpp"
 
 namespace nic::random {
@@ -23,14 +25,16 @@ namespace {
 
 constexpr std::array<std::uint64_t, 8> kChangeSet = {17, 31, 53, 71, 97, 131, 193, 257};
 
-/// Without and with queues.
-class Seeds : public testing::TestWithParam<bool> {
+class Seeds : public testing::TestWithParam<Scope> {
   protected:
     [[nodiscard]] static std::uint32_t families() {
-        return GetParam() ? kFamilies : kFamiliesWithoutQueues;
+        constexpr std::array kCounts = {kFamiliesWithoutQueues, kFamiliesOfQueues, kFamilies};
+        return kCounts.at(std::to_underlying(GetParam()));
     }
 };
-INSTANTIATE_TEST_SUITE_P(Queues, Seeds, testing::Bool(), testing::PrintToStringParamName());
+INSTANTIATE_TEST_SUITE_P(Each, Seeds,
+                         testing::Values(Scope::settings, Scope::queues, Scope::coalescing),
+                         testing::PrintToStringParamName());
 
 // docs/verification/plan.md gives shares for many seeds. Pull requests see eight.
 TEST_P(Seeds, OfTheChangeSetHaveEachTrait) {
@@ -77,7 +81,7 @@ TEST(Generator, BeginsWithRingsThatADriverCanHave) {
         std::set<std::uint32_t> lengths;
         std::uint32_t near_wrap = 0;
         for (std::uint64_t seed = 0; seed < 100; ++seed) {
-            Generator generator{seed, profile, true};
+            Generator generator{seed, profile, Scope::queues};
             const auto rings = generator.begin().rings;
             ASSERT_TRUE(rings.has_value());
             const RingPlan plan = rings.value_or(RingPlan{});

@@ -27,9 +27,9 @@ namespace {
 /// The same numbers with every compiler, and with and without the sanitizers. A change of
 /// the generator, the stand-in or the record changes them.
 TEST(Seed17, HasTheSameRecordInEveryBuild) {
-    const auto hash = [](Profile profile, bool queues = false) {
+    const auto hash = [](Profile profile, Scope scope = Scope::settings) {
         std::uint64_t result = 0;
-        run_seed({.profile = profile, .make = with(Flaw::none, queues), .queues = queues},
+        run_seed({.profile = profile, .make = with(Flaw::none, scope), .scope = scope},
                  {.seed = 17, .steps = 1'000, .identity = {}, .directory = {}},
                  [&](const SeedReport& report) {
                      EXPECT_EQ(report.state, State::pass) << report.reason;
@@ -39,8 +39,10 @@ TEST(Seed17, HasTheSameRecordInEveryBuild) {
     };
     EXPECT_EQ(hash(Profile::primary), 0xE4A1B37487512F48U);
     EXPECT_EQ(hash(Profile::small), 0xA28D8572B009D03AU);
-    EXPECT_EQ(hash(Profile::primary, true), 0x19E871147B5998BFU);
-    EXPECT_EQ(hash(Profile::small, true), 0x6FD6DBA97BF03AE4U);
+    EXPECT_EQ(hash(Profile::primary, Scope::queues), 0x19E871147B5998BFU);
+    EXPECT_EQ(hash(Profile::small, Scope::queues), 0x6FD6DBA97BF03AE4U);
+    EXPECT_EQ(hash(Profile::primary, Scope::coalescing), 0x63F064F246658ABU);
+    EXPECT_EQ(hash(Profile::small, Scope::coalescing), 0x4E8249F9130CB28AU);
 }
 
 TEST(SeedReport, ComesBackFromItsTextAndTheLastCompleteOneCounts) {
@@ -101,7 +103,7 @@ TEST(Total, AsksForEachBinAndEachCheck) {
     for (const auto& [name, count] : names.activity()) {
         report.activity[name] = minimum_of(name);
     }
-    for (const checks::CheckId check : checks_of(false)) {
+    for (const checks::CheckId check : checks_of(Scope::settings)) {
         report.judged.emplace(checks::name(check));
     }
     const auto missing = [](const SeedReport& one) {
@@ -123,7 +125,7 @@ TEST(Total, AsksForEachBinAndEachCheck) {
 }
 
 /// Everything that a set of this size needs on a card with queues, and nothing more.
-SeedReport just_enough(Profile profile, std::uint64_t steps) {
+SeedReport just_enough(Profile profile, Scope scope, std::uint64_t steps) {
     SeedReport report;
     report.steps = steps;
     const auto share = [&](std::uint64_t least) {
@@ -133,7 +135,7 @@ SeedReport just_enough(Profile profile, std::uint64_t steps) {
     for (const auto& [name, count] : names.bins()) {
         report.bins[name] = 10;
     }
-    const checks::QueueCoverage of_queues{checks::spec::numbers(profile).pairs};
+    const checks::QueueCoverage of_queues{checks::spec::numbers(profile).pairs, part_of(scope)};
     for (const auto& [name, count] : of_queues.bins()) {
         report.bins[name] = steps == kQualificationSteps && is_reachable(name) ? 10 : 0;
     }
@@ -142,25 +144,32 @@ SeedReport just_enough(Profile profile, std::uint64_t steps) {
     }
     report.activity["resets"] = share(200);
     report.activity["forced stops"] = share(200);
+    if (scope == Scope::coalescing) {
+        report.activity["notifications at HALTED"] = share(100);
+    }
     for (const std::string_view reason :
          {"QUEUE", "NO_BUFFER", "BUFFER_SIZE", "DISCARD", "RING_ERROR"}) {
         report.activity[std::format("drops with {}", reason)] = share(10'000);
     }
-    for (const checks::CheckId check : checks_of(true)) {
+    for (const checks::CheckId check : checks_of(scope)) {
         report.judged.emplace(checks::name(check));
     }
     return report;
 }
 
-TEST(Total, AsksForTheQueuesOfTheQualificationSet) {
+class QueueTotal : public testing::TestWithParam<Scope> {};
+INSTANTIATE_TEST_SUITE_P(Each, QueueTotal, testing::Values(Scope::queues, Scope::coalescing),
+                         testing::PrintToStringParamName());
+
+TEST_P(QueueTotal, AsksForTheQualificationSet) {
     for (const Profile profile : {Profile::primary, Profile::small}) {
         const auto missing = [&](const SeedReport& one) {
-            Total total{profile, true};
+            Total total{profile, GetParam()};
             total.add(one);
             return total.missing();
         };
         for (const std::uint64_t steps : {kQualificationSteps, std::uint64_t{160'000}}) {
-            const SeedReport report = just_enough(profile, steps);
+            const SeedReport report = just_enough(profile, GetParam(), steps);
             ASSERT_EQ(missing(report), std::vector<std::string>{}) << steps;
             for (const auto& [name, count] : report.activity) {
                 SeedReport less = report;
@@ -179,7 +188,7 @@ TEST(Total, AsksForTheQueuesOfTheQualificationSet) {
 /// By docs/spec/firmware.md the reconciler writes 9 of the 36 pairs. Two more come from a
 /// queue that reaches HALTED in between.
 TEST(Total, KnowsTheBinsThatNeedAWrongFirmware) {
-    const checks::QueueCoverage names{4};
+    const checks::QueueCoverage names{4, 3};
     std::uint64_t unreachable = 0;
     for (const auto& [name, count] : names.bins()) {
         unreachable += is_reachable(name) ? 0 : 1;

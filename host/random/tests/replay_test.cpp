@@ -68,7 +68,7 @@ Replay example() {
 /// The same with the operations of a card with queues.
 Replay example_with_queues() {
     Replay replay = example();
-    replay.queues = true;
+    replay.scope = Scope::queues;
     const std::uint32_t control = 4;
     const std::vector<Action> actions = {
         OfferChains{.queue = control,
@@ -107,6 +107,17 @@ Replay example_with_queues() {
     return replay;
 }
 
+/// And the one that only a card with coalescing has.
+Replay example_with_coalescing() {
+    Replay replay = example_with_queues();
+    replay.scope = Scope::coalescing;
+    auto& operations = replay.episodes.front().episode.operations;
+    operations.push_back(
+        {.id = 1, .action = ExpireCoalescing{.queue = 3}, .place = {}, .run_ns = 0});
+    replay.episodes.front().steps = operations.size();
+    return replay;
+}
+
 /// The last line of a file for these lines, with the right checksum. So the reader has to
 /// find what is wrong with the lines themselves.
 std::string closed(const std::string& lines) {
@@ -131,7 +142,7 @@ std::string problem(const std::string& text) {
 }
 
 TEST(Replay, ComesBackAsItWasWritten) {
-    for (const Replay& replay : {example(), example_with_queues()}) {
+    for (const Replay& replay : {example(), example_with_queues(), example_with_coalescing()}) {
         const std::string text = to_text(replay);
         const auto read = parse_replay(text);
         ASSERT_TRUE(read) << read.error();
@@ -144,6 +155,7 @@ TEST(Replay, ComesBackAsItWasWritten) {
 TEST(Replay, HasAVersionForEachKindOfCard) {
     EXPECT_TRUE(to_text(example()).starts_with(R"({"replay":1,)"));
     EXPECT_TRUE(to_text(example_with_queues()).starts_with(R"({"replay":2,)"));
+    EXPECT_TRUE(to_text(example_with_coalescing()).starts_with(R"({"replay":3,)"));
     const std::string old =
         R"({"replay":1,"commit":"a","build":"b","profile":"small","seed":1}
 {"features":"0000000100420000","time_us":0,"tbl_gen":0,"cc_seq":0}
@@ -152,7 +164,7 @@ TEST(Replay, HasAVersionForEachKindOfCard) {
 )";
     const auto read = parse_replay(closed(old));
     ASSERT_TRUE(read) << read.error();
-    EXPECT_FALSE(read->queues);
+    EXPECT_EQ(read->scope, Scope::settings);
     EXPECT_FALSE(read->episodes.front().episode.beginning.rings);
 }
 
@@ -205,7 +217,7 @@ std::vector<Damage> damages() {
         return small_file(R"({"id":0,"run_ns":0,)" + std::string{fields} + "}\n");
     };
     const auto with_queues = [&](std::string_view fields, const RingPlan& rings = {.entries = 8}) {
-        return closed(header_line({.commit = "a", .build = "b"}, Profile::small, 1, true) +
+        return closed(header_line({.commit = "a", .build = "b"}, Profile::small, 1, Scope::queues) +
                       episode_line({.features = kFeatures, .rings = rings}) +
                       R"({"id":0,"run_ns":0,)" + std::string{fields} + "}\n" +
                       episode_end_line(1, 2));
@@ -219,7 +231,7 @@ std::vector<Damage> damages() {
     return {
         {"no_replay_file", "some text\n", "line 1: no JSON object"},
         {"other_json", "{\"seed\":1}\n", "line 1: no replay file"},
-        {"next_version", replaced(good, "\"replay\":1", "\"replay\":3"), "version 3 is unknown"},
+        {"next_version", replaced(good, "\"replay\":1", "\"replay\":4"), "version 4 is unknown"},
         {"unknown_profile", replaced(good, "small", "large"), "profile: large is unknown"},
         // Queue 5 and 200 us exist in the primary profile only.
         {"queue_of_the_other_profile", operation(R"("op":"raise_queue","queue":5)"),
@@ -243,6 +255,8 @@ std::vector<Damage> damages() {
         {"unknown_operation", operation(R"("op":"restart")"), "op: restart is unknown"},
         {"reset_without_queues", operation(R"("op":"reset")"), "version 1 has no such operation"},
         {"command_without_a_chain", with_queues(R"("op":"command","size":2,"bytes":"0101")"),
+         "version 2 has no such operation"},
+        {"timer_without_coalescing", with_queues(R"("op":"expire","queue":1)"),
          "version 2 has no such operation"},
         {"lost_queue_event_without_queues", operation(R"("op":"lose","event":2)"),
          "event: 2 is not possible here"},

@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "host/random/operation.hpp"
@@ -19,6 +20,11 @@ namespace nic::random {
 inline constexpr std::uint32_t kReplayVersion = 1;
 /// Of a card with queues. It has rings and their operations, and no slot for commands.
 inline constexpr std::uint32_t kQueueVersion = 2;
+/// Of a card with coalescing. It has one operation more.
+inline constexpr std::uint32_t kCoalescingVersion = 3;
+[[nodiscard]] constexpr std::uint32_t version_of(Scope scope) {
+    return kReplayVersion + std::to_underlying(scope);
+}
 
 /// The program that wrote a file.
 struct Identity {
@@ -42,7 +48,7 @@ struct Replay {
     Identity identity;
     Profile profile = Profile::primary;
     std::uint64_t seed = 0;
-    bool queues = false;  ///< Version 2.
+    Scope scope = Scope::settings;  ///< The version of the file says it.
     std::vector<RecordedEpisode> episodes;
     Ending ending = Ending::pass;
     Failure failure;  ///< With Ending::fail.
@@ -52,7 +58,7 @@ struct Replay {
 // The lines of a file, each with its end. A run writes them one by one, so that a crash
 // leaves everything up to the operation that caused it.
 [[nodiscard]] std::string header_line(const Identity& identity, Profile profile, std::uint64_t seed,
-                                      bool queues = false);
+                                      Scope scope = Scope::settings);
 [[nodiscard]] std::string episode_line(const Beginning& beginning);
 [[nodiscard]] std::string operation_line(const Operation& operation);
 [[nodiscard]] std::string episode_end_line(std::uint64_t steps, std::uint64_t hash);

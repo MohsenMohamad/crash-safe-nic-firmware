@@ -43,8 +43,12 @@ enum class Family : std::uint8_t {
     stuck_dma,
     early_dma,
     quiet_rings,
+    // Only for a card with coalescing.
+    expired_timers,
 };
-inline constexpr std::uint32_t kFamilies = 23;
+inline constexpr std::uint32_t kFamilies = 24;
+/// How many of them a card without coalescing has.
+inline constexpr std::uint32_t kFamiliesOfQueues = 23;
 /// How many of them a card without queues has.
 inline constexpr std::uint32_t kFamiliesWithoutQueues = 15;
 
@@ -66,8 +70,7 @@ struct Traits {
 /// weight depends on the state of the card.
 class Generator {
   public:
-    /// With `queues` for a card with part 2 of stage 3.
-    Generator(std::uint64_t seed, Profile profile, bool queues = false);
+    Generator(std::uint64_t seed, Profile profile, Scope scope = Scope::settings);
 
     [[nodiscard]] const Traits& traits() const { return traits_; }
 
@@ -99,8 +102,9 @@ class Generator {
         start,
         stick,
         finish,
+        expire,
     };
-    static constexpr std::size_t kKinds = 18;
+    static constexpr std::size_t kKinds = 19;
     using Weights = std::array<Random::Weighted<Kind>, kKinds>;
     [[nodiscard]] std::uint64_t draw_features();
     std::uint32_t feature_to_leave_out();
@@ -132,12 +136,21 @@ class Generator {
     [[nodiscard]] Action finish(const checks::Suite& state);
     [[nodiscard]] std::optional<Operation> to_deadline(const checks::Suite& state);
     [[nodiscard]] std::optional<Operation> race(const checks::Suite& state);
+    /// With coalescing.
+    [[nodiscard]] ExpireCoalescing expire(const checks::Suite& state);
+    [[nodiscard]] std::optional<Operation> meet_timer(const checks::Suite& state);
+    [[nodiscard]] std::optional<Operation> bring_chain(const checks::RingView::Chain& chain,
+                                                       std::optional<std::uint64_t> used_ns,
+                                                       std::uint64_t due_ns) const;
+    [[nodiscard]] std::optional<Operation> bring_timer(std::uint32_t queue,
+                                                       std::optional<std::uint64_t> used_ns);
+    [[nodiscard]] std::optional<Operation> wait_until(std::uint64_t time_ns) const;
     [[nodiscard]] DmaStep step();
     [[nodiscard]] std::uint32_t any_queue();
 
     Random random_;
     Profile profile_;
-    bool queues_;
+    Scope scope_;
     std::uint32_t ring_entries_ = 0;
     /// TIME_US at the power-on, and the time at the end of the last operation. The record
     /// may end before it.

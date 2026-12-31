@@ -1,6 +1,10 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <ostream>
+#include <string_view>
+#include <utility>
 
 #include "host/random/campaign.hpp"
 #include "host/random/operation.hpp"
@@ -16,6 +20,11 @@ inline void PrintTo(Profile profile, std::ostream* out) { *out << random::name(p
 }  // namespace nic
 
 namespace nic::random {
+[[nodiscard]] constexpr std::string_view name(Scope scope) {
+    constexpr std::array<std::string_view, 3> kNames = {"settings", "queues", "coalescing"};
+    return kNames.at(static_cast<std::size_t>(std::to_underlying(scope)));
+}
+inline void PrintTo(Scope scope, std::ostream* out) { *out << name(scope); }
 inline void PrintTo(const Failure& failure, std::ostream* out) {
     *out << failure.check << " | " << failure.rule << " | " << failure.field;
 }

@@ -18,7 +18,8 @@ target_include_directories(random_host_parts PRIVATE ${CMAKE_BINARY_DIR}/generat
 target_link_libraries(random_host_parts PUBLIC checks project_flags)
 
 # The real card. It is complete for the lowest stage of its parts, and the programs answer
-# NOT_RUN before stage 2. The queues come with part 2 of stage 3, in all three as well.
+# NOT_RUN before stage 2. The queues come with part 2 of stage 3 and coalescing with part 3,
+# in all three as well.
 add_library(random_host_card INTERFACE)
 target_link_libraries(random_host_card INTERFACE random_host_parts machine firmware)
 foreach(part IN ITEMS firmware model machine)

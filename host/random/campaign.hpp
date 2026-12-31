@@ -61,8 +61,8 @@ void run_seed(const Card& card, const SeedRun& run,
 /// What several seeds of one profile have reached together.
 class Total {
   public:
-    explicit Total(Profile profile = Profile::primary, bool queues = false)
-        : profile_{profile}, queues_{queues} {}
+    explicit Total(Profile profile = Profile::primary, Scope scope = Scope::settings)
+        : profile_{profile}, scope_{scope} {}
 
     void add(const SeedReport& report);
     [[nodiscard]] std::uint64_t steps() const { return steps_; }
@@ -76,7 +76,7 @@ class Total {
 
   private:
     Profile profile_;
-    bool queues_;
+    Scope scope_;
     std::uint64_t steps_ = 0;
     Counts bins_;
     Counts activity_;

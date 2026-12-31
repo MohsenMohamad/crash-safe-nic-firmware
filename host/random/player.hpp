@@ -33,8 +33,8 @@ struct Card {
     std::chrono::milliseconds step_limit{0};
     /// Where each episode leaves its record, in the place of the one before.
     std::optional<std::filesystem::path> save = std::nullopt;
-    /// Whether firmware and device model both have part 2 of stage 3: queues that stop.
-    bool queues = false;
+    /// What firmware and device model both have.
+    Scope scope = Scope::settings;
     /// The part of stage 3 that the device model alone has, 0 for the same as the card.
     std::uint32_t card_part = 0;
 };
@@ -48,8 +48,8 @@ inline constexpr std::array<checks::CheckId, 19> kChecks = {
     checks::CheckId::chain,   checks::CheckId::dma,         checks::CheckId::count,
     checks::CheckId::notify,  checks::CheckId::queue,       checks::CheckId::rate,
     checks::CheckId::drain};
-[[nodiscard]] constexpr std::span<const checks::CheckId> checks_of(bool queues) {
-    return std::span{kChecks}.first(queues ? kChecks.size() : checks::kCheckCount);
+[[nodiscard]] constexpr std::span<const checks::CheckId> checks_of(Scope scope) {
+    return std::span{kChecks}.first(scope >= Scope::queues ? kChecks.size() : checks::kCheckCount);
 }
 
 /// The counts of host/checks and of this library by name. A seed runs in a process of its
@@ -59,6 +59,8 @@ using Counts = std::map<std::string, std::uint64_t>;
 /// The activity that docs/verification/plan.md asks for besides from part 2 on.
 inline constexpr std::string_view kResets = "resets";
 inline constexpr std::string_view kForcedStops = "forced stops";
+/// From part 3 on.
+inline constexpr std::string_view kHaltedNotifications = "notifications at HALTED";
 inline constexpr std::array<std::pair<std::string_view, reference::Counter>, 5> kQueueDrops = {
     {{"drops with QUEUE", reference::Counter::rx_queue},
      {"drops with NO_BUFFER", reference::Counter::rx_no_buffer},
@@ -92,8 +94,8 @@ struct Played {
     /// Of every entry of the record and the active settings at the end.
     std::uint64_t hash = 0;
     checks::Coverage coverage;
-    /// With queues: the bins that touch them, resets, forced stops and the drops that need a
-    /// queue. Empty if a check failed.
+    /// With queues: the bins that touch them, resets, forced stops, the drops that need a
+    /// queue, and with coalescing the notifications at HALTED. Empty if a check failed.
     Counts queue_bins;
     Counts queue_activity;
     /// The checks that judged something.

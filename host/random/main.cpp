@@ -17,6 +17,6 @@ int main(int argc, char** argv) {
     return nic::random::run_command_line(words.subspan(1),
                                          {.make = nic::make_machine,
                                           .start = {nic::random::kThisProgram},
-                                          .queues = nic::random::kCardHasQueues,
+                                          .scope = nic::random::kCardScope,
                                           .card_part = nic::random::kPartWithoutFirmware});
 }

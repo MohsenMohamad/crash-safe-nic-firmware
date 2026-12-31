@@ -29,6 +29,7 @@
 #include "host/random/hash.hpp"
 #include "host/random/operation.hpp"
 #include "host/random/recording.hpp"
+#include "host/reference/coalescing.hpp"
 #include "host/reference/ring.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
@@ -50,9 +51,10 @@ constexpr std::uint64_t kQueueShutdownNs = 150'000'000;
 /// What decides about a queue command.
 constexpr std::uint32_t kForce = 6;
 
+/// The coalescing settings count on a card that has them, whatever the version of a file is.
 checks::Judgement judgement(const Card& card, const Beginning& beginning) {
     return beginning.rings ? checks::Judgement{.stage = 3,
-                                               .part = 2,
+                                               .part = part_of(card.scope),
                                                .card_part = card.card_part,
                                                .left_out = {}}
                            : checks::Judgement{.stage = 2, .left_out = {}};
@@ -63,6 +65,7 @@ class Table final : private Scheduler, private Observer {
   public:
     Table(const Card& card, const Beginning& beginning, Observer* recording)
         : profile_{card.profile},
+          scope_{beginning.rings ? card.scope : Scope::settings},
           recording_{recording},
           latencies_{card.profile, beginning.rings.value_or(RingPlan{}).latencies},
           card_{card.profile,
@@ -76,7 +79,7 @@ class Table final : private Scheduler, private Observer {
                 card.make,
                 this,
                 this},
-          collects_{beginning.rings && card.card_part >= 3} {
+          collects_{beginning.rings && std::max(part_of(card.scope), card.card_part) >= 3} {
         card_.suite().journal().keep_passes(false);
         card_.run_pass();
         if (beginning.rings) {
@@ -120,6 +123,7 @@ class Table final : private Scheduler, private Observer {
     void count(const Observation& entry);
 
     Profile profile_;
+    Scope scope_;
     // Before the card, whose first entry comes from its constructor.
     Hash hash_;
     Observer* recording_;
@@ -135,6 +139,7 @@ class Table final : private Scheduler, private Observer {
     std::uint64_t last_frame_ns_ = 0;
     std::uint64_t resets_ = 0;
     std::uint64_t forced_stops_ = 0;
+    std::uint64_t halted_notifications_ = 0;
     /// The last write was FORCE.
     bool forces_ = false;
     /// Why the episode cannot go on. No verdict of a check.
@@ -181,7 +186,8 @@ void Table::act_between_passes(const Action& action) {
         return;
     }
     act(action);
-    if (std::holds_alternative<FinishDma>(action)) {
+    if (std::holds_alternative<FinishDma>(action) ||
+        std::holds_alternative<ExpireCoalescing>(action)) {
         // The wire and the queues choose behind everything of this time. So the next action
         // comes at another one, and it does not matter when a card lets them choose.
         card_.run_until(card_.now_ns() + 1);
@@ -271,6 +277,10 @@ void Table::act_on_queue(const Action& action) {
         if (latencies_.is_under_way({finish->chain, finish->step})) {
             card_.finish_dma(finish->chain, finish->step);
         }
+    } else if (const auto* expire = std::get_if<ExpireCoalescing>(&action)) {
+        if (scope_ >= Scope::coalescing) {
+            card_.expire_coalescing(expire->queue);
+        }
     }
 }
 
@@ -336,6 +346,10 @@ void Table::count(const Observation& entry) {
         forced_stops_ += forces_ ? 1 : 0;
         const bool resets = entry.address == checks::spec::reg(REG_RESET_DONE);
         resets_ += resets && !device().reset_requested() ? 1 : 0;
+    } else if (entry.kind == Observed::notify) {
+        const auto& report = card_.suite().timeline().rings.queues()[entry.address].report;
+        const bool halted = report.reason == reference::Unreported::Reason::halted;
+        halted_notifications_ += report.time_ns == entry.time_ns && halted ? 1 : 0;
     }
 }
 
@@ -373,6 +387,10 @@ void Table::add_queue_counts(Played& played) const {
     }
     played.queue_activity[std::string{kResets}] = passed ? resets_ : 0;
     played.queue_activity[std::string{kForcedStops}] = passed ? forced_stops_ : 0;
+    if (scope_ >= Scope::coalescing) {
+        played.queue_activity[std::string{kHaltedNotifications}] =
+            passed ? halted_notifications_ : 0;
+    }
 }
 
 Played Table::finish(std::uint64_t steps) {
@@ -388,7 +406,7 @@ Played Table::finish(std::uint64_t steps) {
     if (driver_) {
         add_queue_counts(played);
     }
-    for (const checks::CheckId check : checks_of(driver_ != nullptr)) {
+    for (const checks::CheckId check : checks_of(scope_)) {
         if (card_.suite().idle_checks({check}).empty()) {
             played.sampled.insert(check);
         }

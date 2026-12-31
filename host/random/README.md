@@ -38,7 +38,7 @@ The last line is the result, and the exit code says the same.
 | --- | ---: | --- |
 | PASS | 0 | Every seed ran to its end, no check failed, and all counts reach the plan |
 | FAIL | 1 | A check failed, a process crashed, or a step took longer than 10 s. `replay` gives it also for a failure that was expected |
-| ERROR | 2 | No verdict: an empty bin, too little activity, no step, an episode with something open, a mistake or an exception of the test bench, the time limit of a whole seed, a damaged replay file, or one with queues for a card without them |
+| ERROR | 2 | No verdict: an empty bin, too little activity, no step, an episode with something open, a mistake or an exception of the test bench, the time limit of a whole seed, a damaged replay file, or one for a card that has more |
 | NOT_RUN | 2 | Firmware or device model are not there for stage 2 |
 
 A single seed has too few drops for the minimums, so it ends with ERROR. Its own line
@@ -47,8 +47,9 @@ nothing in that run and the result is FAIL. An ERROR of another seed does not ch
 
 The minimums are those of the qualification set. On a card [with queues](#queues), a
 smaller set needs the same share of commands, resets, forced stops and drops as it has of
-the 4,000,000 steps, and at least one of each. The bins of the queues count only from
-4,000,000 steps on. 25 bins need a wrong firmware and are left out: an illegal command that
+the 4,000,000 steps, and at least one of each. With [coalescing](#coalescing) this holds
+for the 100 notifications at HALTED too. The bins of the queues count only from 4,000,000
+steps on. 25 bins need a wrong firmware and are left out: an illegal command that
 no race can explain.
 
 The deadlines come from [docs/automation.md](../../docs/automation.md#timeouts-and-hangs),
@@ -111,6 +112,17 @@ With part 2 a run has these operations too, and nothing has to be switched on by
 | Rare orders | Some operations are aimed at the first accesses of a pass near a deadline, a stop or a reset, because the plan asks for these races |
 | Shutdown | All TX queues are disabled. Half of the stuck operations are ended, the others wait for FORCE. If the device model has part 3, every coalescing timer is due at the end |
 
+## Coalescing
+
+One notification for several chains needs part 3 of stage 3 in the same three targets.
+Below part 3 every run has the same operations and hashes as before.
+
+| Point | How it is done |
+| --- | --- |
+| Settings | Six of ten legal coalescing commands collect 2 to 5 chains, for a time from 1 µs to 60 ms, so that it can end in every state of a queue. The others have any values |
+| Expired timers | A new operation makes the timer of a queue due now, inside a pass too |
+| Rare meetings | The time of a notification meets the last chain that it needs at one moment: in RUN the timer is ended then, in STOPPING the DMA operation. And a queue with a stuck operation is stopped while its timer runs |
+
 ## Replay file
 
 One JSON object per line, without spaces, in this order. The program accepts only lines
@@ -118,8 +130,8 @@ that it would write itself.
 
 | Line | Fields |
 | --- | --- |
-| Header | `replay`: format version, 2 on a card with [queues](#queues) and otherwise 1. `commit`, with a `+` if the source had local changes. `build`: build ID. `profile`. `seed` |
-| Episode | `features`: 16 hexadecimal digits. `time_us`, `tbl_gen`, `cc_seq`: the first values. In version 2 also `ring_entries`, `ring_base`: the first index, and `latencies`: a number that gives all of them, 0 for 1 µs each |
+| Header | `replay`: format version, 3 on a card with [coalescing](#coalescing), 2 on one with [queues](#queues) and otherwise 1. `commit`, with a `+` if the source had local changes. `build`: build ID. `profile`. `seed` |
+| Episode | `features`: 16 hexadecimal digits. `time_us`, `tbl_gen`, `cc_seq`: the first values. From version 2 on also `ring_entries`, `ring_base`: the first index, and `latencies`: a number that gives all of them, 0 for 1 µs each |
 | Operation | `id`. `run_ns`: how long the card runs then. `before_access` or `after_access`, if it acts inside a pass. `op` and its values |
 | End of an episode | `steps`. `hash`: final state hash |
 | Ending | `end`: `pass`, `fail`, `error` or `crash`. `check`, `rule`, `field` of a failure. `sum`: checksum of all lines above |
@@ -134,7 +146,7 @@ that it would write itself.
 | `hold` | `on` |
 | `config`, `wait` | None |
 
-These need version 2:
+These need version 2 or 3:
 
 | `op` | Values |
 | --- | --- |
@@ -145,6 +157,7 @@ These need version 2:
 | `reset` | None |
 | `start` | `negotiated`: feature bits. `left_off`: one bit for each queue that stays disabled |
 | `stick`, `finish` | `chain`: its number in the episode. `step`: 0 to 3 as in [observation.hpp](../../interface/observation.hpp) |
+| `expire` | `queue`: its coalescing timer is due now. Version 3 only |
 
 `bytes` leaves out zeros at the end, and `size` counts them. The final state hash covers
 every entry of the record and the active settings at the end. A FNV-1a checksum shows
@@ -152,7 +165,7 @@ damage. It does not protect against a person, so all values are checked too.
 
 The same commit gives the same operations and hashes with every compiler. Only `build`
 differs. A file of another commit is refused, because its record cannot be promised.
-Files of version 1 stay readable, also on a card with queues.
+Files of an older version stay readable, also on a card that has more.
 After a crash or an expired step, the file ends with the operation in which it happened,
 and with `crash`.
 
@@ -183,5 +196,6 @@ At a failure it prints a replay file for `random_host` and ends.
 `tests/` has a small card and firmware of its own, the stand-in, which can be given one of
 several flaws. It borrows classifier and commands from the reference model, so it says
 nothing about them. `random_rehearsal FLAW run ...` is the command above with that card, and
-`random_rehearsal queues/FLAW run ...` the same with queues. `random_rehearsal queues/none`
-shows a run of part 2 before the real card has it.
+`random_rehearsal queues/FLAW run ...` the same with queues. `coalescing/FLAW` stands for a
+card of part 3. `random_rehearsal coalescing/none` shows such a run before the real card has
+it.

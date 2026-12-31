@@ -30,7 +30,7 @@ struct ShrinkCase {
     std::uint64_t seed = 0;      ///< Shows the flaw within a few episodes.
     std::size_t operations = 0;  ///< No fewer can show it.
     bool decision = false;       ///< One of them has to come inside a pass.
-    bool queues = false;
+    Scope scope = Scope::settings;
 };
 void PrintTo(const ShrinkCase& value, std::ostream* out) {
     *out << value.flaw << "_" << name(value.profile);
@@ -43,7 +43,7 @@ struct Found {
 /// The last episode, if none of them fails.
 Found find_failure(const Card& card, std::uint64_t seed) {
     constexpr int kEpisodes = 40;
-    Generator generator{seed, card.profile, card.queues};
+    Generator generator{seed, card.profile, card.scope};
     Found found;
     for (int i = 0; i < kEpisodes; ++i) {
         Episode episode{.beginning = generator.begin(), .operations = {}};
@@ -77,23 +77,31 @@ INSTANTIATE_TEST_SUITE_P(
         ShrinkCase{.flaw = "forgotten_command", .seed = 5, .operations = 2},
         // Seen only by a read between the first write of a transaction and its commit.
         ShrinkCase{.flaw = "shown_shadow", .seed = 97, .operations = 2, .decision = true},
-        ShrinkCase{.flaw = "short_length", .seed = 17, .operations = 2, .queues = true},
-        ShrinkCase{.flaw = "accepted_indirect", .seed = 53, .operations = 1, .queues = true},
-        ShrinkCase{.flaw = "loud", .seed = 31, .operations = 2, .queues = true},
+        ShrinkCase{.flaw = "short_length", .seed = 17, .operations = 2, .scope = Scope::queues},
+        ShrinkCase{
+            .flaw = "accepted_indirect", .seed = 53, .operations = 1, .scope = Scope::queues},
+        ShrinkCase{.flaw = "loud", .seed = 31, .operations = 2, .scope = Scope::queues},
         // The number of the stuck chain follows when chains in front of it are removed.
         ShrinkCase{.flaw = "no_force",
                    .profile = Profile::primary,
                    .seed = 131,
                    .operations = 3,
-                   .queues = true}),
+                   .scope = Scope::queues},
+        // The shutdown stops the queue.
+        ShrinkCase{.flaw = "silent_halt", .seed = 17, .operations = 1, .scope = Scope::coalescing},
+        // A chain that waits under one setting, and another setting.
+        ShrinkCase{
+            .flaw = "stale_setting", .seed = 53, .operations = 3, .scope = Scope::coalescing},
+        ShrinkCase{
+            .flaw = "silent_timer", .seed = 17, .operations = 3, .scope = Scope::coalescing}),
     testing::PrintToStringParamName());
 
 TEST_P(Shrink, KeepsTheFailureInAFewOperations) {
     const auto* const flaw =
         std::ranges::find(kFlaws, GetParam().flaw, &std::pair<std::string_view, Flaw>::first);
     const Card card{.profile = GetParam().profile,
-                    .make = with(flaw->second, GetParam().queues),
-                    .queues = GetParam().queues};
+                    .make = with(flaw->second, GetParam().scope),
+                    .scope = GetParam().scope};
     const auto found = find_failure(card, GetParam().seed);
     ASSERT_EQ(found.played.state, State::fail) << found.played.reason;
 
@@ -115,7 +123,7 @@ TEST_P(Shrink, KeepsTheFailureInAFewOperations) {
     const Replay replay{.identity = {.commit = "a", .build = "b"},
                         .profile = card.profile,
                         .seed = GetParam().seed,
-                        .queues = card.queues,
+                        .scope = card.scope,
                         .episodes = {{.episode = shrunk.episode,
                                       .steps = shrunk.played.steps,
                                       .hash = shrunk.played.hash}},
@@ -127,7 +135,7 @@ TEST_P(Shrink, KeepsTheFailureInAFewOperations) {
     EXPECT_EQ(again.state, State::fail) << again.reason;
     // Nothing is wrong with the operations themselves.
     const Card correct{
-        .profile = card.profile, .make = with(Flaw::none, card.queues), .queues = card.queues};
+        .profile = card.profile, .make = with(Flaw::none, card.scope), .scope = card.scope};
     const SeedReport repaired = rerun(correct, *read, false);
     EXPECT_EQ(repaired.state, State::pass) << repaired.reason;
 }

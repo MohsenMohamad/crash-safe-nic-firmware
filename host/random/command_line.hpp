@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "host/checks/judged.hpp"
+#include "host/random/operation.hpp"
 
 namespace nic::random {
 
@@ -16,8 +17,7 @@ struct Program {
     checks::JudgedMachine::Make make;
     /// Starts a program for the same cards: a path, and words that go before the command.
     std::vector<std::string> start;
-    /// Whether these cards have part 2 of stage 3.
-    bool queues = false;
+    Scope scope = Scope::settings;  ///< Of these cards.
     /// The part of stage 3 that their device model alone has, 0 for the same.
     std::uint32_t card_part = 0;
 };
