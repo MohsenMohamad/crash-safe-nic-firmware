@@ -222,6 +222,18 @@ def test_guest_smoke_runs_the_rows_about_the_process(monkeypatch):
     assert reload not in asked
 
 
+def test_a_test_of_a_later_part_waits_for_it(monkeypatch):
+    """The packet capture belongs to part 3, and its row to part 1."""
+    file = "tests/process/test_packet_capture.py"
+    assert (jobs.ROOT / file).exists()
+    assert file not in directed.process_files()
+    assert directed.files_of(["W-GST-07"], 2) == [directed.PROCESS["W-GST-07"]]
+    assert directed.files_of(["W-GST-07"], 3) == [directed.PROCESS["W-GST-07"], file]
+    assert directed.files_of(["W-VHU-17"], 3) == [directed.PROCESS["W-VHU-17"]]
+    monkeypatch.setattr(directed, "LAST_QUALIFIED_PART", 3)
+    assert file in directed.process_files()
+
+
 def run_candidate(directory, tests, wanted):
     text = CANDIDATE.replace("{tests}", " ".join(f'"{test}"' for test in tests))
     (directory / "CMakeLists.txt").write_text(text)

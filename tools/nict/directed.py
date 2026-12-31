@@ -6,7 +6,7 @@ import itertools
 import os
 import re
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
 from nict import tables
@@ -55,6 +55,8 @@ PROCESS = {
 }
 # These rows have a test of tests/directed, and one with the device process and Linux.
 WITH_PROCESS = {"W-RST-08": "tests/process/test_w_rst_08.py"}
+# Tests of a row that need a later part than the row itself.
+LATER_TESTS = {"W-GST-07": (3, "tests/process/test_packet_capture.py")}
 # In the name of a parametrized test the row comes behind a slash. A dot in front of that
 # belongs to a rehearsal of tests/rehearsal, which is no run of the row.
 # CTest reads this, too, and knows no other kind of group.
@@ -85,8 +87,18 @@ def qualified_rows() -> list[str]:
 def process_files() -> list[str]:
     """The tests about the process that the job `guest-smoke` runs."""
     parts = [rows for part, rows in PARTS_OF_STAGE_3.items() if part <= LAST_QUALIFIED_PART]
+    return files_of(itertools.chain.from_iterable(parts), LAST_QUALIFIED_PART)
+
+
+def files_of(wanted: Iterable[str], part: int) -> list[str]:
+    """The tests about the process for these rows, if this part of stage 3 is built."""
+    chosen = list(wanted)
     processes = PROCESS | WITH_PROCESS
-    return [processes[row] for rows in parts for row in rows if row in processes]
+    later = [LATER_TESTS[row] for row in chosen if row in LATER_TESTS]
+    return [
+        *(processes[row] for row in chosen if row in processes),
+        *(file for first, file in later if first <= part),
+    ]
 
 
 def row_of(test: str) -> str:
@@ -149,8 +161,7 @@ def run_rows(
     not_built = {result.test for result in beyond}
     built = [row for row in wanted if row not in not_built]
     results = []
-    processes = PROCESS | WITH_PROCESS
-    if files := [processes[row] for row in built if row in processes]:
+    if files := files_of(built, part):
         results += run_process(files)
     if suites := [row for row in built if row not in PROCESS]:
         names = "|".join(row.replace("-", "_") for row in suites)

@@ -2,7 +2,7 @@
 
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +23,10 @@ class NicProcess:
     """Runs in its directory from the start of the `with` block to its end. The
     files nic.jsonl and nic.log stay there."""
 
-    def __init__(self, program: Path, directory: Path) -> None:
+    def __init__(self, program: Path, directory: Path, options: Sequence[str] = ()) -> None:
         self._directory = directory
-        self._group = ProcessGroup([program.absolute(), SOCKET, RECORD], directory, "nic.log")
+        command: list[str | Path] = [program.absolute(), SOCKET, RECORD, *options]
+        self._group = ProcessGroup(command, directory, "nic.log")
 
     @property
     def group(self) -> ProcessGroup:
