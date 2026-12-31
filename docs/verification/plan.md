@@ -158,7 +158,7 @@ counts that never repeat. `firmware_varying_words` lists them, and in the key ea
 
 | Kind | In the key | The explorer changes the word |
 | --- | --- | --- |
-| DUE | *Running* or *expired* | A running one becomes due 10 ms from now in every new state. *Expire* is an event of its own: the word becomes due now, and TIMER is raised |
+| DUE | *Running* or *expired* | In every new state a running one becomes due 10 ms from now, and an expired one due now. *Expire* is an event of its own: the word becomes due now, and TIMER is raised |
 | AGE | Left out | Its age becomes 0 in every new state |
 | CYCLE | The remainder | No |
 | NUMBER | Whether it equals CC_SEQ | No |
@@ -166,6 +166,15 @@ counts that never repeat. `firmware_varying_words` lists them, and in the key ea
 DMA operations never end by themselves (`DmaTiming::STUCK`), and `finish_dma` is an event.
 So is `expire_coalescing`. Frames are 14 bytes long, so the limiter never holds one, and the
 wire offers no choice.
+
+How late something is belongs to no state. In a real run a sweep that is more than 10 ms late
+is followed by the next one at once. Here that is a sweep and then *expire*. The loss of TIMER
+is not injected. Without a fault it ends only with the watchdog, and here the age of the last
+sweep never grows. TIME_US begins at 1,000,000 and CC_SEQ at 1, so a word that means nothing
+and holds 0 is expired and not equal. An expired word alone is no duty of INV-3.
+
+The trace is no part of a state. The number of its records is CYCLE with period 1, and a
+comparison of states ignores where a record is written.
 
 A word that is missing in the list makes the run endless, which is ERROR. A word that is in
 it wrongly would hide states. So for 1,000 seeded pairs of states with equal keys and

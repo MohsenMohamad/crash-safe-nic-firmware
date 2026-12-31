@@ -39,13 +39,21 @@ struct firmware_memory firmware_state(void);
 /* Words of the state structure that take new values forever, although the firmware does
  * not behave in a new way. An exhaustive exploration compares states byte by byte and
  * would never end without this list. Every such word is in it. A word that is not in the
- * list counts with its value. `period` is in µs for the first two kinds. */
+ * list counts with its value. `period` is in µs for the first two kinds.
+ *
+ * Of a word in the list only what its kind names is part of a state. Between two passes the
+ * exploration moves the times: something that is not due yet to 10 ms from now, something
+ * that is due to now, and an age to 0. So no value of a time may be a marker. A word that
+ * means nothing at the moment holds 0, and another word says so. */
 // NOLINTNEXTLINE(cppcoreguidelines-use-enum-class, performance-enum-size): C has no enum class.
 enum firmware_word_kind : uint32_t {
-    FIRMWARE_WORD_DUE,    /* A time. Something is due `period` after it, by DEV-01. */
+    FIRMWARE_WORD_DUE,    /* A time. Something is due exactly `period` after it, by DEV-01.
+                             Only whether it is due counts, not since when. */
     FIRMWARE_WORD_AGE,    /* A time. Its age is compared with `period`, and nothing is due. */
-    FIRMWARE_WORD_CYCLE,  /* Only the remainder modulo `period` matters. With 1 nothing does. */
-    FIRMWARE_WORD_NUMBER, /* A copy of CC_SEQ that is only compared with it. `period` is 0. */
+    FIRMWARE_WORD_CYCLE,  /* Only the remainder modulo `period` matters. With 1 nothing does,
+                             as for the number of trace records. */
+    FIRMWARE_WORD_NUMBER, /* A copy of CC_SEQ. Only whether both are equal counts. `period`
+                             is 0. */
 };
 struct firmware_word {
     uint32_t offset; /* From the start of the state structure, a multiple of 4. */

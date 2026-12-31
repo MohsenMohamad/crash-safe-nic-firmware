@@ -137,7 +137,9 @@ class Stimulus {
     }
 
     /// Replaces the memory table. Chains that are fetched from now on use the new one, and
-    /// the others keep theirs until they end (VHU-10).
+    /// the others keep theirs until they end (VHU-10). A ring stays in the table as long as
+    /// its queue is neither DISABLED nor HALTED. Without it the next use of the ring is a
+    /// fault, and a notification that is due then counts as reported.
     virtual void set_memory(std::span<const GuestRegion> /*regions*/) { std::abort(); }
     /// Impossible unless the queue is DISABLED or HALTED and not host-enabled. Every ring
     /// lies in one region and is aligned as virtio asks. START uses all values. RESUME
@@ -158,8 +160,9 @@ class Stimulus {
     /// that is the late completion of QUE-04.
     virtual void finish_dma(std::uint64_t /*chain*/, DmaStep /*step*/) { std::abort(); }
 
-    /// Injection. The coalescing timer of the queue is due now. Without a running timer
-    /// nothing happens.
+    /// Injection. The coalescing timer of the queue is due now, in the order of BEH-01: a
+    /// chain that is used at this time counts first. Without a running timer nothing
+    /// happens.
     virtual void expire_coalescing(std::uint32_t /*queue*/) { std::abort(); }
 
     /// Injection. As long as it is on, TBL_OLDEST reads one less than the oldest
