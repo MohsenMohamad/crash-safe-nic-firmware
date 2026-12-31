@@ -12,9 +12,12 @@
 #include "host/checks/device_view.hpp"
 #include "host/checks/host_view.hpp"
 #include "host/checks/spec.hpp"
+#include "host/reference/coalescing.hpp"
 #include "host/reference/ring.hpp"
+#include "host/reference/settings.hpp"
 #include "interface/observation.hpp"
 #include "interface/registers.h"
+#include "interface/settings.h"
 #include "interface/testbench.hpp"
 
 namespace nic::checks {
@@ -70,9 +73,10 @@ std::uint32_t RingView::Chain::used_length() const {
     return end ? reference::used_length(*end, frame_bytes()) : 0;
 }
 
-RingView::RingView(const spec::Numbers& numbers, bool followed)
+RingView::RingView(const spec::Numbers& numbers, std::uint32_t part)
     : numbers_{numbers},
-      followed_{followed},
+      followed_{part >= 1},
+      coalesces_{part >= 3},
       memory_{std::make_shared<const reference::Memory>(std::vector<reference::Region>{})},
       queues_(numbers.queues()),
       counters_{numbers.queues()} {
@@ -128,6 +132,12 @@ void RingView::finish_dma(std::uint64_t chain, DmaStep step, const DeviceView& d
     for (Queue& queue : queues_) {
         std::ranges::for_each(queue.chains, finish);
         std::ranges::for_each(queue.discarded, finish);
+    }
+}
+
+void RingView::expire_coalescing(std::uint32_t queue, const DeviceView& device) {
+    if (timer_due_ns(queue, device)) {
+        queues_[queue].unreported.expire(now_ns_, coalescing(queue, device));
     }
 }
 
@@ -250,6 +260,22 @@ std::optional<std::uint64_t> RingView::discard_ns(const Chain& chain) const {
     }
     const bool on_the_wire = sending_ && sending_->chain == chain.number && !chain.left_ns;
     return std::max(last, on_the_wire ? sending_->end_ns : chain.left_ns.value_or(0));
+}
+
+reference::Coalescing RingView::coalescing(std::uint32_t queue, const DeviceView& device) const {
+    if (!coalesces_ || queues_.at(queue).direction == Direction::control) {
+        return {};
+    }
+    const std::uint32_t offset = SET_COALESCING + (queue * SET_COALESCING_STRIDE);
+    return {.packets = device.settings().active(offset + SET_MAX_PACKETS).value_or(0),
+            .usecs = device.settings().active(offset + SET_MAX_USECS).value_or(0)};
+}
+
+std::optional<std::uint64_t> RingView::timer_due_ns(std::uint32_t queue,
+                                                    const DeviceView& device) const {
+    const Queue& at = queues_.at(queue);
+    return at.leaving == Leaving::none ? at.unreported.due_ns(coalescing(queue, device))
+                                       : std::nullopt;
 }
 
 std::optional<RingView::Bytes> RingView::arriving_command() const {
@@ -392,6 +418,10 @@ void RingView::advance(std::uint64_t now_ns, const DeviceView& device) {
             });
             return !chain.forced || (ended && !on_wire);
         });
+        // A notification that has not come is judged once and then given up.
+        if (const auto due = timer_due_ns(queue, device); due && *due < now_ns) {
+            queues_[queue].unreported.report();
+        }
     }
 }
 
@@ -440,7 +470,7 @@ void RingView::apply(const Observation& entry, const DeviceView& device, const H
         case Observed::used_element:
         case Observed::available_flags:
         case Observed::notify:
-            report(entry);
+            report(entry, device);
             break;
         case Observed::used_index:
             end_chain(entry, device);
@@ -475,7 +505,7 @@ void RingView::note_busy() {
                           (at.announced && at.announced != at.next) || at.waiting ||
                           at.found_error || at.told_error || at.report.time_ns == now_ns_ ||
                           at.leaving != Leaving::none || at.halted_ns == now_ns_ ||
-                          !at.discarded.empty();
+                          at.unreported.number() != 0 || !at.discarded.empty();
         busy_ |= busy ? 1U << queue : 0U;
     }
 }
@@ -506,6 +536,11 @@ void RingView::write(const Observation& entry, const DeviceView& device) {
         complete_command(entry);
         return;
     }
+    if (coalesces_ && device.commits(entry)) {
+        change_coalescing(device);
+        note_busy();
+        return;
+    }
     const auto written = spec::queue_register(entry.address, numbers_.queues());
     if (!written) {
         return;
@@ -517,6 +552,25 @@ void RingView::write(const Observation& entry, const DeviceView& device) {
         queue.bucket.set_depth(entry.time_ns, entry.value);
     } else if (written->offset == REG_Q_THROTTLED && (entry.value & 1U) != 0) {
         queue.throttled = queue.waiting.has_value();
+    }
+}
+
+/// TBL-02: the bank that COMMIT makes active is the one that the window shows before it.
+void RingView::change_coalescing(const DeviceView& device) {
+    for (const std::uint32_t queue : spec::SetBits{busy_}) {
+        Queue& at = queues_[queue];
+        if (at.leaving != Leaving::none || at.direction == Direction::control) {
+            continue;
+        }
+        const std::uint32_t offset = SET_COALESCING + (queue * SET_COALESCING_STRIDE);
+        const reference::Coalescing setting{
+            .packets = device.settings().window(offset + SET_MAX_PACKETS).value_or(0),
+            .usecs = device.settings().window(offset + SET_MAX_USECS).value_or(0)};
+        if (const auto reason = at.unreported.change(now_ns_, setting)) {
+            Report& now = report_of_now(at);
+            ++now.due;
+            now.reason = *reason;
+        }
     }
 }
 
@@ -560,7 +614,7 @@ void RingView::run(std::uint32_t queue, bool resumes) {
     started.throttled = false;
     started.found_error.reset();
     started.told_error.reset();
-    started.unreported = 0;
+    started.unreported = {};
     remember_used_ring(queue);
 }
 
@@ -581,10 +635,11 @@ void RingView::note_halted(std::uint32_t queue, const DeviceView& device) {
     if (at.leaving == Leaving::none || !at.chains.empty()) {
         return;
     }
-    if (at.unreported != 0 && !device.reset_requested()) {
-        ++report_of_now(at).due;
+    if (at.unreported.report() != 0 && !device.reset_requested()) {
+        Report& now = report_of_now(at);
+        ++now.due;
+        now.reason = reference::Unreported::Reason::halted;
     }
-    at.unreported = 0;
     at.leaving = Leaving::none;
     at.halted_ns = now_ns_;
 }
@@ -905,7 +960,7 @@ void RingView::count_written(Queue& queue, const Observation& entry) {
     }
 }
 
-void RingView::report(const Observation& entry) {
+void RingView::report(const Observation& entry, const DeviceView& device) {
     if (entry.address >= queues_.size()) {
         return;
     }
@@ -925,6 +980,13 @@ void RingView::report(const Observation& entry) {
     }
     Report& now = report_of_now(queue);
     if (entry.kind == Observed::available_flags) {
+        // The timer is due at this time, and the device takes it now.
+        if (const auto due = timer_due_ns(entry.address, device);
+            due == now_ns_ && now.flag_reads == now.due) {
+            queue.unreported.report();
+            ++now.due;
+            now.reason = reference::Unreported::Reason::time;
+        }
         ++now.flag_reads;
         now.allowed += (entry.value & 1U) == 0 ? 1U : 0U;
     } else {
@@ -951,7 +1013,13 @@ void RingView::end_chain(const Observation& entry, const DeviceView& device) {
     queue.used = static_cast<std::uint16_t>(returned.used + 1);
     queue.last_used_ns = entry.time_ns;
     ++report_of_now(queue).used;
-    ++(queue.leaving == Leaving::none ? queue.report.due : queue.unreported);
+    if (queue.leaving != Leaving::none) {
+        queue.unreported.use_quietly(now_ns_);
+    } else if (const auto reason =
+                   queue.unreported.use(now_ns_, coalescing(entry.address, device))) {
+        ++queue.report.due;
+        queue.report.reason = *reason;
+    }
     if (const auto& index = returned.operation(DmaStep::index); index && !index->end_ns) {
         queue.ending.push_back(returned.number);
     }

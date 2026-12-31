@@ -39,8 +39,9 @@ constexpr std::uint32_t kOperation = 1;
 constexpr std::uint32_t kWire = 2;
 constexpr std::uint32_t kLimiter = 3;
 constexpr std::uint32_t kTimer = 4;
-constexpr std::uint32_t kWatchdog = 5;
-constexpr std::uint32_t kArrival = 6;
+constexpr std::uint32_t kCoalescing = 5;
+constexpr std::uint32_t kWatchdog = 6;
+constexpr std::uint32_t kArrival = 7;
 
 nic::reference::Limits limits_of(const spec::Numbers& numbers) {
     return {.pairs = numbers.pairs, .unicast = numbers.unicast, .multicast = numbers.multicast};
@@ -523,6 +524,11 @@ Card::Due Card::next_due(bool arrivals) const {
             order = kWire;
         } else if (due.kind == Engine::Kind::limiter) {
             order = kLimiter;
+        } else if (due.kind == Engine::Kind::coalescing) {
+            // Among the timers there is no order, but no other one may come first.
+            const bool first = habits_.seed % 4 >= 2 || has("timer before the used index") ||
+                               habits_.freedom == "timer ahead of the other timers";
+            order = first ? kLimiter : kCoalescing;
         }
         consider({.time_ns = due.time_ns, .order = order, .of_queues = due});
     }
@@ -537,6 +543,7 @@ void Card::apply(const Due& due) {
         case kOperation:
         case kWire:
         case kLimiter:
+        case kCoalescing:
             engine_.apply(due.of_queues);
             break;
         case kTimer:
@@ -994,7 +1001,20 @@ void Card::control_table(std::uint32_t value) {
         if (oldest() != generation_) {
             set_bit(EVENT_TABLE);
         }
+        engine_.settings_changed();
     }
+}
+
+/// Before part 3 the settings have no effect. The control queue has none.
+nic::reference::Coalescing Card::coalescing(std::uint32_t queue) const {
+    const bool one_queue_more = has("coalescing of the control queue");
+    if (habits_.part < 3 || (queue == numbers_.queues() - 1 && !one_queue_more)) {
+        return {};
+    }
+    const std::uint32_t of = queue == numbers_.queues() - 1 ? queue - 1 : queue;
+    const std::uint32_t place = SET_COALESCING + (of * SET_COALESCING_STRIDE);
+    return {.packets = active_word(place + SET_MAX_PACKETS),
+            .usecs = active_word(place + SET_MAX_USECS)};
 }
 
 }  // namespace rehearsal

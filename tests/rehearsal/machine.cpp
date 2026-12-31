@@ -73,7 +73,12 @@ class WithCard : public Base {
         }
         card_.engine().finished_dma();
     }
-    void expire_coalescing(std::uint32_t /*queue*/) override {}
+    void expire_coalescing(std::uint32_t queue) override {
+        card_.engine().expire_coalescing(queue);
+        if (!card_.engine().expires_later()) {
+            card_.settle();
+        }
+    }
 
   protected:
     [[nodiscard]] Card& card() { return card_; }

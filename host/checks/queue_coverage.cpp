@@ -71,6 +71,13 @@ std::string steering_bin(std::optional<std::uint32_t> pairs, std::string_view pa
                  : std::format("X-14 RSS, {}", packet);
 }
 
+constexpr std::string_view kAbortingInAReset = "ABORTING in a reset";
+
+/// What makes a notification due, or would do so if the queue did not stop.
+std::string coalescing_bin(std::string_view reason, std::string_view state) {
+    return std::format("X-09 {}, {}", reason, state);
+}
+
 /// The table of X-06, without the pairs that cannot happen: START and RESUME need an enabled
 /// queue and no reset, RELEASE needs a reset, and only STOPPING and ABORTING end by
 /// themselves.
@@ -128,7 +135,21 @@ std::string_view packet_of(std::span<const std::uint8_t> frame) {
 
 }  // namespace
 
-QueueCoverage::QueueCoverage(std::uint32_t pairs) { add_names(pairs); }
+QueueCoverage::QueueCoverage(std::uint32_t pairs, std::uint32_t part) {
+    add_names(pairs);
+    if (part < 3) {
+        return;
+    }
+    for (const std::string_view state : {std::string_view{"RUN"}, std::string_view{"STOPPING"},
+                                         std::string_view{"ABORTING"}, kAbortingInAReset}) {
+        bins_[coalescing_bin("timer", state)] = 0;
+    }
+    // No chain is used in ABORTING.
+    for (const std::string_view state : {"RUN", "STOPPING"}) {
+        bins_[coalescing_bin("count", state)] = 0;
+        bins_[coalescing_bin("both at once", state)] = 0;
+    }
+}
 
 /// X-04 and X-08.
 void QueueCoverage::add_state_names() {
@@ -200,6 +221,10 @@ void QueueCoverage::observe(const Observation& entry, const Timeline& before) {
         return;
     }
     follow_command(entry, before);
+    if (before.part >= 3) {
+        count_coalescing(entry, before);
+        count_silent_timers(entry, before);
+    }
     switch (entry.kind) {
         case Observed::level:
             count_levels(entry, before);
@@ -391,6 +416,51 @@ void QueueCoverage::count_steering(std::uint32_t frame, const Timeline& before) 
         if (const auto bin = bins_.find(steering_bin(pairs, packet_of(found->second.bytes)));
             bin != bins_.end()) {
             ++bin->second;
+        }
+    }
+}
+
+/// X-09, for a used chain and for the timer in RUN.
+void QueueCoverage::count_coalescing(const Observation& entry, const Timeline& before) {
+    if ((entry.kind != Observed::used_index && entry.kind != Observed::available_flags) ||
+        entry.address >= before.rings.queues().size()) {
+        return;
+    }
+    const std::uint32_t state = before.device.queue_state(entry.address);
+    if (state != spec::kRun && state != spec::kStopping) {
+        return;
+    }
+    const RingView::Queue& queue = before.rings.queues()[entry.address];
+    const reference::Coalescing setting = before.rings.coalescing(entry.address, before.device);
+    const bool timed = queue.unreported.due_ns(setting) == entry.time_ns;
+    if (entry.kind == Observed::available_flags) {
+        const bool other =
+            queue.report.time_ns == entry.time_ns && queue.report.due > queue.report.flag_reads;
+        if (timed && !other && state == spec::kRun) {
+            count(coalescing_bin("timer", kStates.at(state)));
+        }
+    } else if (setting.packets != 0 && setting.usecs != 0 &&
+               queue.unreported.number() + 1 >= setting.packets) {
+        count(coalescing_bin(timed ? "both at once" : "count", kStates.at(state)));
+        if (timed) {
+            silent_ns_.at(entry.address) = entry.time_ns;
+        }
+    }
+}
+
+/// X-09, for a time that is over while the queue stops.
+void QueueCoverage::count_silent_timers(const Observation& entry, const Timeline& before) {
+    for (const std::uint32_t queue : spec::SetBits{before.rings.busy()}) {
+        const RingView::Queue& at = before.rings.queues()[queue];
+        const auto due = at.unreported.due_ns(before.rings.coalescing(queue, before.device));
+        if (at.leaving == RingView::Leaving::none || !due || *due >= entry.time_ns ||
+            *due <= at.left_ns || std::exchange(silent_ns_.at(queue), due) == due) {
+            continue;
+        }
+        const std::uint32_t state = before.device.queue_state(queue);
+        const bool in_a_reset = state == spec::kAborting && before.device.reset_requested();
+        if (state == spec::kStopping || state == spec::kAborting) {
+            count(coalescing_bin("timer", in_a_reset ? kAbortingInAReset : kStates.at(state)));
         }
     }
 }

@@ -58,7 +58,7 @@ std::string open_work(const Timeline& timeline) {
         const RingView::Queue& at = timeline.rings.queues()[queue];
         const std::uint32_t state = timeline.device.queue_state(queue);
         chains += at.chains.size();
-        unreported += at.unreported;
+        unreported += at.unreported.number();
         leaves |= state == spec::kStopping || state == spec::kAborting;
     }
     add(chains != 0, std::format("{} chains", chains));

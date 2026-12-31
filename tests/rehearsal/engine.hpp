@@ -14,6 +14,7 @@
 
 #include "host/checks/spec.hpp"
 #include "host/reference/ring.hpp"
+#include "host/reference/settings.hpp"
 #include "interface/observation.hpp"
 #include "interface/testbench.hpp"
 
@@ -54,6 +55,8 @@ class Surroundings {
     [[nodiscard]] virtual bool link_up() const = 0;
     [[nodiscard]] virtual std::uint32_t link_rate() const = 0;
     [[nodiscard]] virtual bool reset_requested() const = 0;
+    /// The two values of the queue in the active bank.
+    [[nodiscard]] virtual nic::reference::Coalescing coalescing(std::uint32_t queue) const = 0;
     virtual void record(nic::Observed kind, std::uint32_t address, std::uint32_t value,
                         std::uint64_t guest) = 0;
     /// Records the levels and sets the bit of the queue.
@@ -81,7 +84,13 @@ class Engine {
     /// What the end of this operation has made due is over, the looks at a ring excepted.
     void finished_dma() { in_finish_ = false; }
 
+    void expire_coalescing(std::uint32_t queue);
+    /// The timer that a call has made due acts when the card goes on, not in the call.
+    [[nodiscard]] bool expires_later() { return takes("expiry behind the call"); }
+
     // What the rest of the card tells
+    /// COMMIT
+    void settings_changed();
     /// START, or RESUME with the indices that the queue has kept.
     void run(std::uint32_t queue, bool resumes);
     void stop(std::uint32_t queue);
@@ -106,8 +115,8 @@ class Engine {
     }
 
     /// The next thing that is due by itself. Ends of operations and of frames come before the
-    /// choice of the wire, and that comes before the limiter.
-    enum class Kind : std::uint8_t { operation, left, wire, limiter };
+    /// choice of the wire, and that comes before the timers, of which the limiter is one.
+    enum class Kind : std::uint8_t { operation, left, wire, limiter, coalescing };
     struct Due {
         std::uint64_t time_ns = kNever;
         Kind kind = Kind::operation;
@@ -116,6 +125,8 @@ class Engine {
         nic::DmaStep step = nic::DmaStep::data;
         bool fenced = false;
     };
+    [[nodiscard]] static Due earlier(const Due& a, const Due& b);
+    [[nodiscard]] Due next_of(std::uint32_t queue) const;
     [[nodiscard]] Due next_due() const;
     void apply(const Due& due);
 
@@ -153,8 +164,15 @@ class Engine {
         nic::RingSetup ring;
         std::uint16_t next = 0;
         std::uint16_t used = 0;
-        /// A chain was used while the queue was leaving.
-        bool unreported = false;
+        /// Chains that are used and not reported, when the first of them was used, and the
+        /// time at which the test has made the timer due.
+        std::uint32_t unreported = 0;
+        std::uint64_t first_used_ns = 0;
+        std::uint64_t expired_ns = kNever;
+        /// A timer that a card with M-01 has not cancelled.
+        std::uint64_t stale_ns = kNever;
+        /// Reads of avail.flags that are due now and have not happened yet.
+        std::uint32_t late_reads = 0;
         std::deque<Chain> chains;
         std::uint32_t rate = 0;
         std::uint32_t burst = nic::checks::spec::kStartBurst;
@@ -205,7 +223,12 @@ class Engine {
     void frame_left();
     void return_chains(std::uint32_t queue);
     void end_chain(std::uint32_t queue);
+    /// The number of chains that make a notification due, and the time.
+    [[nodiscard]] bool enough(std::uint32_t queue) const;
+    [[nodiscard]] std::uint64_t timer_ns(std::uint32_t queue) const;
+    void count_used(std::uint32_t queue, std::uint16_t flags_before);
     void report(std::uint32_t queue, std::uint16_t flags_before);
+    void read_flags(std::uint32_t queue, std::uint16_t flags_before);
     [[nodiscard]] std::uint32_t age_us(const Queue& queue) const;
 
     nic::checks::spec::Numbers numbers_;

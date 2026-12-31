@@ -47,7 +47,7 @@ Suite::Suite(Profile profile, const PowerOn& options, Cpu cpu, std::uint32_t sta
                {.check = &queue_, .active = cpu == Cpu::firmware && part >= 1},
                {.check = &rate_, .active = cpu == Cpu::firmware && part >= 1},
                {.check = &drain_, .active = part >= 2}},
-      queue_coverage_{timeline_.device.numbers().pairs} {}
+      queue_coverage_{timeline_.device.numbers().pairs, part} {}
 
 void Suite::observe(const Observation& entry) noexcept {
     timeline_.take_command(entry);
@@ -108,6 +108,11 @@ void Suite::ring_doorbell(std::uint32_t queue, std::uint64_t now_ns) {
 void Suite::finish_dma(std::uint64_t chain, DmaStep step, std::uint64_t now_ns) {
     reach(now_ns);
     timeline_.rings.finish_dma(chain, step, timeline_.device);
+}
+
+void Suite::expire_coalescing(std::uint32_t queue, std::uint64_t now_ns) {
+    reach(now_ns);
+    timeline_.rings.expire_coalescing(queue, timeline_.device);
 }
 
 void Suite::latency(std::uint64_t chain, DmaStep step, std::uint64_t latency_ns) {

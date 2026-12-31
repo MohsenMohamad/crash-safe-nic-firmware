@@ -14,7 +14,9 @@
 #include "host/checks/device_view.hpp"
 #include "host/checks/host_view.hpp"
 #include "host/checks/spec.hpp"
+#include "host/reference/coalescing.hpp"
 #include "host/reference/ring.hpp"
+#include "host/reference/settings.hpp"
 #include "interface/observation.hpp"
 #include "interface/testbench.hpp"
 
@@ -104,6 +106,8 @@ class RingView {
         std::uint32_t flag_reads = 0;
         std::uint32_t allowed = 0;  ///< Reads that found bit 0 clear.
         std::uint32_t notified = 0;
+        /// Why the last one was due.
+        reference::Unreported::Reason reason = reference::Unreported::Reason::each_chain;
     };
 
     /// How a queue leaves RUN and ERROR, until its last chain has gone.
@@ -140,8 +144,9 @@ class RingView {
         std::uint64_t left_ns = 0;  ///< When STOP, ABORT or FORCE came.
         /// When the last chain had gone, so that the queue is HALTED.
         std::optional<std::uint64_t> halted_ns;
-        /// Chains that were used while the queue was leaving, and are not reported yet.
-        std::uint32_t unreported = 0;
+        /// Chains that are used and wait for a notification. Before part 3 only those that
+        /// were used while the queue was leaving.
+        reference::Unreported unreported;
         /// The error that a frame has found, and when.
         std::optional<std::pair<std::uint64_t, reference::Cause>> found_error;
         /// When the device has told ERROR, and with which value of Q_ERR.
@@ -162,7 +167,8 @@ class RingView {
         std::uint64_t end_ns = 0;
     };
 
-    RingView(const spec::Numbers& numbers, bool followed);
+    /// `part` of stage 3. From 1 on there are rings, and from 3 on the coalescing settings count.
+    RingView(const spec::Numbers& numbers, std::uint32_t part);
 
     // What the record does not hold. Each is told before the call takes effect.
     void set_memory(std::span<const GuestRegion> regions);
@@ -175,6 +181,8 @@ class RingView {
     void latency(std::uint64_t chain, DmaStep step, std::uint64_t latency_ns);
     /// The operation ends now.
     void finish_dma(std::uint64_t chain, DmaStep step, const DeviceView& device);
+    /// The coalescing timer of the queue is due now, if it runs.
+    void expire_coalescing(std::uint32_t queue, const DeviceView& device);
     /// Everything before this time is over. The calls act then.
     void advance(std::uint64_t now_ns, const DeviceView& device);
 
@@ -187,7 +195,8 @@ class RingView {
     [[nodiscard]] const std::vector<Queue>& queues() const { return queues_; }
     /// The queues in which something can become due, as bits: those with a chain or a frame,
     /// with a chain that the device must know, with an error, those that leave RUN, or with a
-    /// report of this moment. In the others there is nothing to judge while time passes.
+    /// notification that waits or belongs to this moment. In the others there is nothing to
+    /// judge while time passes.
     [[nodiscard]] std::uint32_t busy() const { return busy_; }
     [[nodiscard]] const Chain* chain(std::uint32_t queue, std::uint64_t number) const;
     /// The same for a chain that was discarded.
@@ -213,6 +222,12 @@ class RingView {
     [[nodiscard]] std::optional<std::uint64_t> visible_ns(const Chain& chain, DmaStep step) const;
     /// When ABORT or FORCE discards this chain, as far as it is known (QUE-09).
     [[nodiscard]] std::optional<std::uint64_t> discard_ns(const Chain& chain) const;
+    /// The setting that holds for the notifications of this queue.
+    [[nodiscard]] reference::Coalescing coalescing(std::uint32_t queue,
+                                                   const DeviceView& device) const;
+    /// When its coalescing timer is due. It runs only in RUN and ERROR.
+    [[nodiscard]] std::optional<std::uint64_t> timer_due_ns(std::uint32_t queue,
+                                                            const DeviceView& device) const;
     /// The bytes of the command that the control queue is reading.
     [[nodiscard]] std::optional<Bytes> arriving_command() const;
     /// The frame that is on the wire at this time. The wire chooses when everything of one
@@ -270,7 +285,8 @@ class RingView {
     void end_chain(const Observation& entry, const DeviceView& device);
     void end_frame(const Observation& entry);
     void level(const Observation& entry);
-    void report(const Observation& entry);
+    void change_coalescing(const DeviceView& device);
+    void report(const Observation& entry, const DeviceView& device);
     static void count_written(Queue& queue, const Observation& entry);
     void choose_frames(std::uint32_t queue, const DeviceView& device);
     void settle(const DeviceView& device);
@@ -287,6 +303,7 @@ class RingView {
 
     spec::Numbers numbers_;
     bool followed_;
+    bool coalesces_;
     std::uint64_t now_ns_ = 0;
     std::shared_ptr<const reference::Memory> memory_;
     std::vector<Queue> queues_;

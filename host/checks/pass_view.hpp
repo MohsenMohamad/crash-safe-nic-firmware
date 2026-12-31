@@ -128,7 +128,7 @@ struct Timeline {
           part{for_part},
           device{profile, options, for_stage, for_part},
           host{device.limits()},
-          rings{device.numbers(), for_part >= 1} {}
+          rings{device.numbers(), for_part} {}
 
     /// The control queue has filled the slot with this entry. Call it before the checks.
     void take_command(const Observation& entry) {
