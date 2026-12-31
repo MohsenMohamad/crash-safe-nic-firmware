@@ -28,6 +28,7 @@ project.
 | riscv64-unknown-elf-gcc | 14.2.0 | RV32 firmware | Packaged bare-metal compiler with RV32 support code |
 | CMake, CTest, Ninja | 4.2.3, 4.2.3, 1.13.2 | Builds, presets, test discovery | One preset per build variant |
 | GoogleTest | 1.17.0 | Firmware and model tests | One framework for C and C++, with parameters and XML output |
+| GDB | 17.1 | Stops a run at a register access, see [debugging](debugging.md#stop-in-gdb) | Distribution default |
 | CBMC | 6.6.0 | Bounded check of C functions | Covers all inputs up to a bound |
 | ccache | 4.12.3 | Objects of files that did not change | Distribution default. It hashes the source, the headers and the command |
 | ctcache | c56963d2ae8f | Results of clang-tidy for files that did not change | The version is the start of its SHA-256. Release 1.2.0 cannot hash comments in macros, so a later commit is installed by hash |
@@ -119,6 +120,7 @@ fails.
 | CAP-20 | `-fcallgraph-info=su` | Calls and frame sizes of a chain of three functions, equal to `-fstack-usage` | A call through a pointer has no known target |
 | CAP-21 | Unicorn | `wfi` ends a run, and the next run continues behind it | The same code without `wfi` runs to its end |
 | CAP-24 | Unicorn | The instructions of all blocks are the executed ones, counted one by one | A block that goes on behind `wfi`, where the run ends |
+| CAP-25 | GDB | A breakpoint with a condition stops in the child process at the one call that meets it, and shows the arguments | A condition that no call meets lets the program run to its end |
 | CAP-16 | SQLite | Valid row stored in a STRICT table | Text in an integer column refused |
 
 Known limits, which these tests check again:

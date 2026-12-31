@@ -95,6 +95,7 @@ To find out whether the tests are any good, bugs are planted on purpose. There a
   other tests.
 - [`docs/`](docs): the [specification](docs/spec/README.md), the
   [test plan](docs/verification/plan.md) and the reasons behind the
-  [design decisions](docs/decisions.md).
+  [design decisions](docs/decisions.md). [From a red job to the cause](docs/debugging.md)
+  follows one failure through all the tools.
 
 To change something, read [CONTRIBUTING](CONTRIBUTING.md) first.
