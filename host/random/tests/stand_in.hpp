@@ -39,6 +39,10 @@ enum class Flaw : std::uint8_t {
     silent_timer,    ///< The time of a notification never comes.
     silent_halt,     ///< No notification at HALTED.
     restless_timer,  ///< The timer also notifies in STOPPING.
+    // For the explorer: each one shows only if an event comes between two certain accesses.
+    late_clear,     ///< CTRL is cleared behind the read of the slot, and no sweep sees that.
+    cleared_table,  ///< TABLE is cleared when a command begins to wait. No sweep sees that either.
+    hurried_timer,  ///< TIMER_CMP is much earlier than any deadline.
     // No verdict.
     endless_event,  ///< LINK is pending again after each service.
     gap_in_record,  ///< One entry of the record is missing.
@@ -47,12 +51,20 @@ enum class Flaw : std::uint8_t {
     address,        ///< The record depends on the address layout of the process.
 };
 
+struct FirmwareMemory;
+
+class StandInMachine : public Machine {
+  public:
+    [[nodiscard]] virtual FirmwareMemory& memory() = 0;
+};
+
 /// A small card with a firmware of its own, written from docs/spec, so that the random
 /// host has something to drive before the real parts exist. It borrows the classifier, the
 /// commands and the validation of a ring from the reference model, and so says nothing about
 /// them. No restart and no watchdog.
-[[nodiscard]] std::unique_ptr<Machine> make_stand_in(Profile profile, const PowerOn& options,
-                                                     Observer& observer, Scheduler& scheduler,
-                                                     Flaw flaw, Scope scope = Scope::settings);
+[[nodiscard]] std::unique_ptr<StandInMachine> make_stand_in(Profile profile, const PowerOn& options,
+                                                            Observer& observer,
+                                                            Scheduler& scheduler, Flaw flaw,
+                                                            Scope scope = Scope::settings);
 
 }  // namespace nic::random

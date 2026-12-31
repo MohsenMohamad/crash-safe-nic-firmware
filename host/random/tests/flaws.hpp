@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -36,12 +38,21 @@ inline constexpr auto kFlaws = std::to_array<std::pair<std::string_view, Flaw>>(
     {"silent_timer", Flaw::silent_timer},
     {"silent_halt", Flaw::silent_halt},
     {"restless_timer", Flaw::restless_timer},
+    {"late_clear", Flaw::late_clear},
+    {"cleared_table", Flaw::cleared_table},
+    {"hurried_timer", Flaw::hurried_timer},
     {"endless_event", Flaw::endless_event},
     {"gap_in_record", Flaw::gap_in_record},
     {"crash", Flaw::crash},
     {"hang", Flaw::hang},
     {"address", Flaw::address},
 });
+
+[[nodiscard]] inline std::optional<Flaw> find_flaw(std::string_view name) {
+    const auto* const found =
+        std::ranges::find(kFlaws, name, &std::pair<std::string_view, Flaw>::first);
+    return found == kFlaws.end() ? std::nullopt : std::optional{found->second};
+}
 
 /// Makes stand-ins with this flaw.
 [[nodiscard]] inline checks::JudgedMachine::Make with(Flaw flaw, Scope scope = Scope::settings) {

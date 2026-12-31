@@ -19,17 +19,19 @@ target_link_libraries(random_host_parts PUBLIC checks project_flags)
 
 # The real card. It is complete for the lowest stage of its parts, and the programs answer
 # NOT_RUN before stage 2. The queues come with part 2 of stage 3 and coalescing with part 3,
-# in all three as well.
-add_library(random_host_card INTERFACE)
-target_link_libraries(random_host_card INTERFACE random_host_parts machine firmware)
+# in all three as well. The explorer uses this card too.
+add_library(real_card INTERFACE)
+target_link_libraries(real_card INTERFACE machine firmware)
 foreach(part IN ITEMS firmware model machine)
     string(TOUPPER ${part} name)
     set(stage $<TARGET_PROPERTY:${part},NIC_STAGE>)
     set(last_part $<TARGET_PROPERTY:${part},NIC_PART>)
-    target_compile_definitions(random_host_card INTERFACE
+    target_compile_definitions(real_card INTERFACE
         ${name}_STAGE=$<IF:$<BOOL:${stage}>,${stage},1>
         ${name}_PART=$<IF:$<BOOL:${last_part}>,${last_part},0>)
 endforeach()
+add_library(random_host_card INTERFACE)
+target_link_libraries(random_host_card INTERFACE random_host_parts real_card)
 
 add_executable(random_host main.cpp)
 target_link_libraries(random_host PRIVATE random_host_card)

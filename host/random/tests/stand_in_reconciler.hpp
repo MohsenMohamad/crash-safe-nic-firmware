@@ -12,6 +12,25 @@
 
 namespace nic::random {
 
+/// The state of the reconciler. An unused word holds 0.
+struct ReconcilerMemory {
+    struct Queue {
+        std::uint32_t state = 0;
+        std::uint32_t host = 0;
+        // Of the last service.
+        std::uint32_t served_state = 0;
+        std::uint32_t served_host = 0;
+        std::uint32_t recovers = 0;
+        /// STOPPING or ABORTING since the last visit, and when that is over.
+        std::uint32_t visit = 0;
+        std::uint32_t due_us = 0;
+    };
+    std::array<Queue, 9> queues{};
+    std::uint32_t recovering = 0;  ///< Found by this sweep.
+    std::uint32_t defaults = 0;    ///< The settings of this reset are committed.
+    std::uint32_t waits_for_table = 0;
+};
+
 /// The part of the firmware half that starts, stops and resets the queues, by
 /// docs/spec/firmware.md, Queue reconciler and Host reset.
 class StandInReconciler {
@@ -20,9 +39,13 @@ class StandInReconciler {
     using Trace =
         std::function<void(std::uint32_t code, std::uint32_t argument, std::uint32_t queue)>;
 
-    StandInReconciler(StandInCard& card, const checks::spec::Numbers& numbers, Flaw flaw,
-                      Trace trace)
-        : card_{&card}, numbers_{numbers}, flaw_{flaw}, trace_{std::move(trace)} {}
+    StandInReconciler(StandInCard& card, ReconcilerMemory& memory,
+                      const checks::spec::Numbers& numbers, Flaw flaw, Trace trace)
+        : card_{&card},
+          memory_{&memory},
+          numbers_{numbers},
+          flaw_{flaw},
+          trace_{std::move(trace)} {}
 
     void begin_pass(std::uint32_t time_us);
     /// HOST_STATE, once in a pass.
@@ -35,7 +58,7 @@ class StandInReconciler {
     void reset_step();
     /// What the last reset step has read last.
     [[nodiscard]] std::optional<bool> table_idle() const { return table_idle_; }
-    [[nodiscard]] bool waits_for_table() const { return waits_for_table_; }
+    [[nodiscard]] bool waits_for_table() const { return memory_->waits_for_table != 0; }
 
     // The TIMER pass.
     /// Compares the levels, and finds stuck operations. Returns whether an event was lost.
@@ -45,17 +68,7 @@ class StandInReconciler {
     [[nodiscard]] std::optional<std::uint32_t> deadline() const;
 
   private:
-    struct Queue {
-        std::uint32_t state = 0;
-        std::uint32_t host = 0;
-        // Of the last service.
-        std::uint32_t served_state = 0;
-        std::uint32_t served_host = 0;
-        bool recovers = false;
-        /// The state that has the deadline, and when it is over.
-        std::uint32_t visit = 0;
-        std::uint32_t due_us = 0;
-    };
+    using Queue = ReconcilerMemory::Queue;
 
     [[nodiscard]] std::uint32_t get(std::uint32_t queue, std::uint32_t offset);
     void set(std::uint32_t queue, std::uint32_t offset, std::uint32_t value);
@@ -64,17 +77,15 @@ class StandInReconciler {
     void prepare(std::uint32_t queue);
 
     StandInCard* card_;
+    ReconcilerMemory* memory_;
     checks::spec::Numbers numbers_;
     Flaw flaw_;
     Trace trace_;
-    std::array<Queue, 9> queues_{};
+    // Only within a pass.
     std::uint32_t time_us_ = 0;
     std::optional<std::uint32_t> host_state_;
     std::optional<std::uint32_t> link_rate_;
     std::optional<bool> table_idle_;
-    std::uint32_t recovering_ = 0;  ///< Found by this sweep.
-    bool defaults_ = false;         ///< The settings of this reset are committed.
-    bool waits_for_table_ = false;
 };
 
 }  // namespace nic::random

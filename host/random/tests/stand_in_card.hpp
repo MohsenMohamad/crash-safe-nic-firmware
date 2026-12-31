@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -35,10 +36,10 @@ class StandInCard final : public Stimulus, private Surroundings {
 
     // What the firmware half takes from the reference model instead of the registers.
     [[nodiscard]] const reference::Limits& limits() const { return limits_; }
-    [[nodiscard]] const reference::Settings& settings() const { return settings_; }
-    [[nodiscard]] const ByteString& command() const { return command_; }
+    [[nodiscard]] const reference::Settings& settings() const { return state_.settings; }
+    [[nodiscard]] const ByteString& command() const { return state_.command; }
 
-    [[nodiscard]] std::uint64_t now_ns() const override { return now_ns_; }
+    [[nodiscard]] std::uint64_t now_ns() const override { return state_.now_ns; }
     void set_link(bool up, std::uint32_t rate_kbit) override;
     void set_driver_ok(std::uint64_t negotiated_features) override;
     void post_command(std::span<const std::uint8_t> bytes) override;
@@ -67,6 +68,13 @@ class StandInCard final : public Stimulus, private Surroundings {
     void set_misuse(std::uint32_t bits) override;
     void restart_cpu(std::uint32_t cause) override;
 
+    [[nodiscard]] std::uint64_t next_due_ns() const;
+
+    /// Everything that can change, without the number of the next entry.
+    struct Saved;
+    [[nodiscard]] std::unique_ptr<const Saved> save() const;
+    void restore(const Saved& saved);
+
   private:
     struct Frame {
         std::uint64_t number = 0;
@@ -77,6 +85,37 @@ class StandInCard final : public Stimulus, private Surroundings {
         bool in_chain = false;  ///< Classified, and it keeps its generation until its chain ends.
         std::uint32_t generation = 0;
         std::uint32_t outcome = 0;
+    };
+    /// What the firmware has read last of a queue, which explains an illegal command.
+    struct Shown {
+        std::uint32_t state = 0;
+        bool enabled = false;
+    };
+    struct State {
+        std::uint64_t now_ns = 0;
+        std::array<std::uint32_t, REG_QUEUE_BASE / 4> registers{};
+        std::vector<std::uint32_t> retained;
+        std::uint32_t events = 0;
+        std::uint32_t queues = 0;
+        std::uint32_t losses = 0;
+        std::optional<std::uint64_t> timer_ns;
+
+        ByteString command;
+        std::vector<Frame> frames;
+        std::uint64_t next_frame = 0;
+        bool holds = false;
+
+        checks::BankWords active;
+        checks::BankWords shadow;
+        bool open = false;
+        reference::Settings settings;
+
+        std::array<Shown, 9> shown{};
+        std::uint32_t shown_host = 0;
+        bool reset_since_shown = false;
+        /// The shown link state has changed since the last reset request (HIF-04).
+        bool status_owed = false;
+        bool reset_heard = false;
     };
     /// In the order of BEH-01.
     enum class DueKind : std::uint8_t {
@@ -147,38 +186,15 @@ class StandInCard final : public Stimulus, private Surroundings {
     Scope scope_;
     std::uint32_t first_time_us_;
 
-    std::uint64_t now_ns_ = 0;
     std::uint64_t entries_ = 0;
-    std::map<std::uint32_t, std::uint32_t> registers_;
-    std::vector<std::uint32_t> retained_;
-    std::uint32_t events_ = 0;
-    std::uint32_t queues_ = 0;
-    std::uint32_t losses_ = 0;
-    std::optional<std::uint64_t> timer_ns_;
-
-    ByteString command_;
-    std::vector<Frame> frames_;
-    std::uint64_t next_frame_ = 0;
-    bool holds_ = false;
-
-    checks::BankWords active_;
-    checks::BankWords shadow_;
-    bool open_ = false;
-    reference::Settings settings_;
-
+    State state_;
     /// Only with queues.
     std::unique_ptr<StandInQueues> chains_;
-    /// What the firmware has read last of a queue, which explains an illegal command.
-    struct Shown {
-        std::uint32_t state = 0;
-        bool enabled = false;
-    };
-    std::map<std::uint32_t, Shown> shown_;
-    std::uint32_t shown_host_ = 0;
-    bool reset_since_shown_ = false;
-    /// The shown link state has changed since the last reset request (HIF-04).
-    bool status_owed_ = false;
-    bool reset_heard_ = false;
+};
+
+struct StandInCard::Saved {
+    State state;
+    std::optional<StandInQueues::Saved> chains;
 };
 
 /// The words of a bank that holds these settings. Words without a meaning are left out.

@@ -90,6 +90,26 @@ void StandInQueues::write_guest(const Memory& memory, std::uint32_t queue, std::
     record(Observed::guest_write, queue, static_cast<std::uint32_t>(bytes.size()), place);
 }
 
+StandInQueues::Saved StandInQueues::save() const {
+    return {.memory = memory_,
+            .queues = queues_,
+            .counters = counters_,
+            .next_chain = next_chain_,
+            .sending = sending_,
+            .last_served = last_served_,
+            .wire_must_look = wire_must_look_};
+}
+
+void StandInQueues::restore(const Saved& saved) {
+    memory_ = saved.memory;
+    queues_ = saved.queues;
+    counters_ = saved.counters;
+    next_chain_ = saved.next_chain;
+    sending_ = saved.sending;
+    last_served_ = saved.last_served;
+    wire_must_look_ = saved.wire_must_look;
+}
+
 // The host
 
 void StandInQueues::set_memory(std::span<const GuestRegion> regions) {

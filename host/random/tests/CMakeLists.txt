@@ -1,5 +1,5 @@
 add_library(random_stand_in STATIC
-    stand_in.cpp stand_in_card.cpp stand_in_queues.cpp stand_in_reconciler.cpp)
+    stand_in.cpp stand_in_card.cpp stand_in_memory.cpp stand_in_queues.cpp stand_in_reconciler.cpp)
 target_link_libraries(random_stand_in PUBLIC random_host_parts)
 
 # The program of the random host with the stand-in as its card.

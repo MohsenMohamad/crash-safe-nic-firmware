@@ -100,6 +100,11 @@ class StandInQueues {
     /// Applies the first one that is due now in this group.
     void apply(Group group);
 
+    /// Everything that can change.
+    struct Saved;
+    [[nodiscard]] Saved save() const;
+    void restore(const Saved& saved);
+
   private:
     struct Memory {
         std::vector<GuestRegion> regions;
@@ -207,6 +212,16 @@ class StandInQueues {
     std::optional<Sending> sending_;
     std::optional<std::uint32_t> last_served_;
     bool wire_must_look_ = false;
+};
+
+struct StandInQueues::Saved {
+    std::shared_ptr<const Memory> memory;
+    std::vector<Queue> queues;
+    reference::Counters counters;
+    std::uint64_t next_chain = 0;
+    std::optional<Sending> sending;
+    std::optional<std::uint32_t> last_served;
+    bool wire_must_look = false;
 };
 
 }  // namespace nic::random
