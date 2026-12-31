@@ -115,8 +115,7 @@ build/gcc/host/random/random_host replay build/random-host/primary-31/shrunk.jso
 ```
 
 Wireshark and tcpdump open the [file](automation.md#packet-capture). Its times are those of
-the timeline. The option comes with part 3 of stage 3, and `selftest` runs this command from
-then on.
+the timeline.
 
 ## Stop in GDB
 

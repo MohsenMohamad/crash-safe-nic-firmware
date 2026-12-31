@@ -36,7 +36,7 @@ PARTS_OF_STAGE_3 = {
     ),
 }  # fmt: skip
 # The qualification of a part raises this number. Up to it, the jobs of CI need the rows.
-LAST_QUALIFIED_PART = 2
+LAST_QUALIFIED_PART = 3
 # tests/directed/CMakeLists.txt writes the libraries that it did not find, and the lowest
 # stage and part of those that it found.
 MISSING_PARTS = Path("build") / PRESET / "directed-missing.txt"
